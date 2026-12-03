@@ -1,4 +1,7 @@
+# Build output (any project)
 build/
 .cache/
 compile_commands.json
+
+# OS / editor junk
 .DS_Store
