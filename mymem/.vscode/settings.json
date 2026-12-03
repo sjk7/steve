@@ -1,0 +1,18 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": true,
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "files.associations": {
+    "*.h": "c"
+  },
+  "cmake.debugConfig": {
+    "name": "Debug mymem_test",
+    "type": "lldb",
+    "request": "launch",
+    "program": "${command:cmake.launchTargetPath}",
+    "cwd": "${workspaceFolder}/build/debug",
+    "sourceLanguages": [
+      "c"
+    ]
+  }
+}
