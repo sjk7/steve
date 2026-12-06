@@ -1,6 +1,7 @@
 #pragma once
 // mymem.h - A small library for memory
 #include "mytypes.h"
+#include <stddef.h> /* size_t */
 
 // Opaque: the fields are private to the library. Use the functions below.
 typedef struct MyArena MyArena;
@@ -42,31 +43,65 @@ uchar* mymem_arena_get_data(const MyArena* arena);
 MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size);
 
 // Pointer to `size` used bytes starting at `offset`, or NULL if that range
-// is not inside the used part of the arena.
+// is not inside the used part of the arena. Read the bytes as bytes; to get
+// a typed value out, use MYMEM_GET, not a cast of this pointer.
 uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size);
+
+// Copy `size` used bytes starting at `offset` into `dst`. Fails, leaving
+// `dst` unchanged, if that range is not inside the used part of the arena.
+// Usually called through MYMEM_GET.
+MyResult mymem_arena_get(const MyArena* arena, u32 offset, void* dst,
+                         size_t size);
+
+// Read a value of x's type from `offset` into the variable `x` (which may be
+// a struct or an array); evaluates to a MyResult. Works at any offset,
+// aligned or not.
+//   MyHeader h;
+//   if (!MYMEM_GET(arena, off, h).success) { ... }
+//
+// This is the arena's version of PUN (mypun.h): the bytes are copied into a
+// real object of the type, never read through a cast pointer, so it is
+// always defined behaviour. A cast such as *(MyHeader*)mymem_arena_read(...)
+// is not: the address may be misaligned, and bytes that came from
+// mymem_arena_write or a file need not be a MyHeader as far as C's
+// type rules (C11 6.5p6-7) are concerned.
+#define MYMEM_GET(arena, offset, x)                                            \
+    mymem_arena_get((arena), (offset), &(x), sizeof(x))
 
 // --- Arrays --------------------------------------------------------------
 //
 // Reserve room for `count` elements of `size` bytes each, starting at an
 // address that is a multiple of `align` (a power of two), and return a
 // pointer to it. Returns NULL, changing nothing, if it does not fit (the
-// arena never grows) or if size * count overflows.
+// arena never grows), including when size * count is too large for any
+// arena: sizes are size_t so that nothing is cut short on the way in.
 //
 // The pointer stays valid until mymem_arena_clear or mymem_arena_destroy.
 // Bytes skipped to reach the alignment are zeroed and count as used.
 // Usually called through the macros below, which work these numbers out
 // from a type.
+//
+// Use the memory through the pointer type it was pushed as (the macros give
+// you that type), and it is well-defined C: arena memory has no declared
+// type, like malloc's, so it takes the type of what you store. Things that
+// are still undefined, as with malloc:
+//   - reading an element before writing it (debug builds make that show up
+//     as CD bytes; for a bool or a pointer the value itself is invalid);
+//   - keeping a pointer into the arena after clear or destroy;
+//   - storing pointers in the arena and following them after save and load:
+//     the arena is at a different address. Store offsets instead.
 
 // The memory is not initialised: debug builds fill it with 0xCD, so a field
 // you forget to set reads CD CD CD CD instead of a harmless-looking 0.
-void* mymem_arena_push(MyArena* arena, u32 size, u32 count, u32 align);
+void* mymem_arena_push(MyArena* arena, size_t size, size_t count, u32 align);
 
 // As mymem_arena_push, but the memory is zeroed, in every build.
-void* mymem_arena_push_zero(MyArena* arena, u32 size, u32 count, u32 align);
+void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
+                            u32 align);
 
 // As mymem_arena_push, then copies size * count bytes from `src` into it.
-void* mymem_arena_push_copy(MyArena* arena, const void* src, u32 size,
-                            u32 count, u32 align);
+void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
+                            size_t count, u32 align);
 
 // Alignment of a type: C11 _Alignof where available, else the compiler's
 // own spelling (MSVC only defines __STDC_VERSION__ with /std:c11 or later).
@@ -84,33 +119,22 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, u32 size,
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, 100);
 #define MYMEM_PUSH_ARRAY(arena, T, n)                                          \
     ((T*)mymem_arena_push(                                                     \
-        (arena), (u32)sizeof(T), (u32)(n), (u32)MYMEM_ALIGNOF(T)))
+        (arena), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
 
 // The same, zeroed.
 #define MYMEM_PUSH_ARRAY_ZERO(arena, T, n)                                     \
     ((T*)mymem_arena_push_zero(                                                \
-        (arena), (u32)sizeof(T), (u32)(n), (u32)MYMEM_ALIGNOF(T)))
+        (arena), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
 
-// An alignment that is safe for any type of `size` bytes: the largest power
-// of two dividing `size` (a type's size is always a multiple of its
-// alignment), capped at 16 so big structs don't get big padding. Used where
-// only an expression is at hand: _Alignof and MSVC's __alignof take a type.
-// Types aligned beyond 16 bytes need MYMEM_PUSH_ARRAY instead.
-#define MYMEM_ALIGN_FOR_SIZE(size)                                             \
-    (((u32)(size) & (0u - (u32)(size))) < 16u                                  \
-         ? ((u32)(size) & (0u - (u32)(size)))                                  \
-         : 16u)
-
-// Push a copy of `n` elements from the array or pointer `src`; the element
-// type comes from `src` itself. Evaluates to a void* (C has no portable way
-// to name src's type here), so assign it to the right pointer type.
-//   int* saved = MYMEM_PUSH_COPY(arena, scores, MYMEM_COUNTOF(scores));
-#define MYMEM_PUSH_COPY(arena, src, n)                                         \
-    mymem_arena_push_copy((arena),                                             \
-                          (src),                                               \
-                          (u32)sizeof(*(src)),                                 \
-                          (u32)(n),                                            \
-                          MYMEM_ALIGN_FOR_SIZE(sizeof(*(src))))
+// Push a copy of `n` elements of type T from `src`; evaluates to a T*.
+// The type is named, not taken from `src`, so the alignment is exactly T's
+// on every compiler (_Alignof and MSVC's __alignof take only a type). The
+// build fails if src's elements are not the size of T.
+//   int* saved = MYMEM_PUSH_COPY(arena, int, scores, MYMEM_COUNTOF(scores));
+#define MYMEM_PUSH_COPY(arena, T, src, n)                                      \
+    ((void)sizeof(char[sizeof(*(src)) == sizeof(T) ? 1 : -1]),                 \
+     (T*)mymem_arena_push_copy(                                                \
+         (arena), (src), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
 
 // Number of elements in a real array (not a pointer: on a pointer this
 // silently gives the wrong answer, so use it where the array is declared).
