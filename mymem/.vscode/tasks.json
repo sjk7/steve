@@ -35,14 +35,33 @@
             "problemMatcher": ["$gcc"]
         },
         {
-            // MSVC only: macOS can't run the .exe directly, so build the
-            // MSVC preset and run the tests through Wine (same settings as CTest).
-            "label": "Run under Wine (MSVC)",
+            // Windows (MSVC under Wine): check, configure, build and test,
+            // one timestamped line per step, live in the terminal. Picks
+            // debug or release. Same script the AI uses (tools/).
+            "label": "Windows build + test (MSVC)",
             "type": "shell",
             "options": { "cwd": "${workspaceFolder}" },
-            "command": "set -o pipefail; cmake --build --preset msvc-wine-debug && WINEPREFIX=\"${MSVC_WINE_DIR:-$HOME/msvc}/wine-prefix\" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all \"$HOME/wine-install/bin/wine\" build/msvc-wine-debug/tests/mymem_test.exe 2>&1 | grep -vE 'FreeType|TrueType fonts|2\\.0\\.5|freetype\\.org'",
-            "problemMatcher": ["$gcc"],
+            "command": "tools/build_windows.sh ${input:windowsConfig}",
+            "problemMatcher": ["$msCompile"],
             "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            // The same from scratch: deletes the build folder first.
+            "label": "Windows clean build + test (MSVC)",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "tools/build_windows.sh ${input:windowsConfig} all --clean",
+            "problemMatcher": ["$msCompile"],
+            "presentation": { "reveal": "always", "clear": true }
+        }
+    ],
+    "inputs": [
+        {
+            "id": "windowsConfig",
+            "type": "pickString",
+            "description": "Windows build",
+            "options": ["debug", "release"],
+            "default": "debug"
         }
     ]
 }
