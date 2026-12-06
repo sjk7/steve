@@ -741,8 +741,8 @@ static void per_thread_messages(void) {
     (void)err;
     pthread_join(t, NULL);
 #endif
-    printf("  this thread:  %s\n  other thread: %s\n", mine, thread_message);
     ++case_count;
+    const u64 mismatches_before = mismatch_count;
     if (!thread_saw_clean_start) {
         MISMATCH("a new thread started with an old failure");
     }
@@ -751,6 +751,14 @@ static void per_thread_messages(void) {
     }
     if (strcmp(mymem_last_error().message, mine) != 0) {
         MISMATCH("the other thread overwrote this thread's message");
+    }
+    if (mismatch_count == mismatches_before) {
+        printf("  (both failures are deliberate; each thread kept its own "
+               "message)\n"
+               "  this thread failed ** AS EXPECTED **:  %s\n"
+               "  other thread failed ** AS EXPECTED **: %s\n",
+               mine,
+               thread_message);
     }
 }
 
