@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}/mymem"
+    "cmake.sourceDirectory": "${workspaceFolder}/mymem",
+    "cmake.copyCompileCommands": "${workspaceFolder}/mymem/build/compile_commands.json"
 }
