@@ -55,7 +55,8 @@ static void expect_failure(const char* what, MyResult r, const char* part1,
     assert(part1 == NULL || strstr(r.message, part1) != NULL);
     assert(part2 == NULL || strstr(r.message, part2) != NULL);
     assert(part3 == NULL || strstr(r.message, part3) != NULL);
-    printf("  %-34s -> failed ** AS EXPECTED **: %s\n", what, r.message);
+    printf(
+        "  %s -> failed\n      ** AS EXPECTED **\n      %s\n", what, r.message);
 }
 
 /* A call that must return NULL; mymem_last_error says why. */
@@ -64,7 +65,8 @@ static void expect_null(const char* what, const void* p) {
     assert(p == NULL);
     const MyResult why = mymem_last_error();
     assert(why.success == 0 && why.message[0] != '\0');
-    printf("  %-34s -> NULL ** AS EXPECTED **: %s\n", what, why.message);
+    printf(
+        "  %s -> NULL\n      ** AS EXPECTED **\n      %s\n", what, why.message);
 }
 
 /* Says, before a test's output, that its failures are deliberate. */
@@ -375,9 +377,9 @@ int mymem_failure_test_main(void) {
     assert(mymem_last_error().message == r2.message);
     assert(strcmp(r.message, first_message) != 0);
     assert(strstr(first_message, FILE_MISSING) != NULL);
-    printf(
-        "  this thread's buffer: copied message kept ** AS EXPECTED **: %s\n",
-        first_message);
+    printf("  this thread's buffer: copied message kept\n"
+           "      ** AS EXPECTED **\n      %s\n",
+           first_message);
 
     remove(FILE_ARENA);
     remove(FILE_RAW);
