@@ -119,7 +119,7 @@ int run_scratch_example() {
         std::printf("3. an exception thrown on purpose was caught\n"
                     "   ** AS EXPECTED **\n"
                     "   %s\n"
-                    "   scratch used %u bytes, now %u\n",
+                    "   scratch used %u bytes, now %u\n\n",
                     e.what(),
                     used_inside,
                     mymem_arena_get_used(arena));
