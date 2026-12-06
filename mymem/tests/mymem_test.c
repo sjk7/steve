@@ -519,3 +519,196 @@ int mymem_get_test_main(void) {
     mymem_arena_destroy(a);
     return 0;
 }
+
+/* Pop, pop_to and temp scopes: bulk rollback. */
+int mymem_pop_test_main(void) {
+    MyArena* a = mymem_arena_create(4096);
+    unsigned char* base;
+    int* keep;
+    int* tmp;
+    u32 mark;
+    MyArenaTemp outer;
+    MyArenaTemp inner;
+    assert(a != NULL);
+    base = mymem_arena_get_data(a);
+
+    keep = MYMEM_PUSH_ARRAY(a, int, 4);
+    assert(keep != NULL);
+    keep[0] = 42;
+
+    /* pop_to a mark drops exactly what came after it, padding included. */
+    mark = mymem_arena_get_used(a);
+    assert(mymem_arena_write(a, "x", 1).success);
+    tmp = MYMEM_PUSH_ARRAY(a, int, 100);
+    assert(tmp != NULL);
+    mymem_arena_pop_to(a, mark);
+    assert(mymem_arena_get_used(a) == mark);
+    expect_discarded(base + mark, 1 + 3 + 100 * sizeof(int));
+    expect_unused(base + mark);
+    assert(keep[0] == 42); /* earlier data untouched */
+
+    /* pop drops a byte count from the end. */
+    assert(mymem_arena_write(a, "abcdef", 6).success);
+    mymem_arena_pop(a, 4);
+    assert(mymem_arena_get_used(a) == mark + 2);
+    assert(memcmp(mymem_arena_read(a, mark, 2), "ab", 2) == 0);
+    expect_discarded(base + mark + 2, 4);
+    mymem_arena_pop(a, 0); /* nothing */
+    assert(mymem_arena_get_used(a) == mark + 2);
+
+    /* Temp scopes nest and roll back in reverse order. */
+    outer = mymem_arena_temp_begin(a);
+    assert(mymem_arena_push_str(a, "outer") != NULL);
+    inner = mymem_arena_temp_begin(a);
+    assert(mymem_arena_push_str(a, "inner") != NULL);
+    mymem_arena_temp_end(inner);
+    assert(mymem_arena_get_used(a) == outer.mark + 6);
+    assert(strcmp((char*)base + outer.mark, "outer") == 0);
+    mymem_arena_temp_end(outer);
+    assert(mymem_arena_get_used(a) == mark + 2);
+
+    /* Committed memory is kept for reuse. */
+    assert(mymem_arena_get_committed(a) == 4096);
+    mymem_arena_pop_to(a, 0);
+    assert(mymem_arena_get_used(a) == 0);
+    assert(mymem_arena_get_committed(a) == 4096);
+
+    mymem_arena_destroy(a);
+    return 0;
+}
+
+/* Address space is reserved at create; memory is committed as used. */
+int mymem_commit_test_main(void) {
+    const u32 step = 64u * 1024u;
+    const u32 big = 1024u * 1024u * 1024u; /* 1 GiB: reserved, not used */
+    MyArena* a = mymem_arena_create(big);
+    MyArena* small = mymem_arena_create(1000);
+    unsigned char* p;
+    assert(a != NULL && small != NULL);
+
+    assert(mymem_arena_get_capacity(a) == big);
+    assert(mymem_arena_get_committed(a) == 0);
+
+    /* The first byte commits one step; filling it exactly commits no more. */
+    assert(mymem_arena_write(a, "x", 1).success);
+    assert(mymem_arena_get_committed(a) == step);
+    p = MYMEM_PUSH_ARRAY(a, unsigned char, step - 1);
+    assert(p != NULL);
+    memset(p, 1, step - 1);
+    assert(mymem_arena_get_committed(a) == step);
+
+    /* One more byte: the next step. A big push: whole steps, rounded up. */
+    assert(mymem_arena_write(a, "y", 1).success);
+    assert(mymem_arena_get_committed(a) == 2 * step);
+    p = MYMEM_PUSH_ARRAY(a, unsigned char, 8 * step + 5);
+    assert(p != NULL);
+    p[8 * step + 4] = 7; /* the last byte is really usable */
+    /* used = 1 + (step - 1) + 1 + (8 * step + 5) = 9 steps + 6 bytes. */
+    assert(mymem_arena_get_committed(a) == 10 * step);
+    expect_unused(mymem_arena_get_data(a) + mymem_arena_get_used(a));
+
+    /* Clear keeps it; pushes reuse it without committing more. */
+    mymem_arena_clear(a);
+    assert(mymem_arena_get_committed(a) == 10 * step);
+    assert(MYMEM_PUSH_ARRAY(a, unsigned char, 10 * step) != NULL);
+    assert(mymem_arena_get_committed(a) == 10 * step);
+
+    /* The last commit stops at the capacity, not a whole step past it. */
+    assert(mymem_arena_write(small, "z", 1).success);
+    assert(mymem_arena_get_committed(small) == 1000);
+
+    mymem_arena_destroy(a);
+    mymem_arena_destroy(small);
+    return 0;
+}
+
+/* String pushes. */
+int mymem_string_test_main(void) {
+    MyArena* a = mymem_arena_create(64);
+    char* s;
+    u32 used;
+    assert(a != NULL);
+
+    s = mymem_arena_push_str(a, "hello");
+    assert(s != NULL && strcmp(s, "hello") == 0);
+    assert(mymem_arena_get_used(a) == 6);
+
+    s = mymem_arena_push_str(a, "");
+    assert(s != NULL && s[0] == '\0');
+
+    s = mymem_arena_push_strn(a, "abcdef", 3); /* cut at n */
+    assert(s != NULL && strcmp(s, "abc") == 0);
+    s = mymem_arena_push_strn(a, "ab", 10); /* stops at the NUL */
+    assert(s != NULL && strcmp(s, "ab") == 0);
+
+    s = mymem_arena_push_fmt(a, "%s-%03d", "item", 7);
+    assert(s != NULL && strcmp(s, "item-007") == 0);
+
+    /* Does not fit (23 of 64 bytes used, 41 free): NULL, nothing used. */
+    used = mymem_arena_get_used(a);
+    assert(used == 23);
+    assert(mymem_arena_push_fmt(a, "%060d", 1) == NULL);
+    assert(mymem_arena_push_str(
+               a, "this string, at fifty-four bytes, is too long for it") ==
+           NULL);
+    assert(mymem_arena_get_used(a) == used);
+
+    mymem_arena_destroy(a);
+    return 0;
+}
+
+/* Per-thread scratch arenas. */
+int mymem_scratch_test_main(void) {
+    MyArenaTemp s1;
+    MyArenaTemp s2;
+    MyArenaTemp s3;
+    MyArena* both[2];
+    MyArena* out = mymem_arena_create(256);
+    char* result;
+    int* tmp;
+    assert(out != NULL);
+
+    /* No conflicts: the first scratch arena, rolled back at end. */
+    s1 = mymem_scratch_begin(NULL, 0);
+    assert(s1.arena != NULL);
+    tmp = MYMEM_PUSH_ARRAY(s1.arena, int, 1000);
+    assert(tmp != NULL);
+    assert(mymem_arena_get_used(s1.arena) >= 1000 * sizeof(int));
+    mymem_scratch_end(s1);
+    assert(mymem_arena_get_used(s1.arena) == s1.mark);
+
+    /* The same arena comes back next time. */
+    s2 = mymem_scratch_begin(NULL, 0);
+    assert(s2.arena == s1.arena);
+    mymem_scratch_end(s2);
+
+    /* A scratch arena in use is a conflict: the other one is returned. */
+    s1 = mymem_scratch_begin(NULL, 0);
+    s2 = mymem_scratch_begin(&s1.arena, 1);
+    assert(s2.arena != NULL && s2.arena != s1.arena);
+    both[0] = s1.arena;
+    both[1] = s2.arena;
+    s3 = mymem_scratch_begin(both, 2); /* no third one */
+    assert(s3.arena == NULL);
+    mymem_scratch_end(s3); /* harmless */
+    mymem_scratch_end(s2);
+    mymem_scratch_end(s1);
+
+    /* The usual pattern: result in `out`, temporaries in scratch. */
+    s1 = mymem_scratch_begin(&out, 1);
+    assert(s1.arena != out);
+    assert(mymem_arena_push_fmt(s1.arena, "temp %d", 1) != NULL);
+    result = mymem_arena_push_str(out, "kept");
+    mymem_scratch_end(s1);
+    assert(strcmp(result, "kept") == 0);
+
+    /* Release frees them; the next begin creates fresh ones. */
+    mymem_scratch_release();
+    s1 = mymem_scratch_begin(NULL, 0);
+    assert(s1.arena != NULL && mymem_arena_get_used(s1.arena) == 0);
+    mymem_scratch_end(s1);
+    mymem_scratch_release();
+
+    mymem_arena_destroy(out);
+    return 0;
+}

@@ -7,17 +7,37 @@
 // An arena never grows or moves: `data` and `capacity_bytes` are const, set
 // once in mymem_arena_create, so any code that tried to change them would
 // not compile. Pointers into an arena stay valid until clear or destroy.
+//
+// The whole capacity is reserved (address space) at create, but memory is
+// committed only as the arena fills: the first committed_bytes are usable,
+// and always used_bytes <= committed_bytes <= capacity_bytes. Committing is
+// not growing: the arena's address and capacity never change.
 struct MyArena {
     uchar* const data;
     u32 used_bytes;
+    u32 committed_bytes;
     const u32 capacity_bytes;
 };
 
+// Memory is committed in steps of this many bytes (a multiple of every page
+// size in use: 4 KiB, 16 KiB on Apple silicon, 64 KiB Windows granularity).
+#define MYMEM_COMMIT_STEP (64u * 1024u)
+
+// Capacity of each per-thread scratch arena. Only reserved address space
+// until used, so it can be generous. Override by building the library with
+// -DMYMEM_SCRATCH_CAPACITY=<bytes>.
+#ifndef MYMEM_SCRATCH_CAPACITY
+#define MYMEM_SCRATCH_CAPACITY (64u * 1024u * 1024u)
+#endif
+
 // Implemented once per platform (src/posix, src/win32).
-// Map `size` bytes of zeroed read/write memory; NULL on failure.
-uchar* mymem_os_map(u32 size);
-// Release memory obtained from mymem_os_map.
-void mymem_os_unmap(uchar* data, u32 size);
+// Reserve `size` bytes of address space, not yet usable; NULL on failure.
+uchar* mymem_os_reserve(u32 size);
+// Make `size` bytes at `p` (inside a reservation, page-aligned) readable,
+// writable and zeroed. Returns nonzero on success.
+int mymem_os_commit(uchar* p, u32 size);
+// Release a whole reservation obtained from mymem_os_reserve.
+void mymem_os_release(uchar* data, u32 size);
 
 // Debug builds (no NDEBUG, like assert) overwrite data the arena discards,
 // on clear or when load replaces it, with this byte, so code still using

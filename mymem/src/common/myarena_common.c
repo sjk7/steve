@@ -49,9 +49,36 @@ static void discard(MyArena* arena, u32 from) {
 }
 
 // Every public function checks the arena it is given. Capacity is fixed at
-// create, so used_bytes can never legitimately pass it.
+// create, and only committed memory can be used, so always
+// used_bytes <= committed_bytes <= capacity_bytes.
 #define ASSERT_ARENA(a)                                                        \
-    assert((a) != NULL && (a)->used_bytes <= (a)->capacity_bytes)
+    assert((a) != NULL && (a)->used_bytes <= (a)->committed_bytes &&          \
+           (a)->committed_bytes <= (a)->capacity_bytes)
+
+// Make sure the first `end` bytes (end <= capacity) are committed. Commits
+// whole MYMEM_COMMIT_STEPs, the last stopping at the capacity, and poisons
+// the new memory for ASan like all unused space. Returns 0, changing
+// nothing, if the OS refuses (out of memory or over the commit limit).
+static int commit_to(MyArena* arena, u32 end) {
+    u32 old = arena->committed_bytes;
+    u64 target;
+
+    if (end <= old) {
+        return 1;
+    }
+    // In u64: rounding up near the 4 GiB limit would wrap a u32.
+    target = ((u64)end + (MYMEM_COMMIT_STEP - 1)) / MYMEM_COMMIT_STEP *
+             MYMEM_COMMIT_STEP;
+    if (target > arena->capacity_bytes) {
+        target = arena->capacity_bytes;
+    }
+    if (!mymem_os_commit(arena->data + old, (u32)target - old)) {
+        return 0;
+    }
+    mark_unused(arena->data + old, (u32)target - old);
+    arena->committed_bytes = (u32)target;
+    return 1;
+}
 
 // Holds the text of the most recent failed MyResult. Shared by every arena
 // and not thread-safe: see MyResult in mytypes.h.
@@ -88,7 +115,8 @@ MyArena* mymem_arena_create(u32 size) {
     if (arena == NULL) {
         return NULL;
     }
-    data = mymem_os_map(size);
+    // Address space only: memory is committed as the arena fills.
+    data = mymem_os_reserve(size);
     if (data == NULL) {
         free(arena);
         return NULL;
@@ -96,10 +124,9 @@ MyArena* mymem_arena_create(u32 size) {
     // data and capacity_bytes are const: set once here, by copying in a
     // fully initialised struct, and never again (see struct MyArena).
     {
-        MyArena init = {data, 0, size};
+        MyArena init = {data, 0, 0, size};
         memcpy(arena, &init, sizeof(init));
     }
-    mark_unused(arena->data, size);
     return arena;
 }
 
@@ -107,10 +134,11 @@ void mymem_arena_destroy(MyArena* arena) {
     if (arena == NULL) {
         return;
     }
-    // Unpoison before unmapping: ASan would otherwise still treat the
-    // addresses as poisoned if a later mapping reuses them.
-    mark_used(arena->data, arena->capacity_bytes);
-    mymem_os_unmap(arena->data, arena->capacity_bytes);
+    // Unpoison before releasing: ASan would otherwise still treat the
+    // addresses as poisoned if a later mapping reuses them. Only committed
+    // memory was ever poisoned.
+    mark_used(arena->data, arena->committed_bytes);
+    mymem_os_release(arena->data, arena->capacity_bytes);
     free(arena);
 }
 
@@ -127,6 +155,39 @@ u32 mymem_arena_get_capacity(const MyArena* arena) {
 u32 mymem_arena_get_used(const MyArena* arena) {
     ASSERT_ARENA(arena);
     return arena->used_bytes;
+}
+
+u32 mymem_arena_get_committed(const MyArena* arena) {
+    ASSERT_ARENA(arena);
+    return arena->committed_bytes;
+}
+
+void mymem_arena_pop(MyArena* arena, u32 size) {
+    ASSERT_ARENA(arena);
+    assert(size <= arena->used_bytes);
+    if (size <= arena->used_bytes) {
+        discard(arena, arena->used_bytes - size);
+    }
+}
+
+void mymem_arena_pop_to(MyArena* arena, u32 mark) {
+    ASSERT_ARENA(arena);
+    assert(mark <= arena->used_bytes);
+    if (mark <= arena->used_bytes) {
+        discard(arena, mark);
+    }
+}
+
+MyArenaTemp mymem_arena_temp_begin(MyArena* arena) {
+    MyArenaTemp temp;
+    ASSERT_ARENA(arena);
+    temp.arena = arena;
+    temp.mark = arena->used_bytes;
+    return temp;
+}
+
+void mymem_arena_temp_end(MyArenaTemp temp) {
+    mymem_arena_pop_to(temp.arena, temp.mark);
 }
 
 uchar* mymem_arena_get_data(const MyArena* arena) {
@@ -147,6 +208,10 @@ MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size) {
                     "Arena full: cannot write %lu bytes, %lu free",
                     (unsigned long)size,
                     (unsigned long)free_bytes);
+    }
+    if (!commit_to(arena, arena->used_bytes + size)) {
+        return fail(0, "Out of memory: cannot commit %lu more bytes",
+                    (unsigned long)size);
     }
     if (size != 0) {
         mark_used(arena->data + arena->used_bytes, size);
@@ -219,6 +284,9 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
     if (*bytes > arena->capacity_bytes - start) {
         return NULL;
     }
+    if (!commit_to(arena, start + *bytes)) {
+        return NULL; // out of memory: nothing changed
+    }
 
     // The bytes skipped to reach the alignment count as used, so they are
     // zeroed and opened up: save() writes every used byte, and ASan must not
@@ -265,6 +333,63 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
     if (p != NULL && bytes != 0) {
         memcpy(p, src, bytes);
     }
+    return p;
+}
+
+char* mymem_arena_push_strn(MyArena* arena, const char* s, size_t n) {
+    const char* nul;
+    size_t len;
+    u32 bytes;
+    char* p;
+
+    assert(s != NULL || n == 0);
+    // Stop at a terminator within n, like strndup; memchr never reads past
+    // the first match.
+    nul = n != 0 ? (const char*)memchr(s, '\0', n) : NULL;
+    len = nul != NULL ? (size_t)(nul - s) : n;
+    if (len >= 0xFFFFFFFFu) {
+        return NULL; // len + 1 bytes could never fit
+    }
+    p = (char*)reserve(arena, 1, len + 1, 1, &bytes);
+    if (p == NULL) {
+        return NULL;
+    }
+    if (len != 0) {
+        memcpy(p, s, len);
+    }
+    p[len] = '\0';
+    return p;
+}
+
+char* mymem_arena_push_str(MyArena* arena, const char* s) {
+    assert(s != NULL);
+    return mymem_arena_push_strn(arena, s, strlen(s));
+}
+
+char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
+    va_list args;
+    int len;
+    u32 bytes;
+    char* p;
+
+    ASSERT_ARENA(arena);
+    assert(fmt != NULL);
+
+    // Measure, then format straight into the arena. The arguments are
+    // walked twice with two va_start calls: C90 has no va_copy.
+    va_start(args, fmt);
+    len = vsnprintf(NULL, 0, fmt, args);
+    va_end(args);
+    if (len < 0) {
+        return NULL; // encoding error
+    }
+    p = (char*)reserve(arena, 1, (size_t)len + 1, 1, &bytes);
+    if (p == NULL) {
+        return NULL;
+    }
+    va_start(args, fmt);
+    vsnprintf(p, (size_t)len + 1, fmt, args);
+    va_end(args);
     return p;
 }
 
@@ -404,6 +529,12 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
                     (unsigned long)free_bytes);
     }
 
+    if (!commit_to(arena, start + (u32)length)) {
+        fclose(file);
+        return fail(0, "Out of memory: cannot commit %.0f bytes for '%s'",
+                    (double)length, filename);
+    }
+
     // Claim the bytes before reading into them, so that any failure below
     // is undone by one discard().
     mark_used(arena->data + start, (u32)length);
@@ -485,9 +616,8 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
                                      u32* offset) {
     u32 start;
-    u32 free_bytes;
+    u32 pos;
     FILE* file;
-    size_t got;
     int err;
 
     ASSERT_ARENA(arena);
@@ -499,33 +629,57 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
         return fail(errno, "Failed to open '%s' for reading", filename);
     }
 
-    // The arena never grows, so read at most its free space, then check
-    // that nothing is left. This needs no file size up front (ftell cannot
-    // report sizes over 2 GiB on Windows).
+    // Read in MYMEM_COMMIT_STEP chunks, committing each just before it is
+    // read, so only what the file needs is committed. This needs no file
+    // size up front (ftell cannot report sizes over 2 GiB on Windows). The
+    // arena never grows: once it is full, any byte left in the file is an
+    // error.
     start = arena->used_bytes;
-    free_bytes = arena->capacity_bytes - start;
-    mark_used(arena->data + start, free_bytes);
-    arena->used_bytes = arena->capacity_bytes; // claimed, so discard() undoes
+    pos = start;
+    for (;;) {
+        u32 chunk;
+        size_t got;
 
-    errno = 0;
-    got = fread(arena->data + start, 1, free_bytes, file);
-    err = errno;
-    // Give back what fread did not fill (it never held data: no fill), so
-    // a failure below only overwrites the bytes actually read.
-    release(arena, start + (u32)got);
-    if (ferror(file)) {
-        discard(arena, start);
-        fclose(file);
-        return fail(err, "Failed to read '%s'", filename);
+        if (pos == arena->capacity_bytes) {
+            if (fgetc(file) != EOF) {
+                discard(arena, start);
+                fclose(file);
+                return fail(0,
+                            "'%s' does not fit in the arena's %lu free bytes",
+                            filename,
+                            (unsigned long)(arena->capacity_bytes - start));
+            }
+            break;
+        }
+        chunk = arena->capacity_bytes - pos;
+        if (chunk > MYMEM_COMMIT_STEP) {
+            chunk = MYMEM_COMMIT_STEP;
+        }
+        if (!commit_to(arena, pos + chunk)) {
+            discard(arena, start);
+            fclose(file);
+            return fail(0, "Out of memory while reading '%s'", filename);
+        }
+        // Claimed before reading, so discard() undoes any failure.
+        mark_used(arena->data + pos, chunk);
+        arena->used_bytes = pos + chunk;
+
+        errno = 0;
+        got = fread(arena->data + pos, 1, chunk, file);
+        err = errno;
+        // Give back what fread did not fill (it never held data: no fill).
+        release(arena, pos + (u32)got);
+        pos += (u32)got;
+        if (ferror(file)) {
+            discard(arena, start);
+            fclose(file);
+            return fail(err, "Failed to read '%s'", filename);
+        }
+        if (got < chunk) {
+            break; // end of file
+        }
     }
-    if (got == free_bytes && fgetc(file) != EOF) {
-        discard(arena, start);
-        fclose(file);
-        return fail(0,
-                    "'%s' does not fit in the arena's %lu free bytes",
-                    filename,
-                    (unsigned long)free_bytes);
-    }
+
     errno = 0;
     if (fclose(file) != 0) {
         err = errno;
