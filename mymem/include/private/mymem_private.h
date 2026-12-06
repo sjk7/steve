@@ -19,6 +19,14 @@ struct MyArena {
     const u32 capacity_bytes;
 };
 
+// Defines the opaque type that mymem.h declares as `typedef struct MySlice`.
+// A slice is a borrowed view: `data` points at bytes owned elsewhere (usually
+// an arena) and `len` is how many. The bytes are never changed through it.
+struct MySlice {
+    const uchar* data;
+    u32 len;
+};
+
 // Per-thread variables: the scratch arenas and the failure message buffer.
 // Thread-local storage arrived only in C11 (_Thread_local); in C99 use each
 // compiler's own spelling.

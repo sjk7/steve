@@ -558,6 +558,121 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
     return p;
 }
 
+// --- Slices ---
+
+// Put the view itself in the arena. The bytes it points at are not copied.
+static MySlice* new_slice(MyArena* arena, const uchar* data, u32 len) {
+
+    MySlice* slice = (MySlice*)mymem_arena_push(
+        arena, sizeof(MySlice), 1, (u32)MYMEM_ALIGNOF(void*));
+    if (slice != NULL) {
+        slice->data = data;
+        slice->len = len;
+    }
+    return slice;
+}
+
+MySlice* mymem_slice_view(MyArena* arena, const void* data, size_t len) {
+
+    ASSERT_ARENA(arena);
+    assert(data != NULL || len == 0);
+    char text[TEXT_MAX];
+    if ((u64)len > MYMEM_MAX_SIZE) {
+        fail(0, "cannot slice %s" TOO_LARGE, bytes_text(len, text));
+        return NULL;
+    }
+    return new_slice(arena, (const uchar*)data, (u32)len);
+}
+
+MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len) {
+
+    ASSERT_ARENA(arena);
+    if (!mymem_range_ok(arena->used_bytes, offset, len)) {
+        char want[TEXT_MAX];
+        char at[TEXT_MAX];
+        char have[TEXT_MAX];
+        if ((u64)len > MYMEM_MAX_SIZE || (u64)offset > MYMEM_MAX_SIZE) {
+            fail(0,
+                 "cannot slice %s at offset %s" TOO_LARGE,
+                 bytes_text(len, want),
+                 number_text(offset, at));
+        } else {
+            fail(0,
+                 "cannot slice %s at offset %s: the arena uses only %s",
+                 bytes_text(len, want),
+                 number_text(offset, at),
+                 bytes_text(arena->used_bytes, have));
+        }
+        return NULL;
+    }
+    return new_slice(arena, arena->data + offset, (u32)len);
+}
+
+MySlice* mymem_slice_str(MyArena* arena, const char* s) {
+
+    ASSERT_ARENA(arena);
+    assert(s != NULL);
+    return mymem_slice_view(arena, s, strlen(s));
+}
+
+MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
+                         size_t len) {
+
+    ASSERT_ARENA(arena);
+    assert(slice != NULL);
+    if (!mymem_range_ok(slice->len, start, len)) {
+        char want[TEXT_MAX];
+        char at[TEXT_MAX];
+        char have[TEXT_MAX];
+        if ((u64)len > MYMEM_MAX_SIZE || (u64)start > MYMEM_MAX_SIZE) {
+            fail(0,
+                 "cannot slice %s at offset %s" TOO_LARGE,
+                 bytes_text(len, want),
+                 number_text(start, at));
+        } else {
+            fail(0,
+                 "cannot slice %s at offset %s: the slice uses only %s",
+                 bytes_text(len, want),
+                 number_text(start, at),
+                 bytes_text(slice->len, have));
+        }
+        return NULL;
+    }
+    return new_slice(arena, slice->data + start, (u32)len);
+}
+
+const uchar* mymem_slice_data(const MySlice* slice) {
+
+    assert(slice != NULL);
+    return slice->data;
+}
+
+u32 mymem_slice_len(const MySlice* slice) {
+
+    assert(slice != NULL);
+    return slice->len;
+}
+
+int mymem_slice_eq(const MySlice* a, const MySlice* b) {
+
+    assert(a != NULL && b != NULL);
+    if (a->len != b->len) {
+        return 0;
+    }
+    return a->len == 0 || memcmp(a->data, b->data, a->len) == 0;
+}
+
+int mymem_slice_cmp(const MySlice* a, const MySlice* b) {
+
+    assert(a != NULL && b != NULL);
+    const u32 n = a->len < b->len ? a->len : b->len;
+    const int c = n != 0 ? memcmp(a->data, b->data, n) : 0;
+    if (c != 0) {
+        return c;
+    }
+    return a->len < b->len ? -1 : (a->len > b->len ? 1 : 0);
+}
+
 // File format, version 2. Every field is little-endian whatever the machine,
 // so a file saved on one machine loads on any other:
 //
