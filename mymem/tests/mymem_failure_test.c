@@ -71,6 +71,22 @@ static void expect_null(const char* what, const void* p) {
            why.message);
 }
 
+/* A call that must return NULL, with a message that names the problem. */
+static void expect_null_saying(const char* what, const void* p,
+                               const char* part1, const char* part2,
+                               const char* part3) {
+
+    assert(p == NULL);
+    const MyResult why = mymem_last_error();
+    assert(why.success == 0 && why.message[0] != '\0');
+    assert(part1 == NULL || strstr(why.message, part1) != NULL);
+    assert(part2 == NULL || strstr(why.message, part2) != NULL);
+    assert(part3 == NULL || strstr(why.message, part3) != NULL);
+    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n",
+           what,
+           why.message);
+}
+
 /* Says, before a test's output, that its failures are deliberate. */
 static void explain_expected_failures(const char* test) {
 
@@ -166,6 +182,41 @@ int mymem_failure_test_main(void) {
     expect_null("push a negative count", MYMEM_PUSH_ARRAY(a, int, -1));
     expect_null("push aligned past the capacity",
                 mymem_arena_push(a, 1, 1, 4096));
+    expect_null_saying("push aligned to 0",
+                       mymem_arena_push(a, 1, 1, 0),
+                       "cannot push 1 byte",
+                       "alignment 0 is not a power of two",
+                       NULL);
+    expect_null_saying("push aligned to 3",
+                       mymem_arena_push(a, 1, 1, 3),
+                       "alignment 3 is not a power of two",
+                       NULL,
+                       NULL);
+    expect_null_saying("push aligned to 6",
+                       mymem_arena_push(a, 1, 1, 6),
+                       "alignment 6 is not a power of two",
+                       NULL,
+                       NULL);
+    expect_null_saying("push aligned to 12",
+                       mymem_arena_push(a, 1, 1, 12),
+                       "alignment 12 is not a power of two",
+                       NULL,
+                       NULL);
+    expect_null_saying("push aligned to 2^32 - 1",
+                       mymem_arena_push(a, 1, 1, 0xFFFFFFFFu),
+                       "alignment 4294967295 is not a power of two",
+                       NULL,
+                       NULL);
+    expect_null_saying("push_zero aligned to 3",
+                       mymem_arena_push_zero(a, 1, 1, 3),
+                       "alignment 3 is not a power of two",
+                       NULL,
+                       NULL);
+    expect_null_saying("push_copy aligned to 12",
+                       mymem_arena_push_copy(a, "x", 1, 1, 12),
+                       "alignment 12 is not a power of two",
+                       NULL,
+                       NULL);
     expect_null("push_zero too big", mymem_arena_push_zero(a, 1, 7, 1));
     expect_null("push_copy too big",
                 mymem_arena_push_copy(a, "abcdefg", 1, 7, 1));

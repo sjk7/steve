@@ -385,8 +385,9 @@ static const char* push_text(size_t size, size_t count, char* buf) {
 
 // Reserve `count` elements of `size` bytes at an `align`-aligned address,
 // for the push functions. Returns NULL, changing nothing and setting the
-// message for mymem_last_error, if size * count is over MYMEM_MAX_SIZE or
-// does not fit in the free space; on success sets *bytes to size * count.
+// message for mymem_last_error, if `align` is not a power of two, if
+// size * count is over MYMEM_MAX_SIZE, or if it does not fit in the free
+// space; on success sets *bytes to size * count.
 static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
                       u32* bytes) {
 
@@ -407,6 +408,14 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
         char free_text[TEXT_MAX];
         char pad_text[TEXT_MAX];
         push_text(size, count, what);
+        if (align == 0 || (align & (align - 1)) != 0) {
+            char align_text[TEXT_MAX];
+            fail(0,
+                 "cannot push %s: alignment %s is not a power of two",
+                 what,
+                 number_text(align, align_text));
+            return NULL;
+        }
         if (size != 0 && (u64)count > MYMEM_MAX_SIZE / (u64)size) {
             fail(0, "cannot push %s" TOO_LARGE, what);
             return NULL;
