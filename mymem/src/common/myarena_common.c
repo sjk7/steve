@@ -5,6 +5,41 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef MYMEM_ASAN
+#include <sanitizer/asan_interface.h>
+#endif
+
+// Memory past used_bytes is "unused": callers must not touch it. In ASan
+// builds it is poisoned, and every change to used_bytes goes through these
+// helpers to keep the poisoning in step. Elsewhere they compile to nothing.
+static void mark_used(uchar* p, u32 n) {
+#ifdef MYMEM_ASAN
+    ASAN_UNPOISON_MEMORY_REGION(p, n);
+#else
+    (void)p;
+    (void)n;
+#endif
+}
+
+static void mark_unused(uchar* p, u32 n) {
+#ifdef MYMEM_ASAN
+    ASAN_POISON_MEMORY_REGION(p, n);
+#else
+    (void)p;
+    (void)n;
+#endif
+}
+
+// Drop the used bytes from `from` on: overwrite them in debug builds (see
+// MYMEM_FILL_DISCARDED), mark them unused, and shrink used_bytes to `from`.
+static void discard(MyArena* arena, u32 from) {
+    u32 n = arena->used_bytes - from;
+#ifdef MYMEM_FILL_DISCARDED
+    memset(arena->data + from, MYMEM_DISCARDED_BYTE, n);
+#endif
+    mark_unused(arena->data + from, n);
+    arena->used_bytes = from;
+}
 
 // Holds the text of the most recent failed MyResult. Shared by every arena
 // and not thread-safe: see MyResult in mytypes.h.
@@ -47,6 +82,7 @@ MyArena* mymem_arena_create(u32 size) {
     }
     arena->capacity_bytes = size;
     arena->used_bytes = 0;
+    mark_unused(arena->data, size);
     return arena;
 }
 
@@ -71,6 +107,10 @@ MyResult mymem_arena_resize(MyArena* arena, u32 new_size, bool keep_existing) {
         keep = arena->used_bytes < new_size ? arena->used_bytes : new_size;
         memcpy(new_data, arena->data, keep);
     }
+    mark_unused(new_data + keep, new_size - keep);
+    // Unpoison before unmapping: ASan would otherwise still treat the
+    // addresses as poisoned if a later mapping reuses them.
+    mark_used(arena->data, arena->capacity_bytes);
     mymem_os_unmap(arena->data, arena->capacity_bytes);
 
     arena->data = new_data;
@@ -83,13 +123,14 @@ void mymem_arena_destroy(MyArena* arena) {
     if (arena == NULL) {
         return;
     }
+    mark_used(arena->data, arena->capacity_bytes); // see mymem_arena_resize
     mymem_os_unmap(arena->data, arena->capacity_bytes);
     free(arena);
 }
 
 void mymem_arena_clear(MyArena* arena) {
     assert(arena != NULL);
-    arena->used_bytes = 0;
+    discard(arena, 0);
 }
 
 u32 mymem_arena_get_capacity(const MyArena* arena) {
@@ -122,6 +163,7 @@ MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size) {
                     (unsigned long)free_bytes);
     }
     if (size != 0) {
+        mark_used(arena->data + arena->used_bytes, size);
         memcpy(arena->data + arena->used_bytes, data, size);
     }
     arena->used_bytes += size;
@@ -308,9 +350,15 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
         return r;
     }
 
+    // Claim the bytes before reading into them, so that any failure below
+    // is undone by one discard().
+    mark_used(arena->data + start, (u32)length);
+    arena->used_bytes = start + (u32)length;
+
     errno = 0;
     if (fread(arena->data + start, 1, (size_t)length, file) != (size_t)length) {
         err = ferror(file) ? errno : 0;
+        discard(arena, start);
         fclose(file);
         return fail(err,
                     err ? "Failed to read arena data from '%s'"
@@ -319,15 +367,17 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
                     filename);
     }
     if (fgetc(file) != EOF) {
+        discard(arena, start);
         fclose(file);
         return fail(0, "'%s' has more data than its header says", filename);
     }
     errno = 0;
     if (fclose(file) != 0) {
-        return fail(errno, "Failed to close '%s'", filename);
+        err = errno;
+        discard(arena, start);
+        return fail(err, "Failed to close '%s'", filename);
     }
 
-    arena->used_bytes = start + (u32)length;
     if (offset != NULL) {
         *offset = start;
     }
@@ -354,7 +404,7 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename) {
                     (double)length);
     }
     // Replace the contents: from here, a failure leaves the arena empty.
-    arena->used_bytes = 0;
+    discard(arena, 0);
     return append_arena_data(arena, file, filename, length, NULL);
 }
 
@@ -396,7 +446,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     // The size is not known up front (and ftell cannot report sizes over
     // 2 GiB on Windows), so read until end of file, growing as needed.
     // used_bytes advances as data arrives so that a resize keeps it; on
-    // failure it goes back to `start`.
+    // failure, discard() takes it back to `start`.
     start = arena->used_bytes;
     for (;;) {
         room = arena->capacity_bytes - arena->used_bytes;
@@ -407,7 +457,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
             }
             ungetc(c, file);
             if (arena->used_bytes == MAX_ARENA_BYTES) {
-                arena->used_bytes = start;
+                discard(arena, start);
                 fclose(file);
                 return fail(0,
                             "'%s' is too large to append: it would take the "
@@ -417,19 +467,22 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
             }
             r = ensure_free(arena, 1, false);
             if (!r.success) { // could not map more memory
-                arena->used_bytes = start;
+                discard(arena, start);
                 fclose(file);
                 return r;
             }
             continue;
         }
+        // Open up the free space for fread, then re-mark what it left.
+        mark_used(arena->data + arena->used_bytes, (u32)room);
         errno = 0;
         got = fread(arena->data + arena->used_bytes, 1, room, file);
         arena->used_bytes += (u32)got;
+        mark_unused(arena->data + arena->used_bytes, (u32)(room - got));
         if (got < room) {
             if (ferror(file)) {
                 err = errno;
-                arena->used_bytes = start;
+                discard(arena, start);
                 fclose(file);
                 return fail(err, "Failed to read '%s'", filename);
             }
@@ -440,7 +493,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     errno = 0;
     if (fclose(file) != 0) {
         err = errno;
-        arena->used_bytes = start;
+        discard(arena, start);
         return fail(err, "Failed to close '%s'", filename);
     }
     if (offset != NULL) {
