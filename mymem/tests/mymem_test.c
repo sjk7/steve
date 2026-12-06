@@ -427,8 +427,9 @@ int mymem_push_test_main(void) {
     for (i = 0; i < 10; ++i) {
         assert(zeros[i] == 0);
     }
-    copy = MYMEM_PUSH_COPY(a, scores, MYMEM_COUNTOF(scores));
+    copy = MYMEM_PUSH_COPY(a, int, scores, MYMEM_COUNTOF(scores));
     assert(copy != NULL && copy != scores);
+    assert((uintptr_t)copy % MYMEM_ALIGNOF(int) == 0);
     assert(memcmp(copy, scores, sizeof(scores)) == 0);
 
     /* An array type works through a typedef. */
@@ -444,6 +445,12 @@ int mymem_push_test_main(void) {
     used = mymem_arena_get_used(a);
     assert(MYMEM_PUSH_ARRAY(a, double, 1000) == NULL);
     assert(mymem_arena_push(a, 0x10000, 0x10000, 1) == NULL);
+    /* A negative count, or one too big for a u32, is refused, not cut
+     * short: (u32)0x100000002 would have been 2. */
+    assert(MYMEM_PUSH_ARRAY(a, char, -1) == NULL);
+    if ((size_t)-1 > 0xFFFFFFFFu) {
+        assert(MYMEM_PUSH_ARRAY(a, char, (size_t)0xFFFFFFFFu + 3) == NULL);
+    }
     assert(mymem_arena_get_used(a) == used);
 
     /* Saving includes the zeroed padding (ASan must not see it as unused),
@@ -469,5 +476,46 @@ int mymem_push_test_main(void) {
     mymem_arena_destroy(a);
     mymem_arena_destroy(b);
     mymem_arena_destroy(big);
+    return 0;
+}
+
+/* Typed values out of arena bytes, the PUN way: copied, never cast. */
+int mymem_get_test_main(void) {
+    struct Pair {
+        int a;
+        double b;
+    };
+    struct Pair in = {7, 2.5};
+    struct Pair out = {0, 0.0};
+    double d = 1.25;
+    double d_out = 0.0;
+    char name[3];
+    MyArena* a = mymem_arena_create(64);
+    MyResult r;
+    assert(a != NULL);
+
+    /* Bytes put in with write, at offsets no double or struct could be
+     * aligned to (3 and 3 + sizeof(double)). */
+    assert(mymem_arena_write(a, "abc", 3).success);
+    assert(mymem_arena_write(a, &d, sizeof(d)).success);
+    assert(mymem_arena_write(a, &in, sizeof(in)).success);
+
+    assert(MYMEM_GET(a, 3, d_out).success);
+    assert(d_out == 1.25);
+    assert(MYMEM_GET(a, 3 + (u32)sizeof(double), out).success);
+    assert(out.a == 7 && out.b == 2.5);
+    assert(MYMEM_GET(a, 0, name).success); /* an array: all 3 bytes */
+    assert(memcmp(name, "abc", 3) == 0);
+
+    /* Past the used bytes: fails and leaves the variable alone. */
+    d_out = -1.0;
+    r = MYMEM_GET(a, mymem_arena_get_used(a) - 4, d_out);
+    assert(!r.success);
+    assert(strstr(r.message, "only") != NULL);
+    assert(d_out == -1.0);
+    assert(!MYMEM_GET(a, 0xFFFFFFFFu, d_out).success); /* no wrap-around */
+    assert(d_out == -1.0);
+
+    mymem_arena_destroy(a);
     return 0;
 }

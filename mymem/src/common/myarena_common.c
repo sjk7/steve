@@ -166,10 +166,29 @@ uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size) {
     return arena->data + offset;
 }
 
+MyResult mymem_arena_get(const MyArena* arena, u32 offset, void* dst,
+                         size_t size) {
+    ASSERT_ARENA(arena);
+    assert(dst != NULL || size == 0);
+
+    // Two checks, so that offset + size can never wrap around.
+    if (size > arena->used_bytes || offset > arena->used_bytes - size) {
+        return fail(0, "cannot get %lu bytes at offset %lu: only %lu bytes "
+                       "are used",
+                    (unsigned long)size, (unsigned long)offset,
+                    (unsigned long)arena->used_bytes);
+    }
+    if (size != 0) {
+        memcpy(dst, arena->data + offset, size);
+    }
+    return ok();
+}
+
 // Reserve `count` elements of `size` bytes at an `align`-aligned address,
 // for the push functions. Returns NULL, changing nothing, if it does not fit
-// or size * count overflows; on success sets *bytes to size * count.
-static uchar* reserve(MyArena* arena, u32 size, u32 count, u32 align,
+// or size * count is larger than any arena; on success sets *bytes to
+// size * count.
+static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
                       u32* bytes) {
     uintptr_t base;
     uintptr_t aligned;
@@ -179,10 +198,14 @@ static uchar* reserve(MyArena* arena, u32 size, u32 count, u32 align,
     ASSERT_ARENA(arena);
     assert(align != 0 && (align & (align - 1)) == 0); // a power of two
 
-    if (size != 0 && count > 0xFFFFFFFFu / size) {
-        return NULL; // size * count would overflow
+    // Checked in size_t, before any narrowing: no arena holds more than
+    // 0xFFFFFFFF bytes, so anything larger cannot fit. Dividing, rather than
+    // multiplying first, means size * count is never computed if it would
+    // wrap.
+    if (size != 0 && count > (size_t)0xFFFFFFFFu / size) {
+        return NULL;
     }
-    *bytes = size * count;
+    *bytes = (u32)(size * count);
 
     // Align the address, not just the offset, so alignments larger than
     // the mapping's own (a page) are still honoured.
@@ -211,7 +234,7 @@ static uchar* reserve(MyArena* arena, u32 size, u32 count, u32 align,
     return arena->data + start;
 }
 
-void* mymem_arena_push(MyArena* arena, u32 size, u32 count, u32 align) {
+void* mymem_arena_push(MyArena* arena, size_t size, size_t count, u32 align) {
     u32 bytes;
     uchar* p = reserve(arena, size, count, align, &bytes);
 #ifdef MYMEM_FILL_FRESH
@@ -222,7 +245,8 @@ void* mymem_arena_push(MyArena* arena, u32 size, u32 count, u32 align) {
     return p;
 }
 
-void* mymem_arena_push_zero(MyArena* arena, u32 size, u32 count, u32 align) {
+void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
+                            u32 align) {
     u32 bytes;
     uchar* p = reserve(arena, size, count, align, &bytes);
     if (p != NULL) {
@@ -231,8 +255,8 @@ void* mymem_arena_push_zero(MyArena* arena, u32 size, u32 count, u32 align) {
     return p;
 }
 
-void* mymem_arena_push_copy(MyArena* arena, const void* src, u32 size,
-                            u32 count, u32 align) {
+void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
+                            size_t count, u32 align) {
     u32 bytes;
     uchar* p;
 
