@@ -3,6 +3,7 @@
 add_executable(mymem_test
     test_main.c
     mymem_test.c
+    mymem_failure_test.c
     mypun_test.c)
 target_link_libraries(mymem_test PRIVATE mymem::mymem)
 
@@ -40,6 +41,7 @@ set(MYMEM_TESTS
     mymem_commit_test_main
     mymem_string_test_main
     mymem_scratch_test_main
+    mymem_failure_test_main
     mypun_test_main)
 foreach(test IN LISTS MYMEM_TESTS)
     add_test(NAME ${test} COMMAND mymem_test ${test})

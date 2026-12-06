@@ -1,0 +1,364 @@
+/* mymem_failure_test.c - The unhappy paths.
+ *
+ * Provokes every failure the API can report and checks, for each:
+ *   1. the result says so (success == 0, or NULL);
+ *   2. the message is not empty and names the problem: the file, the
+ *      sizes involved, and the OS's reason (strerror) where there is one;
+ *   3. nothing was damaged: where the API promises "unchanged", the used
+ *      size and every used byte are as before, and out-parameters are not
+ *      written.
+ * Every message is printed (see it with ctest -V), so they can be read.
+ */
+#include "mymem.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define FILE_ARENA "mymem_fail_arena.bin"
+#define FILE_RAW "mymem_fail_raw.bin"
+#define FILE_MISSING "mymem_fail_missing.bin"
+#define FILE_NO_DIR "mymem_fail_no_such_dir/x.bin"
+#define ARENA_MAGIC 0x5241594Du
+#define UNTOUCHED 12345u /* an out-parameter's value before the call */
+
+/* --- Helpers ----------------------------------------------------------------
+ */
+
+/* The arena's used bytes, to compare after a failure. */
+typedef struct Snapshot {
+    u32 used;
+    unsigned char bytes[256];
+} Snapshot;
+
+static Snapshot take_snapshot(const MyArena* a) {
+    Snapshot s;
+    s.used = mymem_arena_get_used(a);
+    assert(s.used <= sizeof(s.bytes));
+    memcpy(s.bytes, mymem_arena_get_data(a), s.used);
+    return s;
+}
+
+static void expect_unchanged(const MyArena* a, const Snapshot* s) {
+    assert(mymem_arena_get_used(a) == s->used);
+    assert(memcmp(mymem_arena_get_data(a), s->bytes, s->used) == 0);
+}
+
+/* A failure whose message contains each non-NULL part. */
+static void expect_failure(const char* what, MyResult r, const char* part1,
+                           const char* part2, const char* part3) {
+    printf("  %-34s -> %s\n", what, r.message);
+    assert(r.success == 0);
+    assert(r.message != NULL && r.message[0] != '\0');
+    assert(part1 == NULL || strstr(r.message, part1) != NULL);
+    assert(part2 == NULL || strstr(r.message, part2) != NULL);
+    assert(part3 == NULL || strstr(r.message, part3) != NULL);
+}
+
+static void expect_null(const char* what, const void* p) {
+    printf("  %-34s -> NULL\n", what);
+    assert(p == NULL);
+}
+
+static void write_bytes(const char* name, const void* bytes, size_t n) {
+    FILE* f = fopen(name, "wb");
+    assert(f != NULL);
+    assert(n == 0 || fwrite(bytes, 1, n, f) == n);
+    assert(fclose(f) == 0);
+}
+
+/* A saved-arena file: 16-byte little-endian header, then `n` data bytes. */
+static void write_arena_file(const char* name, u32 magic, u32 version,
+                             u64 length, const void* data, size_t n) {
+    unsigned char file[64];
+    int i;
+    assert(16 + n <= sizeof(file));
+    for (i = 0; i < 4; ++i) {
+        file[i] = (unsigned char)(magic >> (8 * i));
+        file[4 + i] = (unsigned char)(version >> (8 * i));
+    }
+    for (i = 0; i < 8; ++i) {
+        file[8 + i] = (unsigned char)(length >> (8 * i));
+    }
+    if (n != 0) {
+        memcpy(file + 16, data, n);
+    }
+    write_bytes(name, file, 16 + n);
+}
+
+/* --- The test ---------------------------------------------------------------
+ */
+
+int mymem_failure_test_main(void) {
+    MyArena* a = mymem_arena_create(16);
+    MyArena* empty_arena = mymem_arena_create(16);
+    Snapshot snap;
+    MyResult r;
+    MyResult r2;
+    char first_message[512];
+    u32 offset;
+    u32 value;
+    MyArena* both[2];
+    MyArenaTemp s1;
+    MyArenaTemp s2;
+    assert(a != NULL && empty_arena != NULL);
+
+    printf("create\n");
+    expect_null("create(0)", mymem_arena_create(0));
+
+    /* Every test below starts from this: 10 known bytes, 6 free. */
+    assert(mymem_arena_write(a, "0123456789", 10).success);
+    snap = take_snapshot(a);
+
+    printf("write\n");
+    expect_failure("write 7 bytes, 6 free",
+                   mymem_arena_write(a, "abcdefg", 7),
+                   "Arena full",
+                   "7 bytes",
+                   "6 free");
+    expect_unchanged(a, &snap);
+
+    printf("read and get\n");
+    expect_null("read past the used bytes", mymem_arena_read(a, 8, 5));
+    expect_null("read with offset + size wrapping",
+                mymem_arena_read(a, 0xFFFFFFFFu, 2));
+    value = UNTOUCHED;
+    expect_failure("get 4 bytes at offset 8",
+                   MYMEM_GET(a, 8, value),
+                   "4 bytes",
+                   "offset 8",
+                   "uses only 10 bytes");
+    assert(value == UNTOUCHED);
+    expect_failure("get with offset + size wrapping",
+                   MYMEM_GET(a, 0xFFFFFFFFu, value),
+                   "cannot get",
+                   NULL,
+                   NULL);
+    assert(value == UNTOUCHED);
+    expect_unchanged(a, &snap);
+
+    printf("push (NULL, nothing used)\n");
+    expect_null("push 7 bytes, 6 free", mymem_arena_push(a, 1, 7, 1));
+    expect_null("push size * count overflowing",
+                mymem_arena_push(a, 0x10000, 0x10000, 1));
+    expect_null("push a negative count", MYMEM_PUSH_ARRAY(a, int, -1));
+    expect_null("push aligned past the capacity",
+                mymem_arena_push(a, 1, 1, 4096));
+    expect_null("push_zero too big", mymem_arena_push_zero(a, 1, 7, 1));
+    expect_null("push_copy too big",
+                mymem_arena_push_copy(a, "abcdefg", 1, 7, 1));
+    expect_null("push_str too big", mymem_arena_push_str(a, "abcdef"));
+    expect_null("push_strn too big", mymem_arena_push_strn(a, "abcdefgh", 6));
+    expect_null("push_fmt too big", mymem_arena_push_fmt(a, "%d", 1234567));
+    expect_unchanged(a, &snap);
+
+    printf("save\n");
+    expect_failure("save into a missing folder",
+                   mymem_arena_save(a, FILE_NO_DIR),
+                   "Failed to open",
+                   "'" FILE_NO_DIR "'",
+                   "for writing: ");
+    expect_failure(
+        "save onto a folder", mymem_arena_save(a, "."), "'.'", NULL, NULL);
+    expect_unchanged(a, &snap);
+
+    /* Load: failures found before reading the data leave the arena
+     * unchanged. Once the data is being read, the old contents are gone
+     * and a failure leaves the arena empty (see mymem.h). */
+    printf("load (unchanged)\n");
+    remove(FILE_MISSING);
+    expect_failure("load a missing file",
+                   mymem_arena_load(a, FILE_MISSING),
+                   "Failed to open",
+                   "'" FILE_MISSING "'",
+                   "for reading: ");
+    expect_unchanged(a, &snap);
+
+    write_bytes(FILE_ARENA, "", 0);
+    expect_failure("load an empty file",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "'" FILE_ARENA "'",
+                   "too short to be an arena file",
+                   NULL);
+    expect_unchanged(a, &snap);
+
+    write_bytes(FILE_ARENA, "MYAR\2\0\0\0\5\0", 10);
+    expect_failure("load a 10-byte file",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "too short to be an arena file",
+                   NULL,
+                   NULL);
+    expect_unchanged(a, &snap);
+
+    write_bytes(FILE_ARENA, "This is not an arena!", 21);
+    expect_failure("load a text file",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "'" FILE_ARENA "'",
+                   "is not an arena file",
+                   NULL);
+    expect_unchanged(a, &snap);
+
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 99, 3, "abc", 3);
+    expect_failure("load format version 99",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "version 99",
+                   "expected 2",
+                   NULL);
+    expect_unchanged(a, &snap);
+
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 1000, NULL, 0);
+    expect_failure("load 1000 bytes into 16",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "does not fit",
+                   "1000 bytes",
+                   "capacity is 16");
+    expect_unchanged(a, &snap);
+
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, ~(u64)0, NULL, 0);
+    expect_failure("load a header claiming 2^64 - 1",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "does not fit",
+                   "18446744073709551615 bytes",
+                   NULL);
+    expect_unchanged(a, &snap);
+
+    expect_failure(
+        "load a folder", mymem_arena_load(a, "."), "'.'", NULL, NULL);
+    expect_unchanged(a, &snap);
+
+    printf("load (left empty)\n");
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 8, "abc", 3);
+    expect_failure("load: header says 8, file has 3",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "'" FILE_ARENA "'",
+                   "cut short",
+                   NULL);
+    assert(mymem_arena_get_used(a) == 0);
+
+    assert(mymem_arena_write(a, "0123456789", 10).success);
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 3, "abcdefgh", 8);
+    expect_failure("load: header says 3, file has 8",
+                   mymem_arena_load(a, FILE_ARENA),
+                   "more data than its header says",
+                   NULL,
+                   NULL);
+    assert(mymem_arena_get_used(a) == 0);
+
+    /* Back to the 10 known bytes for the appends. */
+    assert(mymem_arena_write(a, "0123456789", 10).success);
+    expect_unchanged(a, &snap);
+
+    printf("append_file (unchanged, offset not written)\n");
+    offset = UNTOUCHED;
+    expect_failure("append a missing file",
+                   mymem_arena_append_file(a, FILE_MISSING, &offset),
+                   "Failed to open",
+                   "'" FILE_MISSING "'",
+                   NULL);
+    write_bytes(FILE_ARENA, "This is not an arena!", 21);
+    expect_failure("append a text file",
+                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   "is not an arena file",
+                   NULL,
+                   NULL);
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 10, "abcdefghij", 10);
+    expect_failure("append 10 bytes, 6 free",
+                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   "does not fit",
+                   "10 bytes",
+                   "6 free");
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 5, "ab", 2);
+    expect_failure("append: header says 5, file has 2",
+                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   "cut short",
+                   NULL,
+                   NULL);
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 2, "abcd", 4);
+    expect_failure("append: header says 2, file has 4",
+                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   "more data than its header says",
+                   NULL,
+                   NULL);
+    assert(offset == UNTOUCHED);
+    expect_unchanged(a, &snap);
+
+    printf("append_raw_file (unchanged, offset not written)\n");
+    expect_failure("append_raw a missing file",
+                   mymem_arena_append_raw_file(a, FILE_MISSING, &offset),
+                   "Failed to open",
+                   "'" FILE_MISSING "'",
+                   "for reading: ");
+    write_bytes(FILE_RAW, "abcdefg", 7);
+    expect_failure("append_raw 7 bytes, 6 free",
+                   mymem_arena_append_raw_file(a, FILE_RAW, &offset),
+                   "'" FILE_RAW "'",
+                   "does not fit",
+                   "6 bytes free");
+    expect_failure("append_raw a folder",
+                   mymem_arena_append_raw_file(a, ".", &offset),
+                   "'.'",
+                   NULL,
+                   NULL);
+    assert(offset == UNTOUCHED);
+    expect_unchanged(a, &snap);
+
+    /* The edge: exactly the free space fits; then nothing more does. */
+    write_bytes(FILE_RAW, "abcdef", 6);
+    assert(mymem_arena_append_raw_file(a, FILE_RAW, &offset).success);
+    assert(offset == 10 && mymem_arena_get_used(a) == 16);
+    write_bytes(FILE_RAW, "z", 1);
+    offset = UNTOUCHED;
+    expect_failure("append_raw 1 byte to a full arena",
+                   mymem_arena_append_raw_file(a, FILE_RAW, &offset),
+                   "does not fit",
+                   "0 bytes free",
+                   NULL);
+    assert(offset == UNTOUCHED && mymem_arena_get_used(a) == 16);
+    expect_failure("write 1 byte to a full arena",
+                   mymem_arena_write(a, "z", 1),
+                   "Arena full",
+                   "cannot write 1 byte,",
+                   "0 free");
+    expect_null("push 1 byte to a full arena", mymem_arena_push(a, 1, 1, 1));
+    mymem_arena_pop(a, 6);
+    expect_unchanged(a, &snap);
+
+    /* Asserts catch a bad pop in debug builds; release builds (where the
+     * library has NDEBUG) must then change nothing. */
+#ifndef MYMEM_TEST_EXPECT_FILL
+    printf("pop out of range (release: no change)\n");
+    mymem_arena_pop(a, 11);
+    mymem_arena_pop_to(a, 11);
+    expect_unchanged(a, &snap);
+#endif
+
+    printf("scratch\n");
+    s1 = mymem_scratch_begin(NULL, 0);
+    s2 = mymem_scratch_begin(&s1.arena, 1);
+    both[0] = s1.arena;
+    both[1] = s2.arena;
+    expect_null("scratch with both in conflicts",
+                mymem_scratch_begin(both, 2).arena);
+    mymem_scratch_end(s2);
+    mymem_scratch_end(s1);
+    mymem_scratch_release();
+
+    printf("result messages\n");
+    /* Success: success == 1 and an empty message, never NULL. */
+    r = mymem_arena_save(empty_arena, FILE_ARENA);
+    assert(r.success == 1 && r.message != NULL && r.message[0] == '\0');
+    /* Failures share one buffer: a later failure replaces the text an
+     * earlier result points to (documented on MyResult). Copy to keep. */
+    r = mymem_arena_load(a, FILE_MISSING);
+    strcpy(first_message, r.message);
+    r2 = mymem_arena_write(a, "abcdefg", 7);
+    assert(r.message == r2.message);
+    assert(strcmp(r.message, first_message) != 0);
+    assert(strstr(first_message, FILE_MISSING) != NULL);
+    printf("  shared buffer: copied message kept -> %s\n", first_message);
+
+    remove(FILE_ARENA);
+    remove(FILE_RAW);
+    mymem_arena_destroy(a);
+    mymem_arena_destroy(empty_arena);
+    return 0;
+}

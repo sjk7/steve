@@ -104,6 +104,24 @@ static MyResult fail(int err, const char* fmt, ...) {
     return result;
 }
 
+// "1 byte" or "N bytes", exact for any u64: C90 printf has no %llu, and
+// going through a double would round sizes past 2^53. `buf` must hold at
+// least BYTES_TEXT_MAX chars. Returns buf, for use as a %s argument.
+#define BYTES_TEXT_MAX 32
+static const char* bytes_text(u64 n, char* buf) {
+    char digits[21]; // 2^64 - 1 has 20 digits
+    int i = 20;
+    const char* unit = n == 1 ? "byte" : "bytes";
+
+    digits[i] = '\0';
+    do {
+        digits[--i] = (char)('0' + (int)(n % 10));
+        n /= 10;
+    } while (n != 0);
+    snprintf(buf, BYTES_TEXT_MAX, "%s %s", digits + i, unit);
+    return buf;
+}
+
 static MyResult ok(void) {
     MyResult result = {1, ""};
     return result;
@@ -197,6 +215,7 @@ uchar* mymem_arena_get_data(const MyArena* arena) {
 
 MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size) {
     u32 free_bytes;
+    char text[BYTES_TEXT_MAX];
 
     ASSERT_ARENA(arena);
     assert(data != NULL || size == 0);
@@ -205,13 +224,13 @@ MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size) {
     free_bytes = arena->capacity_bytes - arena->used_bytes;
     if (size > free_bytes) {
         return fail(0,
-                    "Arena full: cannot write %lu bytes, %lu free",
-                    (unsigned long)size,
+                    "Arena full: cannot write %s, %lu free",
+                    bytes_text(size, text),
                     (unsigned long)free_bytes);
     }
     if (!commit_to(arena, arena->used_bytes + size)) {
-        return fail(0, "Out of memory: cannot commit %lu more bytes",
-                    (unsigned long)size);
+        return fail(0, "Out of memory: cannot commit %s more",
+                    bytes_text(size, text));
     }
     if (size != 0) {
         mark_used(arena->data + arena->used_bytes, size);
@@ -233,15 +252,17 @@ uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size) {
 
 MyResult mymem_arena_get(const MyArena* arena, u32 offset, void* dst,
                          size_t size) {
+    char want[BYTES_TEXT_MAX];
+    char have[BYTES_TEXT_MAX];
+
     ASSERT_ARENA(arena);
     assert(dst != NULL || size == 0);
 
     // Two checks, so that offset + size can never wrap around.
     if (size > arena->used_bytes || offset > arena->used_bytes - size) {
-        return fail(0, "cannot get %lu bytes at offset %lu: only %lu bytes "
-                       "are used",
-                    (unsigned long)size, (unsigned long)offset,
-                    (unsigned long)arena->used_bytes);
+        return fail(0, "cannot get %s at offset %lu: the arena uses only %s",
+                    bytes_text(size, want), (unsigned long)offset,
+                    bytes_text(arena->used_bytes, have));
     }
     if (size != 0) {
         memcpy(dst, arena->data + offset, size);
@@ -517,22 +538,22 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
                                   u32* offset) {
     u32 start = arena->used_bytes;
     u32 free_bytes = arena->capacity_bytes - start;
+    char text[BYTES_TEXT_MAX];
     int err;
 
     if (length > free_bytes) {
         fclose(file);
         return fail(0,
-                    "'%s' does not fit: it holds %.0f bytes, the arena has "
-                    "%lu free",
+                    "'%s' does not fit: it holds %s, the arena has %lu free",
                     filename,
-                    (double)length,
+                    bytes_text(length, text),
                     (unsigned long)free_bytes);
     }
 
     if (!commit_to(arena, start + (u32)length)) {
         fclose(file);
-        return fail(0, "Out of memory: cannot commit %.0f bytes for '%s'",
-                    (double)length, filename);
+        return fail(0, "Out of memory: cannot commit %s for '%s'",
+                    bytes_text(length, text), filename);
     }
 
     // Claim the bytes before reading into them, so that any failure below
@@ -573,6 +594,7 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename) {
     FILE* file = NULL;
     u64 length = 0;
     MyResult r;
+    char text[BYTES_TEXT_MAX];
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -586,10 +608,10 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename) {
     if (length > arena->capacity_bytes) {
         fclose(file);
         return fail(0,
-                    "'%s' does not fit: it holds %.0f bytes, the arena's "
-                    "capacity is %lu",
+                    "'%s' does not fit: it holds %s, the arena's capacity "
+                    "is %lu",
                     filename,
-                    (double)length,
+                    bytes_text(length, text),
                     (unsigned long)arena->capacity_bytes);
     }
     // Replace the contents: from here, a failure leaves the arena empty.
@@ -618,6 +640,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     u32 start;
     u32 pos;
     FILE* file;
+    char text[BYTES_TEXT_MAX];
     int err;
 
     ASSERT_ARENA(arena);
@@ -645,9 +668,9 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
                 discard(arena, start);
                 fclose(file);
                 return fail(0,
-                            "'%s' does not fit in the arena's %lu free bytes",
+                            "'%s' does not fit: the arena has %s free",
                             filename,
-                            (unsigned long)(arena->capacity_bytes - start));
+                            bytes_text(arena->capacity_bytes - start, text));
             }
             break;
         }
