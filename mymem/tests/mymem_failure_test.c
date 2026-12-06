@@ -362,3 +362,146 @@ int mymem_failure_test_main(void) {
     mymem_arena_destroy(empty_arena);
     return 0;
 }
+
+/* --- u32 limits ---------------------------------------------------------------
+ *
+ * Sizes and offsets are u32. Each case below is chosen so that careless
+ * arithmetic would wrap around to a small number that looks fine (and the
+ * call would wrongly succeed): it must fail, report the real number, and
+ * change nothing. */
+int mymem_overflow_test_main(void) {
+    const u32 max = 0xFFFFFFFFu; /* 2^32 - 1: the largest u32 */
+    const int wide = sizeof(size_t) > 4; /* size_t can exceed a u32 */
+    MyArena* a = mymem_arena_create(16);
+    MyArena* big;
+    Snapshot snap;
+    u32 value = UNTOUCHED;
+    u32 offset = UNTOUCHED;
+    char* s;
+    assert(a != NULL);
+    assert(mymem_arena_write(a, "0123456789", 10).success); /* 6 free */
+    snap = take_snapshot(a);
+
+    printf("write: used + size\n");
+    expect_failure("write 2^32 - 1 bytes", mymem_arena_write(a, "x", max),
+                   "4294967295 bytes", "6 free", NULL);
+    /* 10 + (2^32 - 6) = 2^32 + 4: wraps to 4, which would "fit". */
+    expect_failure("write 2^32 - 6 bytes (sum wraps to 4)",
+                   mymem_arena_write(a, "x", max - 5), "4294967290 bytes",
+                   NULL, NULL);
+    expect_unchanged(a, &snap);
+
+    printf("read and get: offset + size\n");
+    expect_null("read at 2^32 - 1, 2 bytes (wraps to 1)",
+                mymem_arena_read(a, max, 2));
+    expect_null("read at 2, 2^32 - 1 bytes (wraps to 1)",
+                mymem_arena_read(a, 2, max));
+    expect_failure("get 4 bytes at 2^32 - 1 (wraps to 3)",
+                   MYMEM_GET(a, max, value), "offset 4294967295", NULL,
+                   NULL);
+    if (wide) {
+        /* A size_t size of 2^32 + 4 must not be cut to a u32 4. */
+        expect_failure("get 2^32 + 4 bytes (u32 would be 4)",
+                       mymem_arena_get(a, 0, &value, (size_t)max + 5),
+                       "4294967300 bytes", NULL, NULL);
+    }
+    assert(value == UNTOUCHED);
+    expect_unchanged(a, &snap);
+
+    printf("push: used + bytes, size * count, truncation\n");
+    expect_null("push 2^32 - 6 bytes (sum wraps to 4)",
+                mymem_arena_push(a, 1, (size_t)max - 5, 1));
+    expect_null("push 2 * 2^31 (product is 2^32: u32 0)",
+                mymem_arena_push(a, 2, 0x80000000u, 1));
+    expect_null("push (2^31 + 1) * 2 (u32 product 2)",
+                mymem_arena_push(a, 0x80000001u, 2, 1));
+    expect_null("push SIZE_MAX * 2 (size_t wraps)",
+                mymem_arena_push(a, (size_t)-1, 2, 1));
+    expect_null("push 2 * SIZE_MAX (size_t wraps)",
+                mymem_arena_push(a, 2, (size_t)-1, 1));
+    if (wide) {
+        expect_null("push count 2^32 + 2 (u32 would be 2)",
+                    mymem_arena_push(a, 1, (size_t)max + 3, 1));
+        expect_null("push size 2^32 + 2 (u32 would be 2)",
+                    mymem_arena_push(a, (size_t)max + 3, 1, 1));
+        expect_null("MYMEM_PUSH_ARRAY count 2^32 + 2",
+                    MYMEM_PUSH_ARRAY(a, char, (size_t)max + 3));
+    }
+    expect_null("push aligned to 2^31", mymem_arena_push(a, 1, 1, 0x80000000u));
+    expect_unchanged(a, &snap);
+    /* Not a failure: push_strn with n = SIZE_MAX stops at the string's end. */
+    s = mymem_arena_push_strn(a, "abc", (size_t)-1);
+    assert(s != NULL && strcmp(s, "abc") == 0);
+    mymem_arena_pop(a, 4);
+    expect_unchanged(a, &snap);
+
+    printf("files: 64-bit lengths that do not fit a u32\n");
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 1, NULL, 0);
+    expect_failure("load a header of 2^32 (u32 would be 0)",
+                   mymem_arena_load(a, FILE_ARENA), "does not fit",
+                   "4294967296 bytes", NULL);
+    expect_unchanged(a, &snap);
+    /* The header claims 2^32 + 3 and 3 bytes follow: cut to a u32, that
+     * would be a perfectly good 3-byte file. */
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 4, "abc", 3);
+    expect_failure("load a header of 2^32 + 3 (u32 would be 3)",
+                   mymem_arena_load(a, FILE_ARENA), "does not fit",
+                   "4294967299 bytes", NULL);
+    expect_unchanged(a, &snap);
+    expect_failure("append a header of 2^32 + 3",
+                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   "does not fit", "4294967299 bytes", NULL);
+    assert(offset == UNTOUCHED);
+    expect_unchanged(a, &snap);
+    remove(FILE_ARENA);
+    mymem_arena_destroy(a);
+
+    printf("a 4 GiB - 1 arena\n");
+    big = mymem_arena_create(max); /* address space only: cheap */
+    if (big == NULL) {
+        printf("  cannot reserve 4 GiB of address space here: skipped\n");
+        return 0;
+    }
+    assert(mymem_arena_get_capacity(big) == max);
+    assert(mymem_arena_get_committed(big) == 0);
+    assert(mymem_arena_write(big, "x", 1).success);
+    assert(mymem_arena_get_committed(big) == 64u * 1024u);
+    expect_null("push 2^32 - 1 bytes into 2^32 - 2 free",
+                mymem_arena_push(big, 1, max, 1));
+    expect_failure("write 2^32 - 1 bytes into 2^32 - 2 free",
+                   mymem_arena_write(big, "x", max), "4294967295 bytes",
+                   "4294967294 free", NULL);
+    assert(mymem_arena_get_used(big) == 1);
+    assert(mymem_arena_get_committed(big) == 64u * 1024u);
+
+    /* Fill it to the very last byte. Release builds only: there a push
+     * just commits pages without touching them, so this costs no real
+     * memory; debug builds would fill all 4 GiB with 0xCD. */
+#ifndef MYMEM_TEST_EXPECT_FILL
+    if (mymem_arena_push(big, 1, max - 1, 1) == NULL) {
+        printf("  the OS refused to commit 4 GiB: top-end checks skipped\n");
+    } else {
+        unsigned char* data = mymem_arena_get_data(big);
+        /* Commit rounds up to 64 KiB steps; at the top it must stop at the
+         * capacity (2^32 - 1), not wrap past it. */
+        assert(mymem_arena_get_used(big) == max);
+        assert(mymem_arena_get_committed(big) == max);
+        data[max - 1] = 7; /* the last byte is real memory */
+        assert(mymem_arena_read(big, max - 1, 1) != NULL);
+        expect_null("read 1 byte at 2^32 - 1 (past the end)",
+                    mymem_arena_read(big, max, 1));
+        expect_null("read 2 bytes at 2^32 - 2", mymem_arena_read(big, max - 1, 2));
+        expect_failure("write 1 byte into a full 4 GiB arena",
+                       mymem_arena_write(big, "x", 1), "cannot write 1 byte,",
+                       "0 free", NULL);
+        expect_null("push 1 byte into a full 4 GiB arena",
+                    mymem_arena_push(big, 1, 1, 1));
+        mymem_arena_pop_to(big, 1);
+        assert(mymem_arena_get_used(big) == 1);
+        assert(mymem_arena_get_committed(big) == max); /* kept for reuse */
+        printf("  filled to 2^32 - 1, checked the top end, rolled back\n");
+    }
+#endif
+    mymem_arena_destroy(big);
+    return 0;
+}
