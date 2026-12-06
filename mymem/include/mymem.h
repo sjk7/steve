@@ -5,9 +5,10 @@
 
 typedef struct myarena {
     uchar *data;
-    size_t size;
+    u32 used_bytes;
+    u32 capacity_bytes;
+
 } myarena;
 
-
-myarena *mymem_arena_create(size_t size);
+myarena mymem_arena_create(u32 size);
 void mymem_arena_destroy(myarena *arena);

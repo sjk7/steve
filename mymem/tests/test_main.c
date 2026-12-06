@@ -14,10 +14,8 @@ struct test_entry {
     int (*fn)(void);
 };
 
-static const struct test_entry tests[] = {
-    { "mymem_test_main", mymem_test_main },
-    { "mypun_test_main", mypun_test_main }
-};
+static const struct test_entry tests[] = {{"mymem_test_main", mymem_test_main},
+                                          {"mypun_test_main", mypun_test_main}};
 
 #define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))
 

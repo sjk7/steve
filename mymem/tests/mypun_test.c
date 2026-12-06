@@ -16,7 +16,7 @@ struct PackedVec2 {
 };
 
 union OverlapTest {
-    unsigned int   large_val;
+    unsigned int large_val;
     unsigned short small_val;
 };
 
@@ -27,23 +27,22 @@ union OverlapTest {
  * pushes the suppression, invokes PUN(), and pops it itself. A mismatch anywhere
  * else is unaffected. */
 #if defined(__clang__)
-  #define PUN_MISMATCH_EXPECTED(call) do { \
-      _Pragma("clang diagnostic push") \
-      _Pragma("clang diagnostic ignored \"-Wconstant-conversion\"") \
-      call; \
-      _Pragma("clang diagnostic pop") \
-  } while (0)
+#define PUN_MISMATCH_EXPECTED(call)                                                                \
+    do {                                                                                           \
+        _Pragma("clang diagnostic push")                                                           \
+            _Pragma("clang diagnostic ignored \"-Wconstant-conversion\"") call;                    \
+        _Pragma("clang diagnostic pop")                                                            \
+    } while (0)
 #elif defined(__GNUC__)
-  /* GCC has no such group; -Wpragmas is muted so the attempt is a no-op there. */
-  #define PUN_MISMATCH_EXPECTED(call) do { \
-      _Pragma("GCC diagnostic push") \
-      _Pragma("GCC diagnostic ignored \"-Wpragmas\"") \
-      _Pragma("GCC diagnostic ignored \"-Wconstant-conversion\"") \
-      call; \
-      _Pragma("GCC diagnostic pop") \
-  } while (0)
+/* GCC has no such group; -Wpragmas is muted so the attempt is a no-op there. */
+#define PUN_MISMATCH_EXPECTED(call)                                                                \
+    do {                                                                                           \
+        _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpragmas\"")             \
+            _Pragma("GCC diagnostic ignored \"-Wconstant-conversion\"") call;                      \
+        _Pragma("GCC diagnostic pop")                                                              \
+    } while (0)
 #else
-  #define PUN_MISMATCH_EXPECTED(call) call
+#define PUN_MISMATCH_EXPECTED(call) call
 #endif
 
 int mypun_test_main(void) {
@@ -60,8 +59,8 @@ int mypun_test_main(void) {
 
     /* 2. Same-size struct punning (Zero warnings) */
     {
-        struct Vec2 v = { 1.0f, -2.0f };
-        struct PackedVec2 pv = { 0, 0 };
+        struct Vec2 v = {1.0f, -2.0f};
+        struct PackedVec2 pv = {0, 0};
 
         PUN(pv, v);
         assert(pv.raw_x == 0x3f800000U);
@@ -89,7 +88,7 @@ int mypun_test_main(void) {
     /* 5. Mismatched sizes: dst > src (1 warning, zero-fills trailing bytes) */
     {
         unsigned short src16 = 0xABCDU;
-        unsigned int   dst32 = 0xFFFFFFFFU;
+        unsigned int dst32 = 0xFFFFFFFFU;
 
         PUN_MISMATCH_EXPECTED(PUN(dst32, src16));
         assert((dst32 & 0xFFFFU) == 0xABCDU);
@@ -98,8 +97,8 @@ int mypun_test_main(void) {
 
     /* 6. Mismatched sizes: dst < src (1 warning, truncates safely) */
     {
-        unsigned int  src32 = 0x12345678U;
-        unsigned char dst8  = 0xFFU;
+        unsigned int src32 = 0x12345678U;
+        unsigned char dst8 = 0xFFU;
 
         PUN_MISMATCH_EXPECTED(PUN(dst8, src32));
         assert(dst8 == 0x78U || dst8 == 0x12U);
@@ -108,7 +107,7 @@ int mypun_test_main(void) {
     /* 7. Intentional mismatch with PUN_UNCHECKED (Zero warnings) */
     {
         unsigned short src16 = 0x5678U;
-        unsigned int   dst32 = 0xFFFFFFFFU;
+        unsigned int dst32 = 0xFFFFFFFFU;
 
         PUN_UNCHECKED(dst32, src16); /* Silent */
         assert((dst32 & 0xFFFFU) == 0x5678U);
