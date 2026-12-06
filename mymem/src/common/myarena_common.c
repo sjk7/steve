@@ -161,6 +161,12 @@ MyArena* mymem_arena_create(size_t size) {
              bytes_text(size, text));
         return NULL;
     }
+    if (size == 0) {
+        fail(0,
+             "cannot create an arena of 0 bytes: the size must be at "
+             "least 1 byte");
+        return NULL;
+    }
     MyArena* arena = (MyArena*)malloc(sizeof(MyArena));
     if (arena == NULL) {
         fail(0, "Out of memory: cannot create an arena");

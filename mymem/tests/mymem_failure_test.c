@@ -45,22 +45,35 @@ static void expect_unchanged(const MyArena* a, const Snapshot* s) {
     assert(memcmp(mymem_arena_get_data(a), s->bytes, s->used) == 0);
 }
 
-/* A failure whose message contains each non-NULL part. */
+/* A failure whose message contains each non-NULL part. Printed only after
+ * every check passed, so each line is a passing test of a failure. */
 static void expect_failure(const char* what, MyResult r, const char* part1,
                            const char* part2, const char* part3) {
 
-    printf("  %-34s -> %s\n", what, r.message);
     assert(r.success == 0);
     assert(r.message != NULL && r.message[0] != '\0');
     assert(part1 == NULL || strstr(r.message, part1) != NULL);
     assert(part2 == NULL || strstr(r.message, part2) != NULL);
     assert(part3 == NULL || strstr(r.message, part3) != NULL);
+    printf("  %-34s -> failed ** AS EXPECTED **: %s\n", what, r.message);
 }
 
+/* A call that must return NULL; mymem_last_error says why. */
 static void expect_null(const char* what, const void* p) {
 
-    printf("  %-34s -> NULL\n", what);
     assert(p == NULL);
+    const MyResult why = mymem_last_error();
+    assert(why.success == 0 && why.message[0] != '\0');
+    printf("  %-34s -> NULL ** AS EXPECTED **: %s\n", what, why.message);
+}
+
+/* Says, before a test's output, that its failures are deliberate. */
+static void explain_expected_failures(const char* test) {
+
+    printf("%s: every failure printed below is deliberate. Each line marked "
+           "** AS EXPECTED ** is a check that PASSED: the call failed the way "
+           "it should, with that message.\n\n",
+           test);
 }
 
 static void write_bytes(const char* name, const void* bytes, size_t n) {
@@ -106,6 +119,7 @@ int mymem_failure_test_main(void) {
     MyArenaTemp s1;
     MyArenaTemp s2;
     assert(a != NULL && empty_arena != NULL);
+    explain_expected_failures("mymem_failure_test_main");
 
     printf("create\n");
     expect_null("create(0)", mymem_arena_create(0));
@@ -361,8 +375,9 @@ int mymem_failure_test_main(void) {
     assert(mymem_last_error().message == r2.message);
     assert(strcmp(r.message, first_message) != 0);
     assert(strstr(first_message, FILE_MISSING) != NULL);
-    printf("  this thread's buffer: copied message kept -> %s\n",
-           first_message);
+    printf(
+        "  this thread's buffer: copied message kept ** AS EXPECTED **: %s\n",
+        first_message);
 
     remove(FILE_ARENA);
     remove(FILE_RAW);
@@ -387,6 +402,7 @@ int mymem_overflow_test_main(void) {
     u32 value = UNTOUCHED;
     u32 offset = UNTOUCHED;
     assert(a != NULL);
+    explain_expected_failures("mymem_overflow_test_main");
     assert(mymem_arena_write(a, "0123456789", 10).success); /* 6 free */
     snap = take_snapshot(a);
 

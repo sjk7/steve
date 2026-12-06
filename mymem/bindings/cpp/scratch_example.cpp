@@ -116,7 +116,8 @@ int run_scratch_example() {
         used_inside = mymem_arena_get_used(arena);
         throw std::runtime_error("something went wrong");
     } catch (const std::exception& e) {
-        std::printf("3. caught \"%s\": scratch used %u bytes, now %u\n",
+        std::printf("3. caught \"%s\" ** AS EXPECTED ** (thrown on purpose): "
+                    "scratch used %u bytes, now %u\n",
                     e.what(),
                     used_inside,
                     mymem_arena_get_used(arena));
