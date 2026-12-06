@@ -46,6 +46,26 @@
         "MYMEM_SANITIZE": "OFF",
         "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
       }
+    },
+    {
+      "name": "mingw-debug",
+      "displayName": "MinGW x86_64 Debug (cross from macOS)",
+      "description": "Cross-compiles for 64-bit Windows with MinGW-w64; tests run under Wine.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/mingw-debug",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "MYMEM_BUILD_TESTS": "ON",
+        "MYMEM_SANITIZE": "OFF",
+        "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -60,6 +80,15 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "mingw-debug",
+      "configurePreset": "mingw-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     }
   ],
   "testPresets": [
@@ -80,6 +109,18 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "mingw-debug",
+      "configurePreset": "mingw-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
       "output": {
         "outputOnFailure": true
       }

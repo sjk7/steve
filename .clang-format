@@ -1,0 +1,11 @@
+# Applies to every project in this repo.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+# Keep #include order as written: in C, order can matter.
+SortIncludes: Never
+# Keep `x = call(` together; break inside the call instead of after `=`.
+PenaltyBreakAssignment: 200
+# If a call's arguments don't fit, put them on their own line(s) after `(`
+# rather than packing them and stranding the last one.
+BinPackArguments: false
