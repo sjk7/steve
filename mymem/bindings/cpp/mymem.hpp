@@ -26,7 +26,8 @@ template <typename T> T* push(MyArena* arena, std::size_t count = 1) {
 class Arena {
   public:
     // Check valid(): creation fails if the address space is not available.
-    explicit Arena(u32 capacity) : arena(mymem_arena_create(capacity)) {}
+    explicit Arena(std::size_t capacity)
+        : arena(mymem_arena_create(capacity)) {}
     ~Arena() { mymem_arena_destroy(arena); }
 
     Arena(Arena&& other) noexcept : arena(other.arena) {

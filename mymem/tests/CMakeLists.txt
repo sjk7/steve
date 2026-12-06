@@ -4,8 +4,14 @@ add_executable(mymem_test
     test_main.c
     mymem_test.c
     mymem_failure_test.c
+    mymem_bounds_test.c
     mypun_test.c)
 target_link_libraries(mymem_test PRIVATE mymem::mymem)
+# The bounds test checks the library's size arithmetic directly
+# (mymem_private.h), and starts a thread.
+target_include_directories(mymem_test PRIVATE ${PROJECT_SOURCE_DIR}/include/private)
+find_package(Threads REQUIRED)
+target_link_libraries(mymem_test PRIVATE Threads::Threads)
 
 # Asserts are the actual test assertions: they must never be compiled out.
 # So NDEBUG is taken out of the release flags here. These variables belong
@@ -43,6 +49,7 @@ set(MYMEM_TESTS
     mymem_scratch_test_main
     mymem_failure_test_main
     mymem_overflow_test_main
+    mymem_bounds_test_main
     mypun_test_main)
 foreach(test IN LISTS MYMEM_TESTS)
     add_test(NAME ${test} COMMAND mymem_test ${test})

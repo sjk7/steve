@@ -13,7 +13,8 @@ extern "C" {
 typedef struct MyArena MyArena;
 
 // Create an empty arena with room for `size` bytes.
-// Returns NULL if the memory could not be obtained.
+// Returns NULL if the memory could not be obtained, or if `size` is over the
+// limit; mymem_last_error() says which.
 //
 // The capacity is fixed: an arena never grows or moves, so pointers into it
 // stay valid until mymem_arena_clear or mymem_arena_destroy. Anything that
@@ -34,9 +35,22 @@ typedef struct MyArena MyArena;
 //
 // Size limit: arena sizes are u32, so an arena holds at most 4 GiB - 1 byte
 // (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
-// and offset below. Saved files can describe more (their length field is
-// 64-bit), but mymem_arena_load rejects anything over this limit.
-MyArena* mymem_arena_create(u32 size);
+// and offset below. They are all taken as size_t, so a larger value is
+// never cut short: it fails with the message "...: uint32 max is the maximum
+// size: 4294967295 bytes". Saved files can describe more (their length field
+// is 64-bit), and load and append_file fail on them the same way.
+MyArena* mymem_arena_create(size_t size);
+
+// Why the most recent failure on this thread happened. Functions that
+// return a MyResult carry their message already; the ones that return a
+// pointer (create, read, the pushes) return NULL instead, and this says why:
+//   double* xs = MYMEM_PUSH_ARRAY(arena, double, n);
+//   if (xs == NULL) {
+//       puts(mymem_last_error().message);
+//   }
+// Only failures set it, so read it straight after the NULL. Before any
+// failure on this thread it has success 1 and an empty message.
+MyResult mymem_last_error(void);
 
 // 'blow away' the arena, and free the memory. `arena` may be NULL.
 void mymem_arena_destroy(MyArena* arena);
@@ -62,15 +76,14 @@ u32 mymem_arena_get_committed(const MyArena* arena);
 
 // Drop the last `size` used bytes. To undo pushes exactly (alignment
 // padding included), prefer a mark or a temp scope.
-void mymem_arena_pop(MyArena* arena, u32 size);
+MyResult mymem_arena_pop(MyArena* arena, size_t size);
 
 // Roll back to `mark`, a value mymem_arena_get_used returned earlier.
 //   u32 mark = mymem_arena_get_used(arena);
 //   ... pushes ...
 //   mymem_arena_pop_to(arena, mark);
-// In both functions a size or mark past the used bytes is a bug: debug
-// builds assert, release builds change nothing.
-void mymem_arena_pop_to(MyArena* arena, u32 mark);
+// Both fail, changing nothing, if the size or mark is past the used bytes.
+MyResult mymem_arena_pop_to(MyArena* arena, size_t mark);
 
 // A scope of temporary memory: everything pushed between begin and end is
 // dropped at end. Scopes nest; end them in reverse order of beginning.
@@ -112,17 +125,18 @@ void mymem_scratch_release(void);
 
 // Append `size` bytes from `data`. Fails, writing nothing, if the arena
 // does not have `size` bytes free.
-MyResult mymem_arena_write(MyArena* arena, const void* data, u32 size);
+MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size);
 
-// Pointer to `size` used bytes starting at `offset`, or NULL if that range
-// is not inside the used part of the arena. Read the bytes as bytes; to get
-// a typed value out, use MYMEM_GET, not a cast of this pointer.
-uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size);
+// Pointer to `size` used bytes starting at `offset`, or NULL (see
+// mymem_last_error) if that range is not inside the used part of the arena.
+// Read the bytes as bytes; to get a typed value out, use MYMEM_GET, not a cast
+// of this pointer.
+uchar* mymem_arena_read(const MyArena* arena, size_t offset, size_t size);
 
 // Copy `size` used bytes starting at `offset` into `dst`. Fails, leaving
 // `dst` unchanged, if that range is not inside the used part of the arena.
 // Usually called through MYMEM_GET.
-MyResult mymem_arena_get(const MyArena* arena, u32 offset, void* dst,
+MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
                          size_t size);
 
 // Read a value of x's type from `offset` into the variable `x` (which may be
@@ -145,8 +159,9 @@ MyResult mymem_arena_get(const MyArena* arena, u32 offset, void* dst,
 // Reserve room for `count` elements of `size` bytes each, starting at an
 // address that is a multiple of `align` (a power of two), and return a
 // pointer to it. Returns NULL, changing nothing, if it does not fit (the
-// arena never grows), including when size * count is too large for any
-// arena: sizes are size_t so that nothing is cut short on the way in.
+// arena never grows), including when size * count is over the size limit:
+// sizes are size_t so that nothing is cut short on the way in.
+// mymem_last_error() says why.
 //
 // The pointer stays valid until mymem_arena_clear or mymem_arena_destroy.
 // Bytes skipped to reach the alignment are zeroed and count as used.
@@ -211,7 +226,7 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 // --- Strings -----------------------------------------------------------------
 //
 // Each returns a NUL-terminated copy in the arena, or NULL (changing
-// nothing) if it does not fit.
+// nothing, see mymem_last_error) if it does not fit.
 
 // A copy of the string `s`.
 char* mymem_arena_push_str(MyArena* arena, const char* s);

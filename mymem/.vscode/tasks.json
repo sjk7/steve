@@ -18,6 +18,23 @@
             "problemMatcher": []
         },
         {
+            // Used by the launch configs (launch.json) so they never debug a
+            // stale binary: always the macOS Debug build.
+            "label": "Build debug",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "cmake --build build/debug",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            // The same, with ASan + UBSan (debug-asan preset).
+            "label": "Build debug-asan",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "cmake --build build/debug-asan",
+            "problemMatcher": ["$gcc"]
+        },
+        {
             // MSVC only: macOS can't run the .exe directly, so build the
             // MSVC preset and run the tests through Wine (same settings as CTest).
             "label": "Run under Wine (MSVC)",

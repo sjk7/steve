@@ -13,8 +13,9 @@ typedef struct MyResult {
     // 1 for success, 0 for failure
     u32 success;
     // Empty on success. On failure, what went wrong.
-    // Owned by the library, so don't free it. It points at one buffer
-    // shared by all mymem calls: the next failure overwrites it, and it is
-    // not safe to use from more than one thread. Copy it to keep it.
+    // Owned by the library, so don't free it. Each thread has its own
+    // message buffer: the thread's next failure overwrites it, and it is
+    // gone when the thread ends. Copy it to keep it longer, or to hand it to
+    // another thread.
     const char* message;
 } MyResult;

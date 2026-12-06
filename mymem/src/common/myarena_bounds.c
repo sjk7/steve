@@ -8,10 +8,10 @@
 // that no real arena could be set to cheaply.
 #include "mymem_private.h"
 
-int mymem_range_ok(u32 used, u32 offset, u64 size) {
+int mymem_range_ok(u32 used, u64 offset, u64 size) {
 
     // Two checks, so that offset + size is never computed and cannot wrap.
-    return size <= used && offset <= used - (u32)size;
+    return size <= used && offset <= (u64)(used - (u32)size);
 }
 
 int mymem_room_for(u32 used, u32 capacity, u64 size) {

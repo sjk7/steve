@@ -221,7 +221,7 @@ int mymem_failure_test_main(void) {
     write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, ~(u64)0, NULL, 0);
     expect_failure("load a header claiming 2^64 - 1",
                    mymem_arena_load(a, FILE_ARENA),
-                   "does not fit",
+                   "uint32 max is the maximum size: 4294967295 bytes",
                    "18446744073709551615 bytes",
                    NULL);
     expect_unchanged(a, &snap);
@@ -453,7 +453,7 @@ int mymem_overflow_test_main(void) {
     write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 1, NULL, 0);
     expect_failure("load a header of 2^32 (u32 would be 0)",
                    mymem_arena_load(a, FILE_ARENA),
-                   "does not fit",
+                   "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967296 bytes",
                    NULL);
     expect_unchanged(a, &snap);
@@ -462,13 +462,13 @@ int mymem_overflow_test_main(void) {
     write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 4, "abc", 3);
     expect_failure("load a header of 2^32 + 3 (u32 would be 3)",
                    mymem_arena_load(a, FILE_ARENA),
-                   "does not fit",
+                   "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
                    NULL);
     expect_unchanged(a, &snap);
     expect_failure("append a header of 2^32 + 3",
                    mymem_arena_append_file(a, FILE_ARENA, &offset),
-                   "does not fit",
+                   "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
                    NULL);
     assert(offset == UNTOUCHED);
