@@ -8,8 +8,12 @@ typedef struct MyArena MyArena;
 // Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained.
 //
+// The capacity is fixed: an arena never grows or moves, so pointers into it
+// stay valid until mymem_arena_clear or mymem_arena_destroy. Anything that
+// does not fit in the free space fails (with a MyResult or NULL) instead.
+//
 // Only the used bytes (the first mymem_arena_get_used) are yours to touch,
-// and only through write/append do they grow. The space after them is not:
+// and only write/append add to them. The space after them is not:
 //  - debug builds overwrite discarded data (after clear, or when load
 //    replaces it) with 0xDD bytes, so stale pointers read DD DD DD DD;
 //  - ASan builds poison all unused space, so any access to it through a
@@ -29,14 +33,6 @@ void mymem_arena_destroy(MyArena* arena);
 // This is useful for arenas that are reused.
 void mymem_arena_clear(MyArena* arena);
 
-// Change the arena's capacity to `new_size` bytes (not 0, at most
-// 0xFFFFFFFF: see mymem_arena_create). With
-// `keep_existing`, the used data is kept, cut short if it no longer fits;
-// without it, the arena is left empty. Pointers into the arena from
-// mymem_arena_get_data or mymem_arena_read are invalid afterwards.
-// On failure the arena is unchanged.
-MyResult mymem_arena_resize(MyArena* arena, u32 new_size, bool keep_existing);
-
 u32 mymem_arena_get_capacity(const MyArena* arena);
 u32 mymem_arena_get_used(const MyArena* arena);
 uchar* mymem_arena_get_data(const MyArena* arena);
@@ -55,16 +51,15 @@ uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size);
 MyResult mymem_arena_save(const MyArena* arena, const char* filename);
 
 // Replace the arena's contents with a file written by mymem_arena_save.
-// The arena grows if the file does not fit (never shrinks). On failure the
-// arena is either unchanged or left empty.
+// Fails, leaving the arena unchanged, if the data is larger than the
+// arena's capacity. On other failures the arena is left empty.
 MyResult mymem_arena_load(MyArena* arena, const char* filename);
 
 // The two append functions add a file's bytes after the arena's used bytes,
-// keeping what is already there; arenas only grow at the end, so existing
-// offsets stay valid. The arena grows if needed (pointers into it are then
-// invalid: re-fetch them). On success, if `offset` is not NULL, *offset is
-// where the appended bytes start. On failure the arena's contents are
-// unchanged, though its capacity may have grown.
+// keeping what is already there. They fail if the file does not fit in the
+// free space (the arena never grows). On success, if `offset` is not NULL,
+// *offset is where the appended bytes start. On failure the arena is
+// unchanged.
 
 // Append the data from a file written by mymem_arena_save. The file's header
 // is checked as mymem_arena_load does.
@@ -72,7 +67,6 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
                                  u32* offset);
 
 // Append the raw bytes of any file, such as an image or a text file. No
-// header is expected or checked. The arena's capacity at least doubles each
-// time it has to grow, so it may end up larger than the data.
+// header is expected or checked.
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
                                      u32* offset);
