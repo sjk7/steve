@@ -27,6 +27,14 @@ void mymem_os_unmap(uchar* data, u32 size);
 #endif
 #define MYMEM_DISCARDED_BYTE 0xDD
 
+// Likewise, debug builds fill memory that mymem_arena_push hands out, before
+// the caller writes it, with this byte ("clean" memory, as MSVC's debug heap
+// does): forgetting to set a field then reads CD CD CD CD, not a harmless 0.
+#ifndef NDEBUG
+#define MYMEM_FILL_FRESH 1
+#endif
+#define MYMEM_FRESH_BYTE 0xCD
+
 // ASan builds go further: everything past the used bytes is poisoned, so
 // touching it through a raw pointer stops with a report at the exact line.
 // Clang has __has_feature; GCC defines __SANITIZE_ADDRESS__.

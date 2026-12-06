@@ -166,6 +166,84 @@ uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size) {
     return arena->data + offset;
 }
 
+// Reserve `count` elements of `size` bytes at an `align`-aligned address,
+// for the push functions. Returns NULL, changing nothing, if it does not fit
+// or size * count overflows; on success sets *bytes to size * count.
+static uchar* reserve(MyArena* arena, u32 size, u32 count, u32 align,
+                      u32* bytes) {
+    uintptr_t base;
+    uintptr_t aligned;
+    u32 start;
+    u32 pad;
+
+    ASSERT_ARENA(arena);
+    assert(align != 0 && (align & (align - 1)) == 0); // a power of two
+
+    if (size != 0 && count > 0xFFFFFFFFu / size) {
+        return NULL; // size * count would overflow
+    }
+    *bytes = size * count;
+
+    // Align the address, not just the offset, so alignments larger than
+    // the mapping's own (a page) are still honoured.
+    base = (uintptr_t)arena->data;
+    aligned = (base + arena->used_bytes + (align - 1)) &
+              ~(uintptr_t)(align - 1);
+    if (aligned - base > arena->capacity_bytes) {
+        return NULL;
+    }
+    start = (u32)(aligned - base);
+    if (*bytes > arena->capacity_bytes - start) {
+        return NULL;
+    }
+
+    // The bytes skipped to reach the alignment count as used, so they are
+    // zeroed and opened up: save() writes every used byte, and ASan must not
+    // see that as reading poisoned memory. Zeros also keep saved files the
+    // same for the same contents.
+    pad = start - arena->used_bytes;
+    if (pad != 0) {
+        mark_used(arena->data + arena->used_bytes, pad);
+        memset(arena->data + arena->used_bytes, 0, pad);
+    }
+    mark_used(arena->data + start, *bytes);
+    arena->used_bytes = start + *bytes;
+    return arena->data + start;
+}
+
+void* mymem_arena_push(MyArena* arena, u32 size, u32 count, u32 align) {
+    u32 bytes;
+    uchar* p = reserve(arena, size, count, align, &bytes);
+#ifdef MYMEM_FILL_FRESH
+    if (p != NULL) {
+        memset(p, MYMEM_FRESH_BYTE, bytes);
+    }
+#endif
+    return p;
+}
+
+void* mymem_arena_push_zero(MyArena* arena, u32 size, u32 count, u32 align) {
+    u32 bytes;
+    uchar* p = reserve(arena, size, count, align, &bytes);
+    if (p != NULL) {
+        memset(p, 0, bytes);
+    }
+    return p;
+}
+
+void* mymem_arena_push_copy(MyArena* arena, const void* src, u32 size,
+                            u32 count, u32 align) {
+    u32 bytes;
+    uchar* p;
+
+    assert(src != NULL || size == 0 || count == 0);
+    p = reserve(arena, size, count, align, &bytes);
+    if (p != NULL && bytes != 0) {
+        memcpy(p, src, bytes);
+    }
+    return p;
+}
+
 // File format, version 2. Every field is little-endian whatever the machine,
 // so a file saved on one machine loads on any other:
 //
