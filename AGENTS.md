@@ -50,3 +50,14 @@ on every file and fail on a violation, so follow them from the start.
   function body starts with one blank line after its `{`, which
   clang-format cannot add. VS Code does both on save; the `format` ctests
   fail on any file that is off.
+
+## Windows builds from the Mac (mymem)
+
+- Build and test the Windows versions (MSVC under Wine, presets
+  `msvc-wine-debug` and `msvc-wine-release`) ONLY with
+  `mymem/tools/build_windows.sh [debug|release] [all|check|configure|build|test] [--clean]`.
+  Never run cmake or ctest on those presets by hand.
+- Run one phase per command (check, configure, build, test) and tell the
+  user what happened after each: they cannot see tool output.
+- The script limits each phase's time and refuses to start if Wine has
+  run away. Never debug the .exe under Wine (winedbg): build and test only.
