@@ -30,6 +30,22 @@ struct MyArena {
 #define MYMEM_SCRATCH_CAPACITY (64u * 1024u * 1024u)
 #endif
 
+// Size arithmetic (src/common/myarena_bounds.c). Pure functions, so they
+// can be tested with any values. None of them can overflow or truncate.
+
+// Do `size` bytes at `offset` lie within the first `used` bytes?
+int mymem_range_ok(u32 used, u32 offset, u64 size);
+// Do `size` more bytes fit after `used`, within `capacity`?
+int mymem_room_for(u32 used, u32 capacity, u64 size);
+// Can `count` elements of `size` bytes be pushed at the first address
+// after base + used that is a multiple of `align` (a power of two), within
+// `capacity`? If so, sets *start (offset) and *bytes (size * count).
+int mymem_push_fits(uintptr_t base, u32 used, u32 capacity, u64 size, u64 count,
+                    u32 align, u32* start, u32* bytes);
+// How many bytes to have committed so the first `end` are usable: whole
+// MYMEM_COMMIT_STEPs, but never past `capacity`. Needs end <= capacity.
+u32 mymem_commit_target(u32 end, u32 capacity);
+
 // Implemented once per platform (src/posix, src/win32).
 // Reserve `size` bytes of address space, not yet usable; NULL on failure.
 uchar* mymem_os_reserve(u32 size);

@@ -35,3 +35,18 @@ holder and commit author is `sjk7`; do not replace it with a real name.
 
 The rules are in `mymem/.clang-tidy`. The macOS/Linux builds run clang-tidy
 on every file and fail on a violation, so follow them from the start.
+
+## C style (mymem)
+
+- C only: never add C++ files (.cpp, .cc, .hpp, ...), except the C++
+  wrapper and its example in `mymem/bindings/cpp/`. The public C headers
+  carry `extern "C"` guards; add no other C++ support to them.
+- C99. Declare each variable where it first gets its value, never
+  uninitialised at the top of a function; loop counters go in the `for`.
+  clang-tidy (`cppcoreguidelines-init-variables`) fails the build otherwise.
+- Formatting is `.clang-format` at the repo root: 4-space indent, 80
+  columns, every `{` on the line it opens. Run `clang-format -i` on each
+  file you change, then `mymem/tools/blank_line_after_brace.py` on it: a
+  function body starts with one blank line after its `{`, which
+  clang-format cannot add. VS Code does both on save; the `format` ctests
+  fail on any file that is off.

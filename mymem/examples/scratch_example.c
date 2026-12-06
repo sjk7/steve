@@ -24,11 +24,11 @@ static const MyArena* scratch_seen[2]; /* scratch arenas, in order seen */
 static const MyArena* your_arena;      /* the arena main() creates */
 
 static const char* name_of(const MyArena* arena) {
-    int i;
+
     if (arena == your_arena) {
         return "your arena";
     }
-    for (i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2; ++i) {
         if (scratch_seen[i] == NULL) {
             scratch_seen[i] = arena;
         }
@@ -40,6 +40,7 @@ static const char* name_of(const MyArena* arena) {
 }
 
 static void show(const char* what, const MyArena* arena) {
+
     printf("    %-34s %-10s %4lu bytes used\n",
            what,
            name_of(arena),
@@ -51,13 +52,14 @@ static void show(const char* what, const MyArena* arena) {
  * count_words needs a copy of the sentence to cut up, but only until it
  * returns. No malloc, no free: scratch_end gives it all back. */
 static int count_words(const char* sentence) {
+
     MyArenaTemp s = mymem_scratch_begin(NULL, 0);
     char* copy = mymem_arena_push_str(s.arena, sentence);
-    char* word;
     int words = 0;
 
     show("count_words: copy made", s.arena);
-    for (word = strtok(copy, " "); word != NULL; word = strtok(NULL, " ")) {
+    for (char* word = strtok(copy, " "); word != NULL;
+         word = strtok(NULL, " ")) {
         ++words;
     }
     mymem_scratch_end(s); /* the copy is gone */
@@ -71,11 +73,11 @@ static int count_words(const char* sentence) {
  * pass hands the memory back, so a thousand passes use no more memory
  * than one: watch "bytes used" stay the same. */
 static void print_report(void) {
-    int i;
-    for (i = 1; i <= 3; ++i) {
+
+    for (int i = 1; i <= 3; ++i) {
         MyArenaTemp s = mymem_scratch_begin(NULL, 0);
-        char* line =
-            mymem_arena_push_fmt(s.arena, "item %d: %d units", i, i * 10);
+        char* line = mymem_arena_push_fmt(
+            s.arena, "item %d: %d units", i, i * 10);
         printf("    %s\n", line);
         show("print_report: this pass", s.arena);
         mymem_scratch_end(s);
@@ -90,9 +92,10 @@ static void print_report(void) {
  * scratch arena (example 4): scratch_end would otherwise free the result
  * too (example 5). */
 static char* make_path(MyArena* out, const char* dir, const char* name) {
+
     MyArenaTemp s = mymem_scratch_begin(&out, 1);
     char* file = mymem_arena_push_fmt(s.arena, "%s.bin", name); /* temp */
-    char* path = mymem_arena_push_fmt(out, "%s/%s", dir, file);  /* result */
+    char* path = mymem_arena_push_fmt(out, "%s/%s", dir, file); /* result */
 
     show("make_path: temporary piece in", s.arena);
     show("make_path: result in", out);
@@ -107,14 +110,13 @@ static char* make_path(MyArena* out, const char* dir, const char* name) {
  * so it gets the other scratch arena for its pieces: that is why there are
  * two per thread. One scratch_end at the end frees every path at once. */
 static void save_all(void) {
-    MyArenaTemp s = mymem_scratch_begin(NULL, 0);
-    int i;
 
-    for (i = 0; i < 2; ++i) {
+    MyArenaTemp s = mymem_scratch_begin(NULL, 0);
+
+    for (int i = 0; i < 2; ++i) {
         char name[] = "item0";
-        char* path;
         name[4] = (char)('0' + i); /* "item0", "item1" */
-        path = make_path(s.arena, "data", name);
+        char* path = make_path(s.arena, "data", name);
         printf("    would save %s\n", path);
     }
     show("save_all: before scratch_end", s.arena);
@@ -128,6 +130,7 @@ static void save_all(void) {
  * as `out`, it is handed that very arena for its pieces, and its
  * scratch_end rolls back past its own result. */
 static char* make_path_wrong(MyArena* out, const char* dir, const char* name) {
+
     MyArenaTemp s = mymem_scratch_begin(NULL, 0); /* BUG: should be &out, 1 */
     char* file = mymem_arena_push_fmt(s.arena, "%s.bin", name);
     char* path = mymem_arena_push_fmt(out, "%s/%s", dir, file);
@@ -139,10 +142,11 @@ static char* make_path_wrong(MyArena* out, const char* dir, const char* name) {
 }
 
 static void show_the_bug(void) {
+
     MyArenaTemp s = mymem_scratch_begin(NULL, 0);
     char* path = make_path_wrong(s.arena, "data", "oops");
-    const uchar* end =
-        mymem_arena_get_data(s.arena) + mymem_arena_get_used(s.arena);
+    const uchar* end = mymem_arena_get_data(s.arena) +
+                       mymem_arena_get_used(s.arena);
 
     /* Only compares addresses: reading `path` now would read freed memory
      * (DD DD DD DD in debug builds, an ASan report in ASan builds). */
@@ -153,9 +157,8 @@ static void show_the_bug(void) {
 }
 
 int main(void) {
+
     MyArena* results = mymem_arena_create(4096);
-    char* path;
-    int words;
 
     if (results == NULL) {
         return 1;
@@ -163,14 +166,14 @@ int main(void) {
     your_arena = results;
 
     printf("\n1. Temporary memory inside one function\n");
-    words = count_words("the quick brown fox");
+    int words = count_words("the quick brown fox");
     printf("    -> %d words\n", words);
 
     printf("\n2. A loop that does not pile up\n");
     print_report();
 
     printf("\n3. Returning a result in your own arena\n");
-    path = make_path(results, "out", "report");
+    char* path = make_path(results, "out", "report");
     printf("    -> %s (still valid: it is in your arena)\n", path);
 
     printf("\n4. Results that are themselves temporary\n");

@@ -47,7 +47,7 @@ static const struct TestEntry tests[] = {
 #define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))
 
 int main(int argc, char** argv) {
-    size_t i;
+
     unsigned failures = 0;
 
 #ifdef _MSC_VER
@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
 
+    size_t i = 0;
     if (argc < 2) {
         for (i = 0; i < TEST_COUNT; ++i) {
             printf("[ RUN  ] %s\n", tests[i].name);
