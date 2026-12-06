@@ -67,6 +67,20 @@
             "sourceLanguages": ["c"]
         },
         {
+            // The overflow test as release builds run it: no fill bytes, so
+            // the 4 GiB fill-to-the-top block (#ifndef
+            // MYMEM_TEST_EXPECT_FILL) is compiled in and can be stepped
+            // through. Unoptimised with symbols (release-debuginfo preset).
+            "name": "Debug overflow test (release)",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "Build release-debuginfo",
+            "program": "${workspaceFolder}/build/release-debuginfo/tests/mymem_test",
+            "args": ["mymem_overflow_test_main"],
+            "cwd": "${workspaceFolder}/build/release-debuginfo/tests",
+            "sourceLanguages": ["c"]
+        },
+        {
             // Hidden from the Run and Debug list: use the CMake Tools status-bar
             // debug button (builds first) or the Testing panel (one test)
             // instead. Delete "presentation" to bring it back. macOS presets
