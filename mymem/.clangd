@@ -1,2 +1,5 @@
+# CMake Tools copies the active preset's compile_commands.json to build/
+# (cmake.copyCompileCommands), so clangd follows the selected preset:
+# select "MinGW x86_64 Debug" for Windows code, "Debug" for macOS code.
 CompileFlags:
-  CompilationDatabase: build/debug
+  CompilationDatabase: build
