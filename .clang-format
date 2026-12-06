@@ -1,7 +1,7 @@
 # Applies to every project in this repo.
 BasedOnStyle: LLVM
 IndentWidth: 4
-ColumnLimit: 100
+ColumnLimit: 80
 # Keep #include order as written: in C, order can matter.
 SortIncludes: Never
 # Keep `x = call(` together; break inside the call instead of after `=`.

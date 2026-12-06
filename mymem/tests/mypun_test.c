@@ -22,26 +22,28 @@ union OverlapTest {
 
 /* Cases 4-6 deliberately pun mismatched sizes to prove the runtime behavior,
  * so PUN()'s size-mismatch warning is expected noise there. A diagnostic pragma
- * only governs the extent of its own statement -- a push/pop pair around several
- * statements does not span them -- so each call that legitimately mismatches
- * pushes the suppression, invokes PUN(), and pops it itself. A mismatch anywhere
- * else is unaffected. */
+ * only governs the extent of its own statement -- a push/pop pair around
+ * several statements does not span them -- so each call that legitimately
+ * mismatches pushes the suppression, invokes PUN(), and pops it itself. A
+ * mismatch anywhere else is unaffected. */
 #if defined(__clang__)
-#define PUN_MISMATCH_EXPECTED(call)                                                                \
-    do {                                                                                           \
-        _Pragma("clang diagnostic push")                                                           \
-            _Pragma("clang diagnostic ignored \"-Wconstant-conversion\"") call;                    \
-        _Pragma("clang diagnostic pop")                                                            \
+#define PUN_MISMATCH_EXPECTED(call)                                            \
+    do {                                                                       \
+        _Pragma("clang diagnostic push")                                       \
+            _Pragma("clang diagnostic ignored \"-Wconstant-conversion\"")      \
+                call;                                                          \
+        _Pragma("clang diagnostic pop")                                        \
     } while (0)
 #elif defined(__GNUC__)
 /* GCC reports the same mismatch as -Woverflow (char initialised with 256);
  * -Wconversion builds can also flag it, so both are muted for this call. */
-#define PUN_MISMATCH_EXPECTED(call)                                                                \
-    do {                                                                                           \
-        _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpragmas\"")             \
-            _Pragma("GCC diagnostic ignored \"-Woverflow\"")                                       \
-                _Pragma("GCC diagnostic ignored \"-Wconversion\"") call;                           \
-        _Pragma("GCC diagnostic pop")                                                              \
+#define PUN_MISMATCH_EXPECTED(call)                                            \
+    do {                                                                       \
+        _Pragma("GCC diagnostic push")                                         \
+            _Pragma("GCC diagnostic ignored \"-Wpragmas\"")                    \
+                _Pragma("GCC diagnostic ignored \"-Woverflow\"")               \
+                    _Pragma("GCC diagnostic ignored \"-Wconversion\"") call;   \
+        _Pragma("GCC diagnostic pop")                                          \
     } while (0)
 #else
 #define PUN_MISMATCH_EXPECTED(call) call
@@ -76,7 +78,8 @@ int mypun_test_main(void) {
         assert(x == 0xDEADBEEFU);
     }
 
-    /* 4. Overlapping union where dst > src (1 warning, copies min, zeros rest) */
+    /* 4. Overlapping union where dst > src (1 warning, copies min, zeros rest)
+     */
     {
         union OverlapTest u;
         u.large_val = 0xFFFFFFFFU;
@@ -117,7 +120,8 @@ int mypun_test_main(void) {
     }
 
     /* 8. Compile-time pointer/array/rvalue rejection tests
-     *    Change #if 0 to #if 1 to verify compile errors on GCC / Clang / clang-cl */
+     *    Change #if 0 to #if 1 to verify compile errors on GCC / Clang /
+     * clang-cl */
 #if 0
     {
         int a = 1, b = 2;
