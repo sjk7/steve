@@ -7,9 +7,13 @@ add_executable(mymem_test
 target_link_libraries(mymem_test PRIVATE mymem::mymem)
 
 # Asserts are the actual test assertions: they must never be compiled out.
-target_compile_options(mymem_test PRIVATE
-    $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-UNDEBUG>
-    $<$<C_COMPILER_ID:MSVC>:/UNDEBUG>)
+# So NDEBUG is taken out of the release flags here. These variables belong
+# to this directory, so the library itself is still built with NDEBUG.
+# (Adding -UNDEBUG after -DNDEBUG instead works, but MSVC warns D9025.)
+foreach(config RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(REGEX REPLACE "[-/]DNDEBUG" "" CMAKE_C_FLAGS_${config}
+           "${CMAKE_C_FLAGS_${config}}")
+endforeach()
 
 if(MSVC)
     target_compile_definitions(mymem_test PRIVATE _CRT_SECURE_NO_WARNINGS)
