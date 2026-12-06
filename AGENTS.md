@@ -25,3 +25,13 @@ Never commit the computer's login name, home-folder paths (`/Users/...`,
 `/home/...`, `C:\Users\...`) or anything else that identifies the owner.
 Use `$HOME`, `~` or paths relative to the repo instead. The copyright
 holder and commit author is `sjk7`; do not replace it with a real name.
+
+## Naming convention (mymem)
+
+- Functions, variables, parameters and struct fields: snake_case.
+- Types (structs, typedefs): PascalCase.
+- Macros: UPPER_CASE.
+- Public functions start with `mymem_`, library types with `My`.
+
+The rules are in `mymem/.clang-tidy`. The macOS/Linux builds run clang-tidy
+on every file and fail on a violation, so follow them from the start.

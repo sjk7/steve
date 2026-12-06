@@ -25,6 +25,29 @@ set(CMAKE_C_STANDARD 90)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON) # __extension__ is used by the pointer-rejection checks
 
+# --- Naming convention -------------------------------------------------------
+# .clang-tidy holds the naming rules (snake_case functions and variables,
+# PascalCase types, mymem_/My prefixes). With this on, clang-tidy checks
+# every C file as it is compiled, and a broken rule fails the build.
+# Clang/GCC builds only: clang-tidy cannot read cl.exe's flags under Wine.
+# Must come before the targets are created.
+find_program(MYMEM_CLANG_TIDY_EXE NAMES clang-tidy
+             HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
+option(MYMEM_ENFORCE_NAMING "Fail the build on naming-convention violations"
+       ON)
+if(MYMEM_ENFORCE_NAMING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    if(MYMEM_CLANG_TIDY_EXE)
+        set(CMAKE_C_CLANG_TIDY
+            ${MYMEM_CLANG_TIDY_EXE}
+            --quiet
+            --warnings-as-errors=readability-identifier-naming
+            --header-filter=${CMAKE_CURRENT_SOURCE_DIR}/include/.*)
+        message(STATUS "mymem: naming convention enforced (${MYMEM_CLANG_TIDY_EXE})")
+    else()
+        message(WARNING "mymem: clang-tidy not found; naming convention not checked")
+    endif()
+endif()
+
 # --- Library -----------------------------------------------------------------
 # src/common/ is built on every platform; the platform folder supplies the
 # OS-specific parts of the mymem.h API: src/posix (macOS/Linux, mmap) or

@@ -22,12 +22,12 @@ int mymem_string_test_main(void);
 int mymem_scratch_test_main(void);
 int mypun_test_main(void);
 
-struct test_entry {
+struct TestEntry {
     const char* name;
     int (*fn)(void);
 };
 
-static const struct test_entry tests[] = {
+static const struct TestEntry tests[] = {
     {"mymem_test_main", mymem_test_main},
     {"mymem_write_read_test_main", mymem_write_read_test_main},
     {"mymem_save_load_test_main", mymem_save_load_test_main},
