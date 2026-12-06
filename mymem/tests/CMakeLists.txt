@@ -17,4 +17,6 @@ if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_test(NAME mymem_test_main COMMAND mymem_test mymem_test_main)
+add_test(NAME mymem_write_read_test_main COMMAND mymem_test mymem_write_read_test_main)
+add_test(NAME mymem_save_load_test_main COMMAND mymem_test mymem_save_load_test_main)
 add_test(NAME mypun_test_main COMMAND mymem_test mypun_test_main)

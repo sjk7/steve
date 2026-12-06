@@ -3,7 +3,8 @@
 #include "mytypes.h"
 #include <stddef.h> /* NULL, size_t */
 
-struct myarena {
+// Defines the opaque type that mymem.h declares as `typedef struct MyArena`.
+struct MyArena {
     uchar* data;
     u32 used_bytes;
     u32 capacity_bytes;
@@ -14,3 +15,6 @@ struct myarena {
 uchar* mymem_os_map(u32 size);
 // Release memory obtained from mymem_os_map.
 void mymem_os_unmap(uchar* data, u32 size);
+
+#define MYMEM_ARENA_VERSION 1
+#define MYMEM_ARENA_MAGIC 0xDEADBEEF
