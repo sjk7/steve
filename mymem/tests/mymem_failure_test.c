@@ -351,15 +351,18 @@ int mymem_failure_test_main(void) {
     /* Success: success == 1 and an empty message, never NULL. */
     r = mymem_arena_save(empty_arena, FILE_ARENA);
     assert(r.success == 1 && r.message != NULL && r.message[0] == '\0');
-    /* Failures share one buffer: a later failure replaces the text an
-     * earlier result points to (documented on MyResult). Copy to keep. */
+    /* Each thread has one message buffer: a later failure on the same
+     * thread replaces the text an earlier result points to (documented on
+     * MyResult), and mymem_last_error points at it too. Copy to keep. */
     r = mymem_arena_load(a, FILE_MISSING);
     strcpy(first_message, r.message);
     r2 = mymem_arena_write(a, "abcdefg", 7);
     assert(r.message == r2.message);
+    assert(mymem_last_error().message == r2.message);
     assert(strcmp(r.message, first_message) != 0);
     assert(strstr(first_message, FILE_MISSING) != NULL);
-    printf("  shared buffer: copied message kept -> %s\n", first_message);
+    printf("  this thread's buffer: copied message kept -> %s\n",
+           first_message);
 
     remove(FILE_ARENA);
     remove(FILE_RAW);
