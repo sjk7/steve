@@ -1,37 +1,31 @@
 {
-  "version": "2.0.0",
-  "tasks": [
-    {
-      "label": "CMake: configure (debug)",
-      "type": "shell",
-      "command": "cmake --preset debug",
-      "problemMatcher": []
-    },
-    {
-      "label": "CMake: build (debug)",
-      "type": "shell",
-      "command": "cmake --preset debug && cmake --build --preset debug",
-      "group": { "kind": "build", "isDefault": true },
-      "problemMatcher": ["$gcc"]
-    },
-    {
-      "label": "CMake: build (debug-asan)",
-      "type": "shell",
-      "command": "cmake --preset debug-asan && cmake --build --preset debug-asan",
-      "problemMatcher": ["$gcc"]
-    },
-    {
-      "label": "CMake: build (release)",
-      "type": "shell",
-      "command": "cmake --preset release && cmake --build --preset release",
-      "problemMatcher": ["$gcc"]
-    },
-    {
-      "label": "CTest: run (debug)",
-      "type": "shell",
-      "command": "ctest --preset debug",
-      "group": { "kind": "test", "isDefault": true },
-      "problemMatcher": []
-    }
-  ]
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // Builds with the preset selected in CMake Tools.
+            "label": "CMake: build (selected preset)",
+            "type": "cmake",
+            "command": "build",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            // Runs CTest with the selected preset (MinGW tests run under Wine).
+            "label": "CTest: run (selected preset)",
+            "type": "cmake",
+            "command": "test",
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": []
+        },
+        {
+            // MinGW only: macOS can't run the .exe directly, so build the
+            // MinGW preset and run the tests through Wine (same settings as CTest).
+            "label": "Run under Wine (MinGW)",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "set -o pipefail; cmake --build --preset mingw-debug && WINEPREFIX=\"$PWD/build/mingw-debug/wine-prefix\" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all \"$HOME/wine-install/bin/wine\" build/mingw-debug/tests/mymem_test.exe 2>&1 | grep -vE 'FreeType|TrueType fonts|2\\.0\\.5|freetype\\.org'",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "clear": true }
+        }
+    ]
 }
