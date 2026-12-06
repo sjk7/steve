@@ -65,6 +65,25 @@
         "MYMEM_BUILD_TESTS": "ON",
         "MYMEM_SANITIZE": "OFF"
       }
+    },
+    {
+      "name": "msvc-wine-release",
+      "displayName": "MSVC x64 Release (cl.exe under Wine)",
+      "description": "Optimized 64-bit Windows static library (mymem.lib) with the static C runtime (/MT), built with the real MSVC compiler via msvc-wine; tests run under Wine.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/msvc-wine-release",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/msvc-wine-x64.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "MYMEM_BUILD_TESTS": "ON",
+        "MYMEM_SANITIZE": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -83,6 +102,15 @@
     {
       "name": "msvc-wine-debug",
       "configurePreset": "msvc-wine-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "msvc-wine-release",
+      "configurePreset": "msvc-wine-release",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -115,6 +143,18 @@
     {
       "name": "msvc-wine-debug",
       "configurePreset": "msvc-wine-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "msvc-wine-release",
+      "configurePreset": "msvc-wine-release",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
