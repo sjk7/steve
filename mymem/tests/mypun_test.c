@@ -34,11 +34,13 @@ union OverlapTest {
         _Pragma("clang diagnostic pop")                                                            \
     } while (0)
 #elif defined(__GNUC__)
-/* GCC has no such group; -Wpragmas is muted so the attempt is a no-op there. */
+/* GCC reports the same mismatch as -Woverflow (char initialised with 256);
+ * -Wconversion builds can also flag it, so both are muted for this call. */
 #define PUN_MISMATCH_EXPECTED(call)                                                                \
     do {                                                                                           \
         _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpragmas\"")             \
-            _Pragma("GCC diagnostic ignored \"-Wconstant-conversion\"") call;                      \
+            _Pragma("GCC diagnostic ignored \"-Woverflow\"")                                       \
+                _Pragma("GCC diagnostic ignored \"-Wconversion\"") call;                           \
         _Pragma("GCC diagnostic pop")                                                              \
     } while (0)
 #else
