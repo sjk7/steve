@@ -2,9 +2,12 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // F5: debugs the launch target of the preset selected in CMake
-            // Tools (macOS presets only; LLDB can't debug the Windows .exe).
+            // Hidden from the Run and Debug list: use the CMake Tools status-bar
+            // debug button (builds first) or the Testing panel (one test)
+            // instead. Delete "presentation" to bring it back. macOS presets
+            // only; LLDB can't debug the Windows .exe.
             "name": "Debug mymem_test (selected preset)",
+            "presentation": { "hidden": true },
             "type": "lldb",
             "request": "launch",
             "program": "${command:cmake.launchTargetPath}",

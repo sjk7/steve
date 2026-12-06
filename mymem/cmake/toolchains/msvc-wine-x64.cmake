@@ -26,6 +26,13 @@ set(CMAKE_AR           "${_msvc_tools}/lib" CACHE FILEPATH "")
 set(CMAKE_RC_COMPILER  "${_msvc_tools}/rc")
 set(CMAKE_MT           "${_msvc_tools}/mt" CACHE FILEPATH "")
 
+# Run one MSVC tool at a time. Several cl.exe starting together under Wine
+# on macOS can hang, and can leave the wineserver wedged so that every later
+# Wine program hangs too. This build is small, so serial costs little.
+set_property(GLOBAL PROPERTY JOB_POOLS msvc_wine=1)
+set(CMAKE_JOB_POOL_COMPILE msvc_wine)
+set(CMAKE_JOB_POOL_LINK msvc_wine)
+
 # Static C runtime, so the .exe needs no MSVC runtime DLLs: Wine has no
 # debug ones (ucrtbased.dll, vcruntime140d.dll).
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

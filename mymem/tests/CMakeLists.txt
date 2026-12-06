@@ -30,6 +30,7 @@ set(MYMEM_TESTS
     mymem_write_read_test_main
     mymem_save_load_test_main
     mymem_append_test_main
+    mymem_push_test_main
     mypun_test_main)
 foreach(test IN LISTS MYMEM_TESTS)
     add_test(NAME ${test} COMMAND mymem_test ${test})

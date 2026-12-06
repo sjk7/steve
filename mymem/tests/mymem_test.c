@@ -374,3 +374,100 @@ int mymem_append_test_main(void) {
     mymem_arena_destroy(src);
     return 0;
 }
+
+/* Memory push has just handed out: 0xCD in debug builds of the library. */
+static void expect_fresh(const void* p, size_t n) {
+#ifdef MYMEM_TEST_EXPECT_FILL
+    const unsigned char* b = (const unsigned char*)p;
+    size_t i;
+    for (i = 0; i < n; ++i) {
+        assert(b[i] == 0xCD);
+    }
+#else
+    (void)p;
+    (void)n;
+#endif
+}
+
+#define PUSH_FILE "mymem_test_push_arena.bin"
+
+int mymem_push_test_main(void) {
+    typedef int vec4[4];
+    int scores[5] = {10, 20, 30, 40, 50};
+    MyArena* a = mymem_arena_create(256);
+    MyArena* b = mymem_arena_create(256);
+    MyArena* big = mymem_arena_create(3 * 4096);
+    double* xs;
+    int* zeros;
+    int* copy;
+    vec4* rows;
+    unsigned char* p;
+    u32 used;
+    int i;
+    assert(a != NULL && b != NULL && big != NULL);
+
+    /* After 3 bytes, a double array is pushed at the next multiple of its
+     * alignment; the 5 bytes skipped are zeroed and count as used. */
+    assert(mymem_arena_write(a, "abc", 3).success);
+    xs = MYMEM_PUSH_ARRAY(a, double, 4);
+    assert(xs != NULL);
+    assert((uintptr_t)xs % MYMEM_ALIGNOF(double) == 0);
+    assert((unsigned char*)xs == mymem_arena_get_data(a) + 8);
+    assert(mymem_arena_get_used(a) == 8 + 4 * sizeof(double));
+    assert(memcmp(mymem_arena_read(a, 3, 5), "\0\0\0\0\0", 5) == 0);
+    expect_fresh(xs, 4 * sizeof(double)); /* not yet written */
+    for (i = 0; i < 4; ++i) {
+        xs[i] = i * 1.5;
+    }
+    expect_unused(mymem_arena_get_data(a) + mymem_arena_get_used(a));
+
+    /* Zeroed and copied variants. */
+    zeros = MYMEM_PUSH_ARRAY_ZERO(a, int, 10);
+    assert(zeros != NULL);
+    for (i = 0; i < 10; ++i) {
+        assert(zeros[i] == 0);
+    }
+    copy = MYMEM_PUSH_COPY(a, scores, MYMEM_COUNTOF(scores));
+    assert(copy != NULL && copy != scores);
+    assert(memcmp(copy, scores, sizeof(scores)) == 0);
+
+    /* An array type works through a typedef. */
+    rows = MYMEM_PUSH_ARRAY(a, vec4, 3);
+    assert(rows != NULL);
+    rows[2][3] = 7;
+    assert(rows[2][3] == 7);
+
+    /* Earlier pointers are still good: the arena never moves. */
+    assert(xs[3] == 4.5);
+
+    /* Too big, or size * count overflowing: NULL, nothing changes. */
+    used = mymem_arena_get_used(a);
+    assert(MYMEM_PUSH_ARRAY(a, double, 1000) == NULL);
+    assert(mymem_arena_push(a, 0x10000, 0x10000, 1) == NULL);
+    assert(mymem_arena_get_used(a) == used);
+
+    /* Saving includes the zeroed padding (ASan must not see it as unused),
+     * and loading gives the same bytes back. */
+    assert(mymem_arena_save(a, PUSH_FILE).success);
+    assert(mymem_arena_load(b, PUSH_FILE).success);
+    assert(mymem_arena_get_used(b) == used);
+    assert(memcmp(mymem_arena_get_data(b), mymem_arena_get_data(a), used) == 0);
+    remove(PUSH_FILE);
+
+    /* Clear discards pushed memory like any other. */
+    p = (unsigned char*)xs;
+    mymem_arena_clear(a);
+    expect_discarded(p, 4 * sizeof(double));
+
+    /* Large alignments are honoured by address, not just by offset. */
+    assert(mymem_arena_write(big, "x", 1).success);
+    p = (unsigned char*)mymem_arena_push(big, 16, 1, 4096);
+    assert(p != NULL);
+    assert((uintptr_t)p % 4096 == 0);
+    assert(mymem_arena_push(big, 1, 4096 * 3, 1) == NULL); /* no room left */
+
+    mymem_arena_destroy(a);
+    mymem_arena_destroy(b);
+    mymem_arena_destroy(big);
+    return 0;
+}

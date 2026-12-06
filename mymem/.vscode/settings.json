@@ -17,6 +17,10 @@
         },
         "sourceLanguages": ["c"]
     },
+    // Hide the C/C++ extension's editor-title "Run/Debug C/C++ File" button:
+    // it compiles the open file on its own, outside CMake, which never works
+    // here. Debug through CMake Tools (status bar or Testing panel) instead.
+    "C_Cpp.debugShortcut": false,
     "files.associations": {
         "*.h": "c"
     }
