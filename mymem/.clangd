@@ -1,5 +1,18 @@
-# CMake Tools copies the active preset's compile_commands.json to build/
-# (cmake.copyCompileCommands), so clangd follows the selected preset:
-# select "MinGW x86_64 Debug" for Windows code, "Debug" for macOS code.
+# Which compile_commands.json clangd uses:
+# - Platform code always uses its own build, whatever preset is selected:
+#   src/posix -> build/debug (macOS), src/win32 -> build/mingw-debug (MinGW).
+#   Both presets must have been configured once.
+# - Everything else follows the selected preset: CMake Tools copies its
+#   compile_commands.json to build/ (cmake.copyCompileCommands).
 CompileFlags:
   CompilationDatabase: build
+---
+If:
+  PathMatch: src/posix/.*
+CompileFlags:
+  CompilationDatabase: build/debug
+---
+If:
+  PathMatch: src/win32/.*
+CompileFlags:
+  CompilationDatabase: build/mingw-debug

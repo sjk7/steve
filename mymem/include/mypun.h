@@ -51,7 +51,7 @@
         warn_expr;                                                             \
         memmove(&(dst), &(src), PUN_MIN_SIZE(dst, src));                       \
         if (sizeof(dst) > sizeof(src)) {                                       \
-            memset((unsigned char *)&(dst) + PUN_MIN_SIZE(dst, src),           \
+            memset((unsigned char*)&(dst) + PUN_MIN_SIZE(dst, src),            \
                    0,                                                          \
                    sizeof(dst) > sizeof(src) ? sizeof(dst) - sizeof(src) : 0); \
         }                                                                      \

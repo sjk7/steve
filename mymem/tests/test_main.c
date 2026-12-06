@@ -10,7 +10,7 @@ int mymem_test_main(void);
 int mypun_test_main(void);
 
 struct test_entry {
-    const char *name;
+    const char* name;
     int (*fn)(void);
 };
 
@@ -19,7 +19,7 @@ static const struct test_entry tests[] = {{"mymem_test_main", mymem_test_main},
 
 #define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
     size_t i;
     int failures = 0;
 
