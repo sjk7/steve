@@ -1,0 +1,49 @@
+# Build for 64-bit Windows with the real MSVC compiler (cl.exe), run under
+# Wine via msvc-wine (https://github.com/mstorsjo/msvc-wine), installed in
+# $MSVC_WINE_DIR (default ~/msvc). Tests run under the same Wine.
+#
+# The tools are reached through msvc-wine/msvc-tool (see there), which pins
+# the Wine prefix so builds work from any shell or editor.
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
+
+if(DEFINED ENV{MSVC_WINE_DIR})
+    set(MSVC_WINE_DIR "$ENV{MSVC_WINE_DIR}")
+else()
+    set(MSVC_WINE_DIR "$ENV{HOME}/msvc")
+endif()
+if(NOT EXISTS "${MSVC_WINE_DIR}/bin/x64/cl")
+    message(FATAL_ERROR
+        "msvc-wine not found in ${MSVC_WINE_DIR} (set MSVC_WINE_DIR). "
+        "Install it with msvc-wine's vsdownload.py and install.sh.")
+endif()
+
+set(_msvc_tools "${CMAKE_CURRENT_LIST_DIR}/msvc-wine")
+set(CMAKE_C_COMPILER   "${_msvc_tools}/cl")
+set(CMAKE_CXX_COMPILER "${_msvc_tools}/cl")
+set(CMAKE_LINKER       "${_msvc_tools}/link" CACHE FILEPATH "")
+set(CMAKE_AR           "${_msvc_tools}/lib" CACHE FILEPATH "")
+set(CMAKE_RC_COMPILER  "${_msvc_tools}/rc")
+set(CMAKE_MT           "${_msvc_tools}/mt" CACHE FILEPATH "")
+
+# Static C runtime, so the .exe needs no MSVC runtime DLLs: Wine has no
+# debug ones (ucrtbased.dll, vcruntime140d.dll).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# Debug info inside the .obj files (/Z7), not a .pdb via /Zi: /Zi starts the
+# mspdbsrv.exe helper, which needs winbind under Wine and fails on macOS.
+# Takes effect through policy CMP0141, set in the top-level CMakeLists.txt.
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+
+# Tests: run the .exe files under the same Wine and prefix as the compiler.
+# MYMEM_WINE* are used by tests/CMakeLists.txt.
+find_program(MYMEM_WINE wine HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
+find_program(MYMEM_WINESERVER wineserver HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
+set(MYMEM_WINE_PREFIX "${MSVC_WINE_DIR}/wine-prefix")
+if(MYMEM_WINE)
+    set(CMAKE_CROSSCOMPILING_EMULATOR
+        env
+        "WINEPREFIX=${MYMEM_WINE_PREFIX}"
+        "WINEDLLOVERRIDES=mscoree,mshtml="
+        "WINEDEBUG=-all"
+        ${MYMEM_WINE})
+endif()

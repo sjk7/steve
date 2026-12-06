@@ -1,6 +1,6 @@
 # Which compile_commands.json clangd uses:
 # - Platform code always uses its own build, whatever preset is selected:
-#   src/posix -> build/debug (macOS), src/win32 -> build/mingw-debug (MinGW).
+#   src/posix -> build/debug (macOS), src/win32 -> build/msvc-wine-debug (MSVC).
 #   Both presets must have been configured once.
 # - Everything else follows the selected preset: CMake Tools copies its
 #   compile_commands.json to build/ (cmake.copyCompileCommands).
@@ -15,4 +15,4 @@ CompileFlags:
 If:
   PathMatch: src/win32/.*
 CompileFlags:
-  CompilationDatabase: build/mingw-debug
+  CompilationDatabase: build/msvc-wine-debug

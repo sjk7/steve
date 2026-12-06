@@ -10,7 +10,7 @@
             "problemMatcher": ["$gcc"]
         },
         {
-            // Runs CTest with the selected preset (MinGW tests run under Wine).
+            // Runs CTest with the selected preset (MSVC tests run under Wine).
             "label": "CTest: run (selected preset)",
             "type": "cmake",
             "command": "test",
@@ -18,12 +18,12 @@
             "problemMatcher": []
         },
         {
-            // MinGW only: macOS can't run the .exe directly, so build the
-            // MinGW preset and run the tests through Wine (same settings as CTest).
-            "label": "Run under Wine (MinGW)",
+            // MSVC only: macOS can't run the .exe directly, so build the
+            // MSVC preset and run the tests through Wine (same settings as CTest).
+            "label": "Run under Wine (MSVC)",
             "type": "shell",
             "options": { "cwd": "${workspaceFolder}" },
-            "command": "set -o pipefail; cmake --build --preset mingw-debug && WINEPREFIX=\"$PWD/build/mingw-debug/wine-prefix\" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all \"$HOME/wine-install/bin/wine\" build/mingw-debug/tests/mymem_test.exe 2>&1 | grep -vE 'FreeType|TrueType fonts|2\\.0\\.5|freetype\\.org'",
+            "command": "set -o pipefail; cmake --build --preset msvc-wine-debug && WINEPREFIX=\"${MSVC_WINE_DIR:-$HOME/msvc}/wine-prefix\" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all \"$HOME/wine-install/bin/wine\" build/msvc-wine-debug/tests/mymem_test.exe 2>&1 | grep -vE 'FreeType|TrueType fonts|2\\.0\\.5|freetype\\.org'",
             "problemMatcher": ["$gcc"],
             "presentation": { "reveal": "always", "clear": true }
         }
