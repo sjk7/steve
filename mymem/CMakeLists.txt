@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
+# MSVC debug info format from CMAKE_MSVC_DEBUG_INFORMATION_FORMAT (CMake
+# 3.25+), used by the msvc-wine toolchain. Must be set before project().
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
+
 project(mymem
     VERSION 0.1.0
     DESCRIPTION "Memory arena and type-punning helpers for C89"
@@ -57,6 +63,12 @@ if(MYMEM_STRICT_WARNINGS)
         set(MYMEM_WARNING_FLAGS "")
     endif()
     target_compile_options(mymem PUBLIC ${MYMEM_WARNING_FLAGS})
+endif()
+
+# MSVC's C library flags fopen, strerror and similar as "unsafe" (C4996) in
+# favour of its own _s variants. This code sticks to portable standard C.
+if(MSVC)
+    target_compile_definitions(mymem PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # PUN()'s size-mismatch diagnostic is a -Wconstant-conversion warning. Clang

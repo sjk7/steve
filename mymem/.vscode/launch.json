@@ -3,7 +3,7 @@
     "configurations": [
         {
             // F5: debugs the launch target of the preset selected in CMake
-            // Tools (macOS presets only; LLDB can't debug the MinGW .exe).
+            // Tools (macOS presets only; LLDB can't debug the Windows .exe).
             "name": "Debug mymem_test (selected preset)",
             "type": "lldb",
             "request": "launch",
