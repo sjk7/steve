@@ -180,6 +180,8 @@ MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
 
 // The memory is not initialised: debug builds fill it with 0xCD, so a field
 // you forget to set reads CD CD CD CD instead of a harmless-looking 0.
+// `align` must be a power of two; any other value fails with a message
+// (NULL from the push, mymem_last_error says why), in every build.
 void* mymem_arena_push(MyArena* arena, size_t size, size_t count, u32 align);
 
 // As mymem_arena_push, but the memory is zeroed, in every build.
