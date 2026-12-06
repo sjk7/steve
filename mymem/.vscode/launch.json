@@ -1,28 +1,19 @@
 {
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Debug mymem_test",
-      "type": "lldb",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/debug/tests/mymem_test",
-      "args": [],
-      "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["c"],
-      "preLaunchTask": "CMake: build (debug)"
-    },
-    {
-      "name": "Debug mymem_test (ASan + UBSan)",
-      "type": "lldb",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/debug-asan/tests/mymem_test",
-      "args": [],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1"
-      },
-      "sourceLanguages": ["c"],
-      "preLaunchTask": "CMake: build (debug-asan)"
-    }
-  ]
+    "version": "0.2.0",
+    "configurations": [
+        {
+            // F5: debugs the launch target of the preset selected in CMake
+            // Tools (macOS presets only; LLDB can't debug the MinGW .exe).
+            "name": "Debug mymem_test (selected preset)",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${command:cmake.launchTargetPath}",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1"
+            },
+            "sourceLanguages": ["c"]
+        }
+    ]
 }

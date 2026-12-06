@@ -1,19 +1,23 @@
 {
+    // CMake Tools: configured only via CMakePresets.json. Pick the preset in
+    // the status bar (Debug, Debug ASan+UBSan, Release, MinGW x86_64 Debug).
     "cmake.useCMakePresets": "always",
     "cmake.configureOnOpen": true,
-    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
-    "files.associations": {
-        "*.h": "c"
-    },
+    // clangd reads the active preset's compile commands from here (see .clangd).
+    "cmake.copyCompileCommands": "${workspaceFolder}/build/compile_commands.json",
+    // Status-bar debug button / "CMake: Debug". Setting "type" makes CMake Tools
+    // use CodeLLDB directly instead of auto-detecting an lldb-mi debugger.
+    // macOS presets only: LLDB can't debug the MinGW .exe.
     "cmake.debugConfig": {
-        "name": "Debug mymem_test",
         "type": "lldb",
         "request": "launch",
-        "program": "${command:cmake.launchTargetPath}",
-        "cwd": "${workspaceFolder}/build/debug",
-        "sourceLanguages": [
-            "c"
-        ]
+        "cwd": "${workspaceFolder}",
+        "env": {
+            "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1"
+        },
+        "sourceLanguages": ["c"]
     },
-    "cmake.copyCompileCommands": "${workspaceFolder}/build/compile_commands.json"
+    "files.associations": {
+        "*.h": "c"
+    }
 }
