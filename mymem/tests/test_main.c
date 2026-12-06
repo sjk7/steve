@@ -16,6 +16,10 @@ int mymem_save_load_test_main(void);
 int mymem_append_test_main(void);
 int mymem_push_test_main(void);
 int mymem_get_test_main(void);
+int mymem_pop_test_main(void);
+int mymem_commit_test_main(void);
+int mymem_string_test_main(void);
+int mymem_scratch_test_main(void);
 int mypun_test_main(void);
 
 struct test_entry {
@@ -30,6 +34,10 @@ static const struct test_entry tests[] = {
     {"mymem_append_test_main", mymem_append_test_main},
     {"mymem_push_test_main", mymem_push_test_main},
     {"mymem_get_test_main", mymem_get_test_main},
+    {"mymem_pop_test_main", mymem_pop_test_main},
+    {"mymem_commit_test_main", mymem_commit_test_main},
+    {"mymem_string_test_main", mymem_string_test_main},
+    {"mymem_scratch_test_main", mymem_scratch_test_main},
     {"mypun_test_main", mypun_test_main}};
 
 #define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))

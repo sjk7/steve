@@ -20,6 +20,12 @@ typedef struct MyArena MyArena;
 //  - ASan builds poison all unused space, so any access to it through a
 //    raw pointer is reported at the line that did it.
 //
+// Memory: create only reserves address space for `size` bytes, which costs
+// almost nothing. Memory is committed in 64 KiB steps as pushes, writes and
+// file loads reach it, so a large arena that is mostly empty uses little
+// memory, on Windows as on macOS and Linux. Clear and pop keep committed
+// memory for reuse; destroy releases it all.
+//
 // Size limit: arena sizes are u32, so an arena holds at most 4 GiB - 1 byte
 // (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
 // and offset below. Saved files can describe more (their length field is
@@ -37,6 +43,66 @@ void mymem_arena_clear(MyArena* arena);
 u32 mymem_arena_get_capacity(const MyArena* arena);
 u32 mymem_arena_get_used(const MyArena* arena);
 uchar* mymem_arena_get_data(const MyArena* arena);
+
+// Bytes of memory committed so far (see mymem_arena_create): at least the
+// used bytes, at most the capacity.
+u32 mymem_arena_get_committed(const MyArena* arena);
+
+// --- Rolling back ------------------------------------------------------------
+//
+// Arenas free in bulk: everything pushed after a point goes at once. The
+// discarded bytes are treated as clear treats them (0xDD in debug builds,
+// poisoned under ASan), and pointers into them must not be used again.
+
+// Drop the last `size` used bytes. To undo pushes exactly (alignment
+// padding included), prefer a mark or a temp scope.
+void mymem_arena_pop(MyArena* arena, u32 size);
+
+// Roll back to `mark`, a value mymem_arena_get_used returned earlier.
+//   u32 mark = mymem_arena_get_used(arena);
+//   ... pushes ...
+//   mymem_arena_pop_to(arena, mark);
+// In both functions a size or mark past the used bytes is a bug: debug
+// builds assert, release builds change nothing.
+void mymem_arena_pop_to(MyArena* arena, u32 mark);
+
+// A scope of temporary memory: everything pushed between begin and end is
+// dropped at end. Scopes nest; end them in reverse order of beginning.
+//   MyArenaTemp t = mymem_arena_temp_begin(arena);
+//   char* line = mymem_arena_push_fmt(arena, "%d items", n);
+//   ...
+//   mymem_arena_temp_end(t);
+typedef struct MyArenaTemp {
+    MyArena* arena;
+    u32 mark;
+} MyArenaTemp;
+
+MyArenaTemp mymem_arena_temp_begin(MyArena* arena);
+void mymem_arena_temp_end(MyArenaTemp temp);
+
+// --- Scratch arenas ----------------------------------------------------------
+//
+// Every thread gets two scratch arenas, created on first use, for memory
+// needed only until the end of a function. Begin returns a temp scope on
+// one of them; end rolls it back.
+//
+// `conflicts` lists arenas the caller is already using (count of them; NULL
+// and 0 for none): the scratch arena returned is never one of them. This
+// matters when a function both returns its result in an arena it was given
+// and uses scratch space: pass the result arena as a conflict, or scratch
+// rollback would free the result.
+//   MyArenaTemp s = mymem_scratch_begin(&out, 1);
+//   int* tmp = MYMEM_PUSH_ARRAY(s.arena, int, n);
+//   ...
+//   mymem_scratch_end(s);
+//
+// s.arena is NULL if no scratch arena could be created, or if both are in
+// `conflicts`. Each holds 64 MiB (MYMEM_SCRATCH_CAPACITY), reserved, not
+// committed, until used. A thread's scratch arenas live until it calls
+// mymem_scratch_release (before it exits, to give the memory back).
+MyArenaTemp mymem_scratch_begin(MyArena* const* conflicts, int count);
+void mymem_scratch_end(MyArenaTemp temp);
+void mymem_scratch_release(void);
 
 // Append `size` bytes from `data`. Fails, writing nothing, if the arena
 // does not have `size` bytes free.
@@ -135,6 +201,27 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
     ((void)sizeof(char[sizeof(*(src)) == sizeof(T) ? 1 : -1]),                 \
      (T*)mymem_arena_push_copy(                                                \
          (arena), (src), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
+
+// --- Strings -----------------------------------------------------------------
+//
+// Each returns a NUL-terminated copy in the arena, or NULL (changing
+// nothing) if it does not fit.
+
+// A copy of the string `s`.
+char* mymem_arena_push_str(MyArena* arena, const char* s);
+
+// A copy of at most `n` chars of `s`, stopping early at a NUL, like strndup.
+char* mymem_arena_push_strn(MyArena* arena, const char* s, size_t n);
+
+// printf-style formatting straight into the arena.
+//   char* name = mymem_arena_push_fmt(arena, "item_%03d.bin", i);
+#if defined(__GNUC__) || defined(__clang__)
+#define MYMEM_PRINTF_LIKE(f, a) __attribute__((format(printf, f, a)))
+#else
+#define MYMEM_PRINTF_LIKE(f, a)
+#endif
+char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...)
+    MYMEM_PRINTF_LIKE(2, 3);
 
 // Number of elements in a real array (not a pointer: on a pointer this
 // silently gives the wrong answer, so use it where the array is declared).
