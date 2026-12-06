@@ -4,10 +4,13 @@
 #include <stddef.h> /* NULL, size_t */
 
 // Defines the opaque type that mymem.h declares as `typedef struct MyArena`.
+// An arena never grows or moves: `data` and `capacity_bytes` are const, set
+// once in mymem_arena_create, so any code that tried to change them would
+// not compile. Pointers into an arena stay valid until clear or destroy.
 struct MyArena {
-    uchar* data;
+    uchar* const data;
     u32 used_bytes;
-    u32 capacity_bytes;
+    const u32 capacity_bytes;
 };
 
 // Implemented once per platform (src/posix, src/win32).

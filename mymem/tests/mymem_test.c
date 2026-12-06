@@ -73,6 +73,7 @@ int mymem_test_main(void) {
 }
 
 int mymem_write_read_test_main(void) {
+    unsigned char* data;
     MyArena* a = mymem_arena_create(8);
     MyResult r;
     assert(a != NULL);
@@ -99,23 +100,16 @@ int mymem_write_read_test_main(void) {
     /* offset + size wraps around in u32: must still be rejected. */
     assert(mymem_arena_read(a, 0xFFFFFFFFu, 2) == NULL);
 
-    /* Resize with keep_existing keeps the data, growing or shrinking. */
-    assert(mymem_arena_resize(a, 4096, true).success);
-    assert(mymem_arena_get_capacity(a) == 4096);
-    assert(mymem_arena_get_used(a) == 8);
-    assert(memcmp(mymem_arena_get_data(a), "abcdefgh", 8) == 0);
-    assert(mymem_arena_resize(a, 3, true).success);
-    assert(mymem_arena_get_used(a) == 3);
-    assert(memcmp(mymem_arena_get_data(a), "abc", 3) == 0);
-    assert(!mymem_arena_resize(a, 0, true).success);
-    assert(mymem_arena_get_capacity(a) == 3); /* unchanged on failure */
-    assert(mymem_arena_get_used(a) == 3);
-
-    /* Without keep_existing the arena comes back empty. */
-    assert(mymem_arena_resize(a, 16, false).success);
-    assert(mymem_arena_get_capacity(a) == 16);
+    /* The arena never grows or moves: same memory, same capacity, through
+     * writes, a failed write and a clear. */
+    data = mymem_arena_get_data(a);
+    assert(mymem_arena_get_capacity(a) == 8);
+    assert(!mymem_arena_write(a, "x", 1).success); /* full */
+    mymem_arena_clear(a);
+    assert(mymem_arena_get_data(a) == data);
+    assert(mymem_arena_get_capacity(a) == 8);
     assert(mymem_arena_get_used(a) == 0);
-    expect_unused(mymem_arena_get_data(a));
+    expect_unused(data);
 
     /* Writes open up exactly the bytes they use. */
     assert(mymem_arena_write(a, "xyz", 3).success);
@@ -168,11 +162,12 @@ static void make_header(unsigned char out[16], u32 magic, u32 version,
 int mymem_save_load_test_main(void) {
     MyArena* a = mymem_arena_create(64);
     MyArena* b = mymem_arena_create(16);
+    MyArena* c = mymem_arena_create(1000);
     MyResult r;
     char big[1000];
     unsigned char file[64];
     unsigned char expected[16];
-    assert(a != NULL && b != NULL);
+    assert(a != NULL && b != NULL && c != NULL);
 
     /* Round trip: contents and used size come back exactly. */
     assert(mymem_arena_write(a, "hello", 5).success);
@@ -199,23 +194,30 @@ int mymem_save_load_test_main(void) {
     assert(mymem_arena_load(b, ARENA_FILE).success);
     assert(mymem_arena_get_used(b) == 0);
 
-    /* A file bigger than the arena grows it instead of being cut short. */
+    /* A file bigger than the arena fails, and the arena is untouched: same
+     * contents, same capacity (it never grows). */
     memset(big, 'x', sizeof(big));
-    assert(mymem_arena_resize(a, sizeof(big), false).success);
-    assert(mymem_arena_write(a, big, sizeof(big)).success);
-    assert(mymem_arena_save(a, ARENA_FILE).success);
+    assert(mymem_arena_write(c, big, sizeof(big)).success);
+    assert(mymem_arena_save(c, ARENA_FILE).success);
+    assert(mymem_arena_write(b, "keep", 4).success);
     r = mymem_arena_load(b, ARENA_FILE);
-    assert(r.success);
-    assert(mymem_arena_get_used(b) == sizeof(big));
-    assert(mymem_arena_get_capacity(b) >= sizeof(big));
-    assert(memcmp(mymem_arena_get_data(b), big, sizeof(big)) == 0);
+    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(mymem_arena_get_capacity(b) == 16);
+    assert(mymem_arena_get_used(b) == 4);
+    assert(memcmp(mymem_arena_get_data(b), "keep", 4) == 0);
+
+    /* The same file loads into an arena big enough for it. */
+    mymem_arena_clear(c);
+    assert(mymem_arena_load(c, ARENA_FILE).success);
+    assert(mymem_arena_get_used(c) == sizeof(big));
+    assert(memcmp(mymem_arena_get_data(c), big, sizeof(big)) == 0);
 
     /* Missing file: the message includes the system's reason. */
     r = mymem_arena_load(b, "no/such/dir/" ARENA_FILE);
     assert(!r.success);
     assert(strstr(r.message, "Failed to open") != NULL);
     assert(strstr(r.message, ": ") != NULL);
-    assert(mymem_arena_get_used(b) == sizeof(big)); /* untouched */
+    assert(mymem_arena_get_used(b) == 4); /* untouched */
 
     /* Too short to hold a header. */
     write_file(OTHER_FILE, "ab", 2);
@@ -252,7 +254,7 @@ int mymem_save_load_test_main(void) {
     make_header(file, ARENA_MAGIC, 2, (u64)1 << 40);
     write_file(OTHER_FILE, file, 16);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "more data than an arena") != NULL);
+    assert(!r.success && strstr(r.message, "does not fit") != NULL);
 
     /* Saving somewhere that cannot be written. */
     r = mymem_arena_save(a, "no/such/dir/" ARENA_FILE);
@@ -262,13 +264,14 @@ int mymem_save_load_test_main(void) {
     remove(OTHER_FILE);
     mymem_arena_destroy(a);
     mymem_arena_destroy(b);
+    mymem_arena_destroy(c);
     return 0;
 }
 
 int mymem_append_test_main(void) {
     static unsigned char big[100000];
     unsigned char file[64];
-    MyArena* a = mymem_arena_create(8);
+    MyArena* a = mymem_arena_create(64);
     MyArena* src = mymem_arena_create(16);
     MyResult r;
     u32 offset = 12345;
@@ -286,7 +289,7 @@ int mymem_append_test_main(void) {
     assert(mymem_arena_get_used(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "abchello", 8) == 0);
 
-    /* Again, growing the arena this time; offset may be NULL. */
+    /* Again; offset may be NULL. */
     assert(mymem_arena_append_file(a, ARENA_FILE, NULL).success);
     assert(mymem_arena_get_used(a) == 13);
     assert(memcmp(mymem_arena_read(a, 0, 13), "abchellohello", 13) == 0);
@@ -332,16 +335,28 @@ int mymem_append_test_main(void) {
     assert(mymem_arena_get_capacity(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
 
-    /* A large file grows a small arena several times over. */
+    /* The arena is now full. Neither kind of append grows it: both fail
+     * and leave it exactly as it was. */
     for (i = 0; i < sizeof(big); ++i) {
         big[i] = (unsigned char)(i * 7);
     }
     write_file(OTHER_FILE, big, sizeof(big));
+    r = mymem_arena_append_raw_file(a, OTHER_FILE, &offset);
+    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    r = mymem_arena_append_file(a, ARENA_FILE, &offset);
+    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(mymem_arena_get_capacity(a) == 8);
+    assert(mymem_arena_get_used(a) == 8);
+    assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
+
+    /* A large raw file fits an arena made big enough for it. */
+    mymem_arena_destroy(a);
+    a = mymem_arena_create(8 + sizeof(big));
+    assert(a != NULL);
+    assert(mymem_arena_write(a, "12345678", 8).success);
     assert(mymem_arena_append_raw_file(a, OTHER_FILE, &offset).success);
     assert(offset == 8);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
-    assert(mymem_arena_get_capacity(a) >= 8 + sizeof(big));
-    assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
     assert(memcmp(mymem_arena_read(a, 8, sizeof(big)), big, sizeof(big)) == 0);
 
     /* Missing file: arena unchanged. */
