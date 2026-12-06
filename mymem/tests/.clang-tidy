@@ -1,0 +1,8 @@
+# Test code: same case rules as the library (../.clang-tidy), without the
+# library's prefixes (test entry points like mypun_test_main, local fixture
+# types like struct Vec2).
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.GlobalFunctionPrefix: ''
+  readability-identifier-naming.StructPrefix: ''
+  readability-identifier-naming.TypedefPrefix: ''

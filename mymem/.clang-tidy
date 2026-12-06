@@ -1,0 +1,27 @@
+# Naming convention for mymem, checked by clang-tidy (and live in VS Code by
+# clangd, which reads this file):
+#   public functions   mymem_ prefix, snake_case    mymem_arena_push
+#   static functions   snake_case                   commit_to
+#   types              My prefix, PascalCase        MyArena, MyArenaTemp
+#   variables, params,
+#   struct fields      snake_case                   used_bytes
+#   macros             UPPER_CASE                   MYMEM_PUSH_ARRAY
+# Exceptions: the basic type aliases uchar, u32 and u64 are lowercase, like
+# uint32_t. tests/.clang-tidy drops the prefixes for test code.
+Checks: '-*,readability-identifier-naming'
+CheckOptions:
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.GlobalFunctionCase: lower_case
+  readability-identifier-naming.GlobalFunctionPrefix: 'mymem_'
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.StructPrefix: 'My'
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: UPPER_CASE
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TypedefPrefix: 'My'
+  readability-identifier-naming.TypedefIgnoredRegexp: '^(uchar|u32|u64|pun_no_ptr_.*)$'
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.MemberCase: lower_case
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE

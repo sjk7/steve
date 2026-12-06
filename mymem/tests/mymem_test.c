@@ -392,7 +392,7 @@ static void expect_fresh(const void* p, size_t n) {
 #define PUSH_FILE "mymem_test_push_arena.bin"
 
 int mymem_push_test_main(void) {
-    typedef int vec4[4];
+    typedef int Vec4[4];
     int scores[5] = {10, 20, 30, 40, 50};
     MyArena* a = mymem_arena_create(256);
     MyArena* b = mymem_arena_create(256);
@@ -400,7 +400,7 @@ int mymem_push_test_main(void) {
     double* xs;
     int* zeros;
     int* copy;
-    vec4* rows;
+    Vec4* rows;
     unsigned char* p;
     u32 used;
     int i;
@@ -433,7 +433,7 @@ int mymem_push_test_main(void) {
     assert(memcmp(copy, scores, sizeof(scores)) == 0);
 
     /* An array type works through a typedef. */
-    rows = MYMEM_PUSH_ARRAY(a, vec4, 3);
+    rows = MYMEM_PUSH_ARRAY(a, Vec4, 3);
     assert(rows != NULL);
     rows[2][3] = 7;
     assert(rows[2][3] == 7);
