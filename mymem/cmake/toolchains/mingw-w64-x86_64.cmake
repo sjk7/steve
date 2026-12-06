@@ -17,7 +17,15 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
 
 # Let CTest run the Windows test executables through Wine, if installed.
+# The tests get their own Wine prefix inside the build tree, so they never
+# touch ~/.wine, and the Mono/Gecko install prompts are disabled so Wine
+# never stops to show a dialog (the first run just creates the prefix).
 find_program(MINGW_WINE wine HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
 if(MINGW_WINE)
-    set(CMAKE_CROSSCOMPILING_EMULATOR ${MINGW_WINE})
+    set(CMAKE_CROSSCOMPILING_EMULATOR
+        env
+        "WINEPREFIX=${CMAKE_BINARY_DIR}/wine-prefix"
+        "WINEDLLOVERRIDES=mscoree,mshtml="
+        "WINEDEBUG=-all"
+        ${MINGW_WINE})
 endif()
