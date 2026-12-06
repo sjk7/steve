@@ -50,7 +50,7 @@ MyArena* mymem_arena_create(u32 size) {
     return arena;
 }
 
-MyResult mymem_arena_renew(MyArena* arena, u32 new_size, bool keep_existing) {
+MyResult mymem_arena_resize(MyArena* arena, u32 new_size, bool keep_existing) {
     uchar* new_data;
     u32 keep;
 
@@ -138,30 +138,47 @@ uchar* mymem_arena_read(const MyArena* arena, u32 offset, u32 size) {
     return arena->data + offset;
 }
 
-// File format: magic, version (both u32, native byte order), then the
-// arena's used bytes. Magic comes first so that a file that is not an arena
-// at all is reported as such, not as a version mismatch.
-#define HEADER_BYTES (2 * sizeof(u32))
+// File format, version 2. Every field is little-endian whatever the machine,
+// so a file saved on one machine loads on any other:
+//
+//   offset  size  field
+//        0     4  magic   MYMEM_ARENA_MAGIC
+//        4     4  version MYMEM_ARENA_VERSION
+//        8     8  length  number of data bytes that follow
+//       16     -  data    the arena's used bytes
+//
+// Magic comes first so that a file that is not an arena at all is reported
+// as such, not as a version mismatch. The length is 64-bit so the format
+// does not limit arena size, even though arenas are u32-sized today.
+#define HEADER_BYTES 16
 
-// Neither helper closes `file`.
-static int read_header(FILE* file, u32* magic, u32* version) {
-    return fread(magic, sizeof(u32), 1, file) == 1 &&
-           fread(version, sizeof(u32), 1, file) == 1;
+static void put_le(uchar* out, u64 value, int n_bytes) {
+    int i;
+    for (i = 0; i < n_bytes; ++i) {
+        out[i] = (uchar)(value >> (8 * i));
+    }
 }
 
-static int write_header(FILE* file) {
-    u32 magic = MYMEM_ARENA_MAGIC;
-    u32 version = MYMEM_ARENA_VERSION;
-    return fwrite(&magic, sizeof(u32), 1, file) == 1 &&
-           fwrite(&version, sizeof(u32), 1, file) == 1;
+static u64 get_le(const uchar* in, int n_bytes) {
+    u64 value = 0;
+    int i;
+    for (i = n_bytes - 1; i >= 0; --i) {
+        value = (value << 8) | in[i];
+    }
+    return value;
 }
 
 MyResult mymem_arena_save(const MyArena* arena, const char* filename) {
+    uchar header[HEADER_BYTES];
     FILE* file;
     int err;
 
     assert(arena != NULL);
     assert(filename != NULL);
+
+    put_le(header + 0, MYMEM_ARENA_MAGIC, 4);
+    put_le(header + 4, MYMEM_ARENA_VERSION, 4);
+    put_le(header + 8, arena->used_bytes, 8);
 
     // errno is cleared before each call so a stale value is never reported:
     // if a call fails without setting errno, the message omits strerror.
@@ -172,7 +189,7 @@ MyResult mymem_arena_save(const MyArena* arena, const char* filename) {
     }
 
     errno = 0;
-    if (!write_header(file)) {
+    if (fwrite(header, 1, HEADER_BYTES, file) != HEADER_BYTES) {
         err = errno; // save before fclose can change it
         fclose(file);
         return fail(err, "Failed to write header to '%s'", filename);
@@ -193,25 +210,178 @@ MyResult mymem_arena_save(const MyArena* arena, const char* filename) {
     return ok();
 }
 
-// Size of the data after the header, or -1 with errno set.
-static long data_bytes_in(FILE* file) {
-    long end;
-    if (fseek(file, 0, SEEK_END) != 0) {
-        return -1;
+#define MAX_ARENA_BYTES 0xFFFFFFFFu
+
+// Make room for `need` more bytes after the used ones, keeping the data.
+// `exact` grows to just what is needed (the size is known up front);
+// otherwise capacity at least doubles, so a run of small growths stays cheap.
+static MyResult ensure_free(MyArena* arena, u32 need, bool exact) {
+    u64 want;
+    u64 doubled;
+
+    if (need <= arena->capacity_bytes - arena->used_bytes) {
+        return ok();
     }
-    end = ftell(file);
-    if (end < 0 || fseek(file, (long)HEADER_BYTES, SEEK_SET) != 0) {
-        return -1;
+    if (need > MAX_ARENA_BYTES - arena->used_bytes) {
+        return fail(0,
+                    "Arena limit: %lu more bytes on top of %lu used would "
+                    "exceed %lu",
+                    (unsigned long)need,
+                    (unsigned long)arena->used_bytes,
+                    (unsigned long)MAX_ARENA_BYTES);
     }
-    return end - (long)HEADER_BYTES;
+    want = (u64)arena->used_bytes + need;
+    if (!exact) {
+        doubled = (u64)arena->capacity_bytes * 2;
+        if (doubled > want) {
+            want = doubled < MAX_ARENA_BYTES ? doubled : MAX_ARENA_BYTES;
+        }
+    }
+    return mymem_arena_resize(arena, (u32)want, true);
+}
+
+// Open an arena file and check its header. On success, `*file` is
+// positioned at the data and `*length` is the data length from the header.
+static MyResult open_arena_file(const char* filename, FILE** file,
+                                u64* length) {
+    uchar header[HEADER_BYTES];
+    u32 magic;
+    u32 version;
+    int err;
+
+    errno = 0;
+    *file = fopen(filename, "rb");
+    if (*file == NULL) {
+        return fail(errno, "Failed to open '%s' for reading", filename);
+    }
+
+    errno = 0;
+    if (fread(header, 1, HEADER_BYTES, *file) != HEADER_BYTES) {
+        // A real read error has an errno; a too-short file does not.
+        err = ferror(*file) ? errno : 0;
+        fclose(*file);
+        return fail(err,
+                    err ? "Failed to read header from '%s'"
+                        : "'%s' is too short to be an arena file",
+                    filename);
+    }
+    magic = (u32)get_le(header + 0, 4);
+    version = (u32)get_le(header + 4, 4);
+    *length = get_le(header + 8, 8);
+
+    if (magic != MYMEM_ARENA_MAGIC) {
+        fclose(*file);
+        return fail(0, "'%s' is not an arena file", filename);
+    }
+    if (version != MYMEM_ARENA_VERSION) {
+        fclose(*file);
+        return fail(0,
+                    "'%s' is arena format version %lu, expected %lu",
+                    filename,
+                    (unsigned long)version,
+                    (unsigned long)MYMEM_ARENA_VERSION);
+    }
+    return ok();
+}
+
+// Append the `length` data bytes of an opened arena file, then close it.
+// On failure the arena's used bytes are as they were.
+static MyResult append_arena_data(MyArena* arena, FILE* file,
+                                  const char* filename, u64 length,
+                                  u32* offset) {
+    u32 start = arena->used_bytes;
+    MyResult r;
+    int err;
+
+    if (length > MAX_ARENA_BYTES - start) {
+        fclose(file);
+        return fail(0,
+                    "'%s' holds more data than an arena can take: %.0f "
+                    "bytes on top of %lu used",
+                    filename,
+                    (double)length,
+                    (unsigned long)start);
+    }
+    r = ensure_free(arena, (u32)length, true);
+    if (!r.success) {
+        fclose(file);
+        return r;
+    }
+
+    errno = 0;
+    if (fread(arena->data + start, 1, (size_t)length, file) != (size_t)length) {
+        err = ferror(file) ? errno : 0;
+        fclose(file);
+        return fail(err,
+                    err ? "Failed to read arena data from '%s'"
+                        : "'%s' is cut short: it has less data than its "
+                          "header says",
+                    filename);
+    }
+    if (fgetc(file) != EOF) {
+        fclose(file);
+        return fail(0, "'%s' has more data than its header says", filename);
+    }
+    errno = 0;
+    if (fclose(file) != 0) {
+        return fail(errno, "Failed to close '%s'", filename);
+    }
+
+    arena->used_bytes = start + (u32)length;
+    if (offset != NULL) {
+        *offset = start;
+    }
+    return ok();
 }
 
 MyResult mymem_arena_load(MyArena* arena, const char* filename) {
+    FILE* file = NULL;
+    u64 length = 0;
+    MyResult r;
+
+    assert(arena != NULL);
+    assert(filename != NULL);
+
+    r = open_arena_file(filename, &file, &length);
+    if (!r.success) {
+        return r; // arena unchanged
+    }
+    if (length > MAX_ARENA_BYTES) {
+        fclose(file);
+        return fail(0,
+                    "'%s' holds more data than an arena can take: %.0f bytes",
+                    filename,
+                    (double)length);
+    }
+    // Replace the contents: from here, a failure leaves the arena empty.
+    arena->used_bytes = 0;
+    return append_arena_data(arena, file, filename, length, NULL);
+}
+
+MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
+                                 u32* offset) {
+    FILE* file = NULL;
+    u64 length = 0;
+    MyResult r;
+
+    assert(arena != NULL);
+    assert(filename != NULL);
+
+    r = open_arena_file(filename, &file, &length);
+    if (!r.success) {
+        return r;
+    }
+    return append_arena_data(arena, file, filename, length, offset);
+}
+
+MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
+                                     u32* offset) {
+    u32 start;
     FILE* file;
-    u32 magic = 0;
-    u32 version = 0;
-    long data_bytes;
-    MyResult grown;
+    size_t got;
+    size_t room;
+    MyResult r;
+    int c;
     int err;
 
     assert(arena != NULL);
@@ -223,68 +393,58 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename) {
         return fail(errno, "Failed to open '%s' for reading", filename);
     }
 
-    errno = 0;
-    if (!read_header(file, &magic, &version)) {
-        // A real read error has an errno; a too-short file does not.
-        err = ferror(file) ? errno : 0;
-        fclose(file);
-        return fail(err,
-                    err ? "Failed to read header from '%s'"
-                        : "'%s' is too short to be an arena file",
-                    filename);
-    }
-    if (magic != MYMEM_ARENA_MAGIC) {
-        fclose(file);
-        return fail(0, "'%s' is not an arena file", filename);
-    }
-    if (version != MYMEM_ARENA_VERSION) {
-        fclose(file);
-        return fail(0,
-                    "'%s' is arena format version %lu, expected %lu",
-                    filename,
-                    (unsigned long)version,
-                    (unsigned long)MYMEM_ARENA_VERSION);
-    }
-
-    errno = 0;
-    data_bytes = data_bytes_in(file);
-    if (data_bytes < 0) {
-        err = errno;
-        fclose(file);
-        return fail(err, "Failed to get the size of '%s'", filename);
-    }
-    if ((unsigned long)data_bytes > 0xFFFFFFFFUL) {
-        fclose(file);
-        return fail(0, "'%s' is too large for an arena", filename);
-    }
-
-    // The old contents are replaced, so nothing needs to survive a resize.
-    // Grow the arena if the file does not fit; never shrink it.
-    arena->used_bytes = 0;
-    if ((u32)data_bytes > arena->capacity_bytes) {
-        grown = mymem_arena_renew(arena, (u32)data_bytes, false);
-        if (!grown.success) {
-            fclose(file);
-            return grown;
+    // The size is not known up front (and ftell cannot report sizes over
+    // 2 GiB on Windows), so read until end of file, growing as needed.
+    // used_bytes advances as data arrives so that a resize keeps it; on
+    // failure it goes back to `start`.
+    start = arena->used_bytes;
+    for (;;) {
+        room = arena->capacity_bytes - arena->used_bytes;
+        if (room == 0) {
+            c = fgetc(file);
+            if (c == EOF) {
+                break; // exactly filled the arena
+            }
+            ungetc(c, file);
+            if (arena->used_bytes == MAX_ARENA_BYTES) {
+                arena->used_bytes = start;
+                fclose(file);
+                return fail(0,
+                            "'%s' is too large to append: it would take the "
+                            "arena past %lu bytes",
+                            filename,
+                            (unsigned long)MAX_ARENA_BYTES);
+            }
+            r = ensure_free(arena, 1, false);
+            if (!r.success) { // could not map more memory
+                arena->used_bytes = start;
+                fclose(file);
+                return r;
+            }
+            continue;
         }
-    }
-
-    // From here the arena is being overwritten, so on any failure it is
-    // left empty rather than half-loaded.
-    errno = 0;
-    if (fread(arena->data, 1, (size_t)data_bytes, file) != (size_t)data_bytes) {
-        err = ferror(file) ? errno : 0;
-        fclose(file);
-        return fail(err,
-                    err ? "Failed to read arena data from '%s'"
-                        : "'%s' changed size while it was being read",
-                    filename);
+        errno = 0;
+        got = fread(arena->data + arena->used_bytes, 1, room, file);
+        arena->used_bytes += (u32)got;
+        if (got < room) {
+            if (ferror(file)) {
+                err = errno;
+                arena->used_bytes = start;
+                fclose(file);
+                return fail(err, "Failed to read '%s'", filename);
+            }
+            break; // end of file
+        }
     }
 
     errno = 0;
     if (fclose(file) != 0) {
-        return fail(errno, "Failed to close '%s'", filename);
+        err = errno;
+        arena->used_bytes = start;
+        return fail(err, "Failed to close '%s'", filename);
     }
-    arena->used_bytes = (u32)data_bytes;
+    if (offset != NULL) {
+        *offset = start;
+    }
     return ok();
 }

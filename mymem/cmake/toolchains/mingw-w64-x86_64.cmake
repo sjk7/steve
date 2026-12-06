@@ -21,6 +21,9 @@ set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
 # touch ~/.wine, and the Mono/Gecko install prompts are disabled so Wine
 # never stops to show a dialog (the first run just creates the prefix).
 find_program(MINGW_WINE wine HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
+# wineserver is used by tests/CMakeLists.txt to keep one server running for
+# the whole test run (see there).
+find_program(MINGW_WINESERVER wineserver HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
 if(MINGW_WINE)
     set(CMAKE_CROSSCOMPILING_EMULATOR
         env

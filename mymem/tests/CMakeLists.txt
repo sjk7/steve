@@ -16,7 +16,37 @@ if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_link_options(mymem_test PRIVATE -fsanitize=address,undefined)
 endif()
 
-add_test(NAME mymem_test_main COMMAND mymem_test mymem_test_main)
-add_test(NAME mymem_write_read_test_main COMMAND mymem_test mymem_write_read_test_main)
-add_test(NAME mymem_save_load_test_main COMMAND mymem_test mymem_save_load_test_main)
-add_test(NAME mypun_test_main COMMAND mymem_test mypun_test_main)
+set(MYMEM_TESTS
+    mymem_test_main
+    mymem_write_read_test_main
+    mymem_save_load_test_main
+    mymem_append_test_main
+    mypun_test_main)
+foreach(test IN LISTS MYMEM_TESTS)
+    add_test(NAME ${test} COMMAND mymem_test ${test})
+endforeach()
+
+# Under Wine (MinGW cross builds), starting Wine's server costs ~4 s, and
+# each test is its own process, so every test would pay it. Instead a
+# fixture starts one persistent wineserver before the tests, warms it up,
+# and stops it after them: the tests then take well under a second in all.
+# Running a single test with `ctest -R` still gets the fixture.
+if(CMAKE_CROSSCOMPILING_EMULATOR AND MINGW_WINE AND MINGW_WINESERVER)
+    set(MYMEM_WINE_ENV
+        "WINEPREFIX=${CMAKE_BINARY_DIR}/wine-prefix"
+        "WINEDLLOVERRIDES=mscoree,mshtml="
+        "WINEDEBUG=-all")
+    # -p 60: the server stays up for 60 s after its last client, so it
+    # outlives the gaps between tests and still goes away by itself if the
+    # stop step never runs. `wine cmd /c exit` waits until it is ready.
+    add_test(NAME wine_server_start
+        COMMAND sh -c "\"$1\" -p 60 >/dev/null 2>&1 & \"$2\" cmd /c exit >/dev/null 2>&1"
+                sh ${MINGW_WINESERVER} ${MINGW_WINE})
+    add_test(NAME wine_server_stop
+        COMMAND sh -c "\"$1\" -k 2>/dev/null; exit 0" sh ${MINGW_WINESERVER})
+    set_tests_properties(wine_server_start PROPERTIES
+        FIXTURES_SETUP wine_server ENVIRONMENT "${MYMEM_WINE_ENV}")
+    set_tests_properties(wine_server_stop PROPERTIES
+        FIXTURES_CLEANUP wine_server ENVIRONMENT "${MYMEM_WINE_ENV}")
+    set_tests_properties(${MYMEM_TESTS} PROPERTIES FIXTURES_REQUIRED wine_server)
+endif()

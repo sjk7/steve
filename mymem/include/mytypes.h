@@ -7,6 +7,7 @@
 
 typedef unsigned char uchar;
 typedef uint32_t u32;
+typedef uint64_t u64;
 
 typedef struct MyResult {
     // 1 for success, 0 for failure
