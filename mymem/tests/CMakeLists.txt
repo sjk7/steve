@@ -11,6 +11,11 @@ target_compile_options(mymem_test PRIVATE
     $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-UNDEBUG>
     $<$<C_COMPILER_ID:MSVC>:/UNDEBUG>)
 
+# Debug builds of the library fill discarded memory with 0xDD (NDEBUG turns
+# it off, as for assert); tell the tests whether to expect that.
+target_compile_definitions(mymem_test PRIVATE
+    $<$<CONFIG:Debug>:MYMEM_TEST_EXPECT_FILL>)
+
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(mymem_test PRIVATE -fsanitize=address,undefined)

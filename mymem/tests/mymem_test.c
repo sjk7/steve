@@ -4,23 +4,68 @@
 #include <stdio.h>
 #include <string.h>
 
+/* How the library treats discarded and unused memory depends on the build
+ * (see mymem_arena_create in mymem.h); check whichever applies. */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define TEST_ASAN 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(TEST_ASAN)
+#define TEST_ASAN 1
+#endif
+#ifdef TEST_ASAN
+#include <sanitizer/asan_interface.h>
+#endif
+
+/* `n` bytes the arena no longer uses: poisoned under ASan, else filled with
+ * 0xDD in debug builds of the library (MYMEM_TEST_EXPECT_FILL, set by CMake
+ * for Debug), else nothing to check. */
+static void expect_discarded(const unsigned char* p, size_t n) {
+#if defined(TEST_ASAN)
+    /* Poisoned from its first byte. ASan works in 8-byte granules and can
+     * only poison a granule's tail, so up to 7 bytes at the end of a region
+     * that stops mid-granule may stay open: do not check the last byte. */
+    assert(__asan_region_is_poisoned((void*)p, n) == (void*)p);
+#elif defined(MYMEM_TEST_EXPECT_FILL)
+    size_t i;
+    for (i = 0; i < n; ++i) {
+        assert(p[i] == 0xDD);
+    }
+#else
+    (void)p;
+    (void)n;
+#endif
+}
+
+/* Under ASan, the space past the used bytes is poisoned. */
+static void expect_unused(const unsigned char* p) {
+#ifdef TEST_ASAN
+    assert(__asan_address_is_poisoned(p));
+#else
+    (void)p;
+#endif
+}
+
 int mymem_test_main(void) {
+    static unsigned char fill[1024];
     MyArena* a = mymem_arena_create(1024);
     assert(a != NULL);
     assert(mymem_arena_get_capacity(a) == 1024);
     assert(mymem_arena_get_used(a) == 0);
     assert(mymem_arena_get_data(a) != NULL);
 
-    /* Fresh OS memory is zeroed, and it is writable. */
-    assert(mymem_arena_get_data(a)[0] == 0);
-    assert(mymem_arena_get_data(a)[1023] == 0);
-    mymem_arena_get_data(a)[0] = 0xAB;
-    mymem_arena_get_data(a)[1023] = 0xCD;
+    /* The whole capacity is writable, first byte to last. */
+    memset(fill, 0xAB, sizeof(fill));
+    assert(mymem_arena_write(a, fill, sizeof(fill)).success);
+    assert(mymem_arena_get_used(a) == 1024);
     assert(mymem_arena_get_data(a)[0] == 0xAB);
+    assert(mymem_arena_get_data(a)[1023] == 0xAB);
 
     mymem_arena_clear(a);
     assert(mymem_arena_get_used(a) == 0);
     assert(mymem_arena_get_capacity(a) == 1024);
+    expect_discarded(mymem_arena_get_data(a), 1024);
 
     mymem_arena_destroy(a);
     mymem_arena_destroy(NULL); /* allowed, does nothing */
@@ -66,11 +111,16 @@ int mymem_write_read_test_main(void) {
     assert(mymem_arena_get_capacity(a) == 3); /* unchanged on failure */
     assert(mymem_arena_get_used(a) == 3);
 
-    /* Without keep_existing the arena comes back empty (and zeroed). */
+    /* Without keep_existing the arena comes back empty. */
     assert(mymem_arena_resize(a, 16, false).success);
     assert(mymem_arena_get_capacity(a) == 16);
     assert(mymem_arena_get_used(a) == 0);
-    assert(mymem_arena_get_data(a)[0] == 0);
+    expect_unused(mymem_arena_get_data(a));
+
+    /* Writes open up exactly the bytes they use. */
+    assert(mymem_arena_write(a, "xyz", 3).success);
+    assert(memcmp(mymem_arena_get_data(a), "xyz", 3) == 0);
+    expect_unused(mymem_arena_get_data(a) + 3);
 
     mymem_arena_destroy(a);
     return 0;
@@ -190,6 +240,7 @@ int mymem_save_load_test_main(void) {
     r = mymem_arena_load(b, OTHER_FILE);
     assert(!r.success && strstr(r.message, "cut short") != NULL);
     assert(mymem_arena_get_used(b) == 0); /* emptied, not half-loaded */
+    expect_discarded(mymem_arena_get_data(b), 10); /* the partial read too */
 
     /* Header says 2 bytes, 4 follow. */
     make_header(file, ARENA_MAGIC, 2, 2);
@@ -249,6 +300,7 @@ int mymem_append_test_main(void) {
     assert(!r.success && strstr(r.message, "cut short") != NULL);
     assert(offset == 12345); /* not written on failure */
     assert(mymem_arena_get_used(a) == 13);
+    expect_discarded(mymem_arena_get_data(a) + 13, 10); /* partial read */
     assert(memcmp(mymem_arena_read(a, 0, 13), "abchellohello", 13) == 0);
 
     write_file(OTHER_FILE, "not an arena file", 17);

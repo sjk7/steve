@@ -5,8 +5,15 @@
 // Opaque: the fields are private to the library. Use the functions below.
 typedef struct MyArena MyArena;
 
-// Create an arena with `size` bytes of zeroed, read/write memory.
+// Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained.
+//
+// Only the used bytes (the first mymem_arena_get_used) are yours to touch,
+// and only through write/append do they grow. The space after them is not:
+//  - debug builds overwrite discarded data (after clear, or when load
+//    replaces it) with 0xDD bytes, so stale pointers read DD DD DD DD;
+//  - ASan builds poison all unused space, so any access to it through a
+//    raw pointer is reported at the line that did it.
 //
 // Size limit: arena sizes are u32, so an arena holds at most 4 GiB - 1 byte
 // (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
@@ -17,7 +24,8 @@ MyArena* mymem_arena_create(u32 size);
 // 'blow away' the arena, and free the memory. `arena` may be NULL.
 void mymem_arena_destroy(MyArena* arena);
 
-// 'blow away' the arena, but don't free the memory.
+// 'blow away' the arena, but don't free the memory. The old data is
+// overwritten in debug builds (see mymem_arena_create).
 // This is useful for arenas that are reused.
 void mymem_arena_clear(MyArena* arena);
 
