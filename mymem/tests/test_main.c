@@ -1,7 +1,16 @@
 /* test_main.c - Test driver: runs one named test, or all of them.
  *
+ *   mymem_test [--quiet] [name]
+ *
  *   mymem_test               run every test
  *   mymem_test <name>        run just that one (used by CTest)
+ *   --quiet (or -q)          print nothing unless something unexpected
+ *                            happens: a failed check, a mismatch, a
+ *                            skipped check or a failed test
+ *
+ * Tests print what they expect (including deliberate failures, marked
+ * ** AS EXPECTED **) on stdout, and anything unexpected on stderr. --quiet
+ * sends stdout to the null device, so only the unexpected is left.
  */
 #include <stdio.h>
 #include <string.h>
@@ -64,8 +73,29 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
 
+    const char* name = NULL;
+    for (int a = 1; a < argc; ++a) {
+        if (strcmp(argv[a], "--quiet") == 0 || strcmp(argv[a], "-q") == 0) {
+            fflush(stdout);
+#ifdef _WIN32
+            const char* null_device = "NUL";
+#else
+            const char* null_device = "/dev/null";
+#endif
+            if (freopen(null_device, "w", stdout) == NULL) {
+                fprintf(stderr, "cannot open %s for --quiet\n", null_device);
+                return 2;
+            }
+        } else if (name == NULL) {
+            name = argv[a];
+        } else {
+            fprintf(stderr, "usage: %s [--quiet] [test name]\n", argv[0]);
+            return 2;
+        }
+    }
+
     size_t i = 0;
-    if (argc < 2) {
+    if (name == NULL) {
         for (i = 0; i < TEST_COUNT; ++i) {
             printf("[ RUN  ] %s\n", tests[i].name);
             fflush(stdout);
@@ -79,16 +109,22 @@ int main(int argc, char** argv) {
         printf("%u of %u tests passed\n",
                (unsigned)TEST_COUNT - failures,
                (unsigned)TEST_COUNT);
+        if (failures != 0) {
+            fprintf(stderr,
+                    "%u of %u tests FAILED\n",
+                    failures,
+                    (unsigned)TEST_COUNT);
+        }
         return failures ? 1 : 0;
     }
 
     for (i = 0; i < TEST_COUNT; ++i) {
-        if (strcmp(argv[1], tests[i].name) == 0) {
+        if (strcmp(name, tests[i].name) == 0) {
             return tests[i].fn();
         }
     }
 
-    fprintf(stderr, "Unknown test '%s'. Available tests:\n", argv[1]);
+    fprintf(stderr, "Unknown test '%s'. Available tests:\n", name);
     for (i = 0; i < TEST_COUNT; ++i) {
         fprintf(stderr, "  %s\n", tests[i].name);
     }

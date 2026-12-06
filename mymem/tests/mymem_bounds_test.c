@@ -35,14 +35,15 @@ static const char too_large_text[] =
 static u64 case_count = 0;
 static u64 mismatch_count = 0;
 
-/* Report a mismatch (the first few in full), and count it. */
+/* Report a mismatch (the first few in full), and count it. On stderr:
+ * unexpected, so shown even with --quiet, and unbuffered, so seen even if a
+ * later case crashes. */
 #define MISMATCH(...)                                                          \
     do {                                                                       \
         if (++mismatch_count <= 10) {                                          \
-            printf("  MISMATCH line %d: ", __LINE__);                          \
-            printf(__VA_ARGS__);                                               \
-            printf("\n");                                                      \
-            fflush(stdout); /* seen even if a later case crashes */            \
+            fprintf(stderr, "  MISMATCH line %d: ", __LINE__);                 \
+            fprintf(stderr, __VA_ARGS__);                                      \
+            fprintf(stderr, "\n");                                             \
         }                                                                      \
     } while (0)
 
@@ -755,8 +756,8 @@ static void per_thread_messages(void) {
     if (mismatch_count == mismatches_before) {
         printf("  (both failures are deliberate; each thread kept its own "
                "message)\n"
-               "  this thread failed\n      ** AS EXPECTED **\n      %s\n"
-               "  other thread failed\n      ** AS EXPECTED **\n      %s\n",
+               "  this thread failed\n      ** AS EXPECTED **\n      %s\n\n"
+               "  other thread failed\n      ** AS EXPECTED **\n      %s\n\n",
                mine,
                thread_message);
     }
@@ -803,5 +804,10 @@ int mymem_bounds_test_main(void) {
     printf("%llu cases, %llu mismatches\n",
            (unsigned long long)case_count,
            (unsigned long long)mismatch_count);
+    if (mismatch_count != 0) {
+        fprintf(stderr,
+                "mymem_bounds_test_main: %llu MISMATCHES\n",
+                (unsigned long long)mismatch_count);
+    }
     return mismatch_count == 0 ? 0 : 1;
 }

@@ -55,8 +55,9 @@ static void expect_failure(const char* what, MyResult r, const char* part1,
     assert(part1 == NULL || strstr(r.message, part1) != NULL);
     assert(part2 == NULL || strstr(r.message, part2) != NULL);
     assert(part3 == NULL || strstr(r.message, part3) != NULL);
-    printf(
-        "  %s -> failed\n      ** AS EXPECTED **\n      %s\n", what, r.message);
+    printf("  %s -> failed\n      ** AS EXPECTED **\n      %s\n\n",
+           what,
+           r.message);
 }
 
 /* A call that must return NULL; mymem_last_error says why. */
@@ -65,8 +66,9 @@ static void expect_null(const char* what, const void* p) {
     assert(p == NULL);
     const MyResult why = mymem_last_error();
     assert(why.success == 0 && why.message[0] != '\0');
-    printf(
-        "  %s -> NULL\n      ** AS EXPECTED **\n      %s\n", what, why.message);
+    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n",
+           what,
+           why.message);
 }
 
 /* Says, before a test's output, that its failures are deliberate. */
@@ -378,7 +380,7 @@ int mymem_failure_test_main(void) {
     assert(strcmp(r.message, first_message) != 0);
     assert(strstr(first_message, FILE_MISSING) != NULL);
     printf("  this thread's buffer: copied message kept\n"
-           "      ** AS EXPECTED **\n      %s\n",
+           "      ** AS EXPECTED **\n      %s\n\n",
            first_message);
 
     remove(FILE_ARENA);
@@ -500,7 +502,9 @@ int mymem_overflow_test_main(void) {
     printf("a 4 GiB - 1 arena\n");
     MyArena* big = mymem_arena_create(max); /* address space only: cheap */
     if (big == NULL) {
-        printf("  cannot reserve 4 GiB of address space here: skipped\n");
+        fprintf(stderr,
+                "NOTE: cannot reserve 4 GiB of address space here: the "
+                "4 GiB checks were skipped\n");
         return 0;
     }
     assert(mymem_arena_get_capacity(big) == max);
@@ -522,7 +526,9 @@ int mymem_overflow_test_main(void) {
      * memory; debug builds would fill all 4 GiB with 0xCD. */
 #ifndef MYMEM_TEST_EXPECT_FILL
     if (mymem_arena_push(big, 1, max - 1, 1) == NULL) {
-        printf("  the OS refused to commit 4 GiB: top-end checks skipped\n");
+        fprintf(stderr,
+                "NOTE: the OS refused to commit 4 GiB: the top-end checks "
+                "were skipped\n");
     } else {
         unsigned char* data = mymem_arena_get_data(big);
         /* Commit rounds up to 64 KiB steps; at the top it must stop at the
