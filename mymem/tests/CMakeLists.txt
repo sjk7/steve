@@ -42,6 +42,7 @@ set(MYMEM_TESTS
     mymem_string_test_main
     mymem_scratch_test_main
     mymem_failure_test_main
+    mymem_overflow_test_main
     mypun_test_main)
 foreach(test IN LISTS MYMEM_TESTS)
     add_test(NAME ${test} COMMAND mymem_test ${test})
