@@ -1,0 +1,27 @@
+#!/bin/sh
+# Makes sure a wineserver is running for $WINEPREFIX, and leaves it running
+# for good (wineserver -p with no timeout).
+#
+# Why: when no server is running, several Wine programs starting at once
+# (ninja running cl.exe in parallel, or ctest -j) can deadlock while they
+# race to start one. With a server always up, that never happens. The one
+# cold start is done under a lock, so only one caller starts the server
+# and the others wait for it. Needs WINEPREFIX set and wine on PATH.
+
+pgrep -qx wineserver && exit 0
+
+lock="$WINEPREFIX/.wineserver-start.lock"
+# A lock left by a start that was killed: more than a minute old.
+if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1)" ]; then
+    rmdir "$lock" 2>/dev/null
+fi
+until mkdir "$lock" 2>/dev/null; do
+    sleep 0.2
+done
+
+if ! pgrep -qx wineserver; then
+    (wineserver -p >/dev/null 2>&1 &)
+    # Returns once the server is up and the prefix is loaded.
+    wine cmd /c exit >/dev/null 2>&1
+fi
+rmdir "$lock"

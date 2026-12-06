@@ -37,8 +37,9 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
 # Tests: run the .exe files under the same Wine and prefix as the compiler.
 # MYMEM_WINE* are used by tests/CMakeLists.txt.
 find_program(MYMEM_WINE wine HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
-find_program(MYMEM_WINESERVER wineserver HINTS "$ENV{HOME}/wine-install/bin" NO_CMAKE_FIND_ROOT_PATH)
 set(MYMEM_WINE_PREFIX "${MSVC_WINE_DIR}/wine-prefix")
+# Starts the always-running wineserver the tests need (see the script).
+set(MYMEM_WINE_ENSURE_SERVER "${_msvc_tools}/ensure-wineserver")
 if(MYMEM_WINE)
     set(CMAKE_CROSSCOMPILING_EMULATOR
         env

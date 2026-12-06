@@ -11,4 +11,9 @@ export WINEPREFIX="$MSVC_WINE_DIR/wine-prefix"
 export WINEDLLOVERRIDES="mscoree,mshtml="
 export WINEDEBUG=-all
 export PATH="$HOME/wine-install/bin:$PATH"
+
+# Parallel cl.exe deadlock under Wine if no wineserver is running yet: see
+# ensure-wineserver, which starts one (once) and leaves it running.
+"$(dirname "$0")/ensure-wineserver"
+
 exec "$MSVC_WINE_DIR/bin/x64/$(basename "$0")" "$@"
