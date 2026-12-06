@@ -268,6 +268,10 @@ int mymem_save_load_test_main(void) {
     return 0;
 }
 
+/* Own file names: ctest -j runs tests in parallel, in the same folder. */
+#define APPEND_ARENA_FILE "mymem_test_append_arena.bin"
+#define APPEND_OTHER_FILE "mymem_test_append_other.bin"
+
 int mymem_append_test_main(void) {
     static unsigned char big[100000];
     unsigned char file[64];
@@ -280,47 +284,47 @@ int mymem_append_test_main(void) {
 
     assert(mymem_arena_write(a, "abc", 3).success);
     assert(mymem_arena_write(src, "hello", 5).success);
-    assert(mymem_arena_save(src, ARENA_FILE).success);
+    assert(mymem_arena_save(src, APPEND_ARENA_FILE).success);
 
     /* An arena file goes after the existing data; old offsets still work. */
-    r = mymem_arena_append_file(a, ARENA_FILE, &offset);
+    r = mymem_arena_append_file(a, APPEND_ARENA_FILE, &offset);
     assert(r.success);
     assert(offset == 3);
     assert(mymem_arena_get_used(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "abchello", 8) == 0);
 
     /* Again; offset may be NULL. */
-    assert(mymem_arena_append_file(a, ARENA_FILE, NULL).success);
+    assert(mymem_arena_append_file(a, APPEND_ARENA_FILE, NULL).success);
     assert(mymem_arena_get_used(a) == 13);
     assert(memcmp(mymem_arena_read(a, 0, 13), "abchellohello", 13) == 0);
 
     /* A bad arena file leaves the contents alone (load would empty it). */
     make_header(file, ARENA_MAGIC, 2, 10);
     memcpy(file + 16, "abcd", 4);
-    write_file(OTHER_FILE, file, 16 + 4);
+    write_file(APPEND_OTHER_FILE, file, 16 + 4);
     offset = 12345;
-    r = mymem_arena_append_file(a, OTHER_FILE, &offset);
+    r = mymem_arena_append_file(a, APPEND_OTHER_FILE, &offset);
     assert(!r.success && strstr(r.message, "cut short") != NULL);
     assert(offset == 12345); /* not written on failure */
     assert(mymem_arena_get_used(a) == 13);
     expect_discarded(mymem_arena_get_data(a) + 13, 10); /* partial read */
     assert(memcmp(mymem_arena_read(a, 0, 13), "abchellohello", 13) == 0);
 
-    write_file(OTHER_FILE, "not an arena file", 17);
-    r = mymem_arena_append_file(a, OTHER_FILE, NULL);
+    write_file(APPEND_OTHER_FILE, "not an arena file", 17);
+    r = mymem_arena_append_file(a, APPEND_OTHER_FILE, NULL);
     assert(!r.success && strstr(r.message, "not an arena file") != NULL);
     assert(mymem_arena_get_used(a) == 13);
 
     /* Raw append takes any file's bytes, header and all. */
-    r = mymem_arena_append_raw_file(a, OTHER_FILE, &offset);
+    r = mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset);
     assert(r.success);
     assert(offset == 13);
     assert(mymem_arena_get_used(a) == 13 + 17);
     assert(memcmp(mymem_arena_read(a, 13, 17), "not an arena file", 17) == 0);
 
     /* An empty file appends nothing. */
-    write_file(OTHER_FILE, "", 0);
-    assert(mymem_arena_append_raw_file(a, OTHER_FILE, &offset).success);
+    write_file(APPEND_OTHER_FILE, "", 0);
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
     assert(offset == 30);
     assert(mymem_arena_get_used(a) == 30);
 
@@ -329,8 +333,8 @@ int mymem_append_test_main(void) {
     a = mymem_arena_create(8);
     assert(a != NULL);
     assert(mymem_arena_write(a, "1234", 4).success);
-    write_file(OTHER_FILE, "5678", 4);
-    assert(mymem_arena_append_raw_file(a, OTHER_FILE, &offset).success);
+    write_file(APPEND_OTHER_FILE, "5678", 4);
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
     assert(offset == 4);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
@@ -340,10 +344,10 @@ int mymem_append_test_main(void) {
     for (i = 0; i < sizeof(big); ++i) {
         big[i] = (unsigned char)(i * 7);
     }
-    write_file(OTHER_FILE, big, sizeof(big));
-    r = mymem_arena_append_raw_file(a, OTHER_FILE, &offset);
+    write_file(APPEND_OTHER_FILE, big, sizeof(big));
+    r = mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset);
     assert(!r.success && strstr(r.message, "does not fit") != NULL);
-    r = mymem_arena_append_file(a, ARENA_FILE, &offset);
+    r = mymem_arena_append_file(a, APPEND_ARENA_FILE, &offset);
     assert(!r.success && strstr(r.message, "does not fit") != NULL);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(mymem_arena_get_used(a) == 8);
@@ -354,7 +358,7 @@ int mymem_append_test_main(void) {
     a = mymem_arena_create(8 + sizeof(big));
     assert(a != NULL);
     assert(mymem_arena_write(a, "12345678", 8).success);
-    assert(mymem_arena_append_raw_file(a, OTHER_FILE, &offset).success);
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
     assert(offset == 8);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
     assert(memcmp(mymem_arena_read(a, 8, sizeof(big)), big, sizeof(big)) == 0);
@@ -364,8 +368,8 @@ int mymem_append_test_main(void) {
     assert(!r.success && strstr(r.message, "Failed to open") != NULL);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
 
-    remove(ARENA_FILE);
-    remove(OTHER_FILE);
+    remove(APPEND_ARENA_FILE);
+    remove(APPEND_OTHER_FILE);
     mymem_arena_destroy(a);
     mymem_arena_destroy(src);
     return 0;

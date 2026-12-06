@@ -5,6 +5,10 @@
  */
 #include <stdio.h>
 #include <string.h>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
 
 int mymem_test_main(void);
 int mymem_write_read_test_main(void);
@@ -29,6 +33,18 @@ static const struct test_entry tests[] = {
 int main(int argc, char** argv) {
     size_t i;
     unsigned failures = 0;
+
+#ifdef _MSC_VER
+    /* A failed assert or abort() in an MSVC build shows a dialog by default.
+     * Under Wine (or in CI) nobody can click it, so the test hangs instead
+     * of failing. Send the reports to stderr and just exit instead. */
+    _set_error_mode(_OUT_TO_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
 
     if (argc < 2) {
         for (i = 0; i < TEST_COUNT; ++i) {
