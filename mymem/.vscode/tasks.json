@@ -35,6 +35,14 @@
             "problemMatcher": ["$gcc"]
         },
         {
+            // Release behaviour with symbols (release-debuginfo preset).
+            "label": "Build release-debuginfo",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "cmake --build build/release-debuginfo",
+            "problemMatcher": ["$gcc"]
+        },
+        {
             // Windows (MSVC under Wine): check, configure, build and test,
             // one timestamped line per step, live in the terminal. Picks
             // debug or release. Same script the AI uses (tools/).

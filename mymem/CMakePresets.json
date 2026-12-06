@@ -48,6 +48,22 @@
       }
     },
     {
+      "name": "release-debuginfo",
+      "displayName": "Release behaviour, debuggable",
+      "description": "Release behaviour (NDEBUG: no fill bytes, so the release-only test blocks run) but unoptimised with symbols, for stepping through them in the debugger.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release-debuginfo",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O0 -g -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O0 -g -DNDEBUG",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "MYMEM_BUILD_TESTS": "ON",
+        "MYMEM_SANITIZE": "OFF",
+        "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
+      }
+    },
+    {
       "name": "msvc-wine-debug",
       "displayName": "MSVC x64 Debug (cl.exe under Wine)",
       "description": "Builds for 64-bit Windows with the real MSVC compiler via msvc-wine (installed in ~/msvc, or $MSVC_WINE_DIR); tests run under Wine.",
@@ -100,6 +116,10 @@
       "configurePreset": "release"
     },
     {
+      "name": "release-debuginfo",
+      "configurePreset": "release-debuginfo"
+    },
+    {
       "name": "msvc-wine-debug",
       "configurePreset": "msvc-wine-debug",
       "condition": {
@@ -136,6 +156,13 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release-debuginfo",
+      "configurePreset": "release-debuginfo",
       "output": {
         "outputOnFailure": true
       }
