@@ -16,5 +16,8 @@ uchar* mymem_os_map(u32 size);
 // Release memory obtained from mymem_os_map.
 void mymem_os_unmap(uchar* data, u32 size);
 
-#define MYMEM_ARENA_VERSION 1
-#define MYMEM_ARENA_MAGIC 0xDEADBEEF
+#define MYMEM_ARENA_VERSION 2
+// The bytes "MYAR" at the start of a saved file: 0x5241594D read as a
+// little-endian u32. Readable in a hex dump, unlike 0xDEADBEEF, which is a
+// common fill pattern for uninitialized memory.
+#define MYMEM_ARENA_MAGIC 0x5241594DUL
