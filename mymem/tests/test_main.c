@@ -7,6 +7,8 @@
 #include <string.h>
 
 int mymem_test_main(void);
+int mymem_write_read_test_main(void);
+int mymem_save_load_test_main(void);
 int mypun_test_main(void);
 
 struct test_entry {
@@ -14,22 +16,32 @@ struct test_entry {
     int (*fn)(void);
 };
 
-static const struct test_entry tests[] = {{"mymem_test_main", mymem_test_main},
-                                          {"mypun_test_main", mypun_test_main}};
+static const struct test_entry tests[] = {
+    {"mymem_test_main", mymem_test_main},
+    {"mymem_write_read_test_main", mymem_write_read_test_main},
+    {"mymem_save_load_test_main", mymem_save_load_test_main},
+    {"mypun_test_main", mypun_test_main}};
 
 #define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))
 
 int main(int argc, char** argv) {
     size_t i;
-    int failures = 0;
+    unsigned failures = 0;
 
     if (argc < 2) {
         for (i = 0; i < TEST_COUNT; ++i) {
+            printf("[ RUN  ] %s\n", tests[i].name);
+            fflush(stdout);
             if (tests[i].fn() != 0) {
-                fprintf(stderr, "FAILED: %s\n", tests[i].name);
+                fprintf(stderr, "[ FAIL ] %s\n", tests[i].name);
                 ++failures;
+            } else {
+                printf("[  OK  ] %s\n", tests[i].name);
             }
         }
+        printf("%u of %u tests passed\n",
+               (unsigned)TEST_COUNT - failures,
+               (unsigned)TEST_COUNT);
         return failures ? 1 : 0;
     }
 

@@ -128,10 +128,10 @@ int mypun_test_main(void) {
         int *pa = &a, *pb = &b;
         char buf[4] = {0};
 
-        PUN(pa, pb);   /* ERROR: pointer rejected */
-        PUN(a, pb);    /* ERROR: pointer rejected */
-        PUN(a, buf);   /* ERROR: decayed array rejected */
-        PUN(a, 123);   /* ERROR: rvalue has no address */
+        PUN(pa, pb); /* ERROR: pointer rejected */
+        PUN(a, pb);  /* ERROR: pointer rejected */
+        PUN(a, buf); /* ERROR: decayed array rejected */
+        PUN(a, 123); /* ERROR: rvalue has no address */
     }
 #endif
 
