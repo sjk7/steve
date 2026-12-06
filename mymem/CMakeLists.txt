@@ -112,3 +112,9 @@ if(MYMEM_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# --- Examples ----------------------------------------------------------------
+option(MYMEM_BUILD_EXAMPLES "Build the example programs in examples/" ON)
+if(MYMEM_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()

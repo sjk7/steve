@@ -1,0 +1,7 @@
+# Example programs: same case rules as the library (../.clang-tidy), without
+# the library's prefixes.
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.GlobalFunctionPrefix: ''
+  readability-identifier-naming.StructPrefix: ''
+  readability-identifier-naming.TypedefPrefix: ''
