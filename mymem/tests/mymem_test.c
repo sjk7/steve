@@ -22,14 +22,14 @@
  * 0xDD in debug builds of the library (MYMEM_TEST_EXPECT_FILL, set by CMake
  * for Debug), else nothing to check. */
 static void expect_discarded(const unsigned char* p, size_t n) {
+
 #if defined(TEST_ASAN)
     /* Poisoned from its first byte. ASan works in 8-byte granules and can
      * only poison a granule's tail, so up to 7 bytes at the end of a region
      * that stops mid-granule may stay open: do not check the last byte. */
     assert(__asan_region_is_poisoned((void*)p, n) == (void*)p);
 #elif defined(MYMEM_TEST_EXPECT_FILL)
-    size_t i;
-    for (i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i) {
         assert(p[i] == 0xDD);
     }
 #else
@@ -40,6 +40,7 @@ static void expect_discarded(const unsigned char* p, size_t n) {
 
 /* Under ASan, the space past the used bytes is poisoned. */
 static void expect_unused(const unsigned char* p) {
+
 #ifdef TEST_ASAN
     assert(__asan_address_is_poisoned(p));
 #else
@@ -48,6 +49,7 @@ static void expect_unused(const unsigned char* p) {
 }
 
 int mymem_test_main(void) {
+
     static unsigned char fill[1024];
     MyArena* a = mymem_arena_create(1024);
     assert(a != NULL);
@@ -73,7 +75,7 @@ int mymem_test_main(void) {
 }
 
 int mymem_write_read_test_main(void) {
-    unsigned char* data;
+
     MyArena* a = mymem_arena_create(8);
     MyResult r;
     assert(a != NULL);
@@ -102,7 +104,7 @@ int mymem_write_read_test_main(void) {
 
     /* The arena never grows or moves: same memory, same capacity, through
      * writes, a failed write and a clear. */
-    data = mymem_arena_get_data(a);
+    unsigned char* data = mymem_arena_get_data(a);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(!mymem_arena_write(a, "x", 1).success); /* full */
     mymem_arena_clear(a);
@@ -129,6 +131,7 @@ int mymem_write_read_test_main(void) {
 #define ARENA_MAGIC 0x5241594Du
 
 static void write_file(const char* name, const void* bytes, size_t n) {
+
     FILE* f = fopen(name, "wb");
     assert(f != NULL);
     assert(fwrite(bytes, 1, n, f) == n);
@@ -137,10 +140,10 @@ static void write_file(const char* name, const void* bytes, size_t n) {
 
 /* Read up to `max` bytes of a file; returns how many were read. */
 static size_t read_file(const char* name, unsigned char* out, size_t max) {
-    size_t n;
+
     FILE* f = fopen(name, "rb");
     assert(f != NULL);
-    n = fread(out, 1, max, f);
+    size_t n = fread(out, 1, max, f);
     assert(fclose(f) == 0);
     return n;
 }
@@ -149,7 +152,8 @@ static size_t read_file(const char* name, unsigned char* out, size_t max) {
  * tests do not depend on this machine's byte order. */
 static void make_header(unsigned char out[16], u32 magic, u32 version,
                         u64 length) {
-    int i;
+
+    int i = 0;
     for (i = 0; i < 4; ++i) {
         out[i] = (unsigned char)(magic >> (8 * i));
         out[4 + i] = (unsigned char)(version >> (8 * i));
@@ -160,6 +164,7 @@ static void make_header(unsigned char out[16], u32 magic, u32 version,
 }
 
 int mymem_save_load_test_main(void) {
+
     MyArena* a = mymem_arena_create(64);
     MyArena* b = mymem_arena_create(16);
     MyArena* c = mymem_arena_create(1000);
@@ -273,13 +278,13 @@ int mymem_save_load_test_main(void) {
 #define APPEND_OTHER_FILE "mymem_test_append_other.bin"
 
 int mymem_append_test_main(void) {
+
     static unsigned char big[100000];
     unsigned char file[64];
     MyArena* a = mymem_arena_create(64);
     MyArena* src = mymem_arena_create(16);
     MyResult r;
     u32 offset = 12345;
-    size_t i;
     assert(a != NULL && src != NULL);
 
     assert(mymem_arena_write(a, "abc", 3).success);
@@ -341,7 +346,7 @@ int mymem_append_test_main(void) {
 
     /* The arena is now full. Neither kind of append grows it: both fail
      * and leave it exactly as it was. */
-    for (i = 0; i < sizeof(big); ++i) {
+    for (size_t i = 0; i < sizeof(big); ++i) {
         big[i] = (unsigned char)(i * 7);
     }
     write_file(APPEND_OTHER_FILE, big, sizeof(big));
@@ -377,10 +382,10 @@ int mymem_append_test_main(void) {
 
 /* Memory push has just handed out: 0xCD in debug builds of the library. */
 static void expect_fresh(const void* p, size_t n) {
+
 #ifdef MYMEM_TEST_EXPECT_FILL
     const unsigned char* b = (const unsigned char*)p;
-    size_t i;
-    for (i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i) {
         assert(b[i] == 0xCD);
     }
 #else
@@ -392,48 +397,43 @@ static void expect_fresh(const void* p, size_t n) {
 #define PUSH_FILE "mymem_test_push_arena.bin"
 
 int mymem_push_test_main(void) {
+
     typedef int Vec4[4];
     int scores[5] = {10, 20, 30, 40, 50};
     MyArena* a = mymem_arena_create(256);
     MyArena* b = mymem_arena_create(256);
     MyArena* big = mymem_arena_create(3 * 4096);
-    double* xs;
-    int* zeros;
-    int* copy;
-    Vec4* rows;
-    unsigned char* p;
-    u32 used;
-    int i;
     assert(a != NULL && b != NULL && big != NULL);
 
     /* After 3 bytes, a double array is pushed at the next multiple of its
      * alignment; the 5 bytes skipped are zeroed and count as used. */
     assert(mymem_arena_write(a, "abc", 3).success);
-    xs = MYMEM_PUSH_ARRAY(a, double, 4);
+    double* xs = MYMEM_PUSH_ARRAY(a, double, 4);
     assert(xs != NULL);
     assert((uintptr_t)xs % MYMEM_ALIGNOF(double) == 0);
     assert((unsigned char*)xs == mymem_arena_get_data(a) + 8);
     assert(mymem_arena_get_used(a) == 8 + 4 * sizeof(double));
     assert(memcmp(mymem_arena_read(a, 3, 5), "\0\0\0\0\0", 5) == 0);
     expect_fresh(xs, 4 * sizeof(double)); /* not yet written */
+    int i = 0;
     for (i = 0; i < 4; ++i) {
         xs[i] = i * 1.5;
     }
     expect_unused(mymem_arena_get_data(a) + mymem_arena_get_used(a));
 
     /* Zeroed and copied variants. */
-    zeros = MYMEM_PUSH_ARRAY_ZERO(a, int, 10);
+    int* zeros = MYMEM_PUSH_ARRAY_ZERO(a, int, 10);
     assert(zeros != NULL);
     for (i = 0; i < 10; ++i) {
         assert(zeros[i] == 0);
     }
-    copy = MYMEM_PUSH_COPY(a, int, scores, MYMEM_COUNTOF(scores));
+    int* copy = MYMEM_PUSH_COPY(a, int, scores, MYMEM_COUNTOF(scores));
     assert(copy != NULL && copy != scores);
     assert((uintptr_t)copy % MYMEM_ALIGNOF(int) == 0);
     assert(memcmp(copy, scores, sizeof(scores)) == 0);
 
     /* An array type works through a typedef. */
-    rows = MYMEM_PUSH_ARRAY(a, Vec4, 3);
+    Vec4* rows = MYMEM_PUSH_ARRAY(a, Vec4, 3);
     assert(rows != NULL);
     rows[2][3] = 7;
     assert(rows[2][3] == 7);
@@ -442,7 +442,7 @@ int mymem_push_test_main(void) {
     assert(xs[3] == 4.5);
 
     /* Too big, or size * count overflowing: NULL, nothing changes. */
-    used = mymem_arena_get_used(a);
+    u32 used = mymem_arena_get_used(a);
     assert(MYMEM_PUSH_ARRAY(a, double, 1000) == NULL);
     assert(mymem_arena_push(a, 0x10000, 0x10000, 1) == NULL);
     /* A negative count, or one too big for a u32, is refused, not cut
@@ -462,7 +462,7 @@ int mymem_push_test_main(void) {
     remove(PUSH_FILE);
 
     /* Clear discards pushed memory like any other. */
-    p = (unsigned char*)xs;
+    unsigned char* p = (unsigned char*)xs;
     mymem_arena_clear(a);
     expect_discarded(p, 4 * sizeof(double));
 
@@ -481,6 +481,7 @@ int mymem_push_test_main(void) {
 
 /* Typed values out of arena bytes, the PUN way: copied, never cast. */
 int mymem_get_test_main(void) {
+
     struct Pair {
         int a;
         double b;
@@ -522,24 +523,21 @@ int mymem_get_test_main(void) {
 
 /* Pop, pop_to and temp scopes: bulk rollback. */
 int mymem_pop_test_main(void) {
+
     MyArena* a = mymem_arena_create(4096);
-    unsigned char* base;
-    int* keep;
-    int* tmp;
-    u32 mark;
     MyArenaTemp outer;
     MyArenaTemp inner;
     assert(a != NULL);
-    base = mymem_arena_get_data(a);
+    unsigned char* base = mymem_arena_get_data(a);
 
-    keep = MYMEM_PUSH_ARRAY(a, int, 4);
+    int* keep = MYMEM_PUSH_ARRAY(a, int, 4);
     assert(keep != NULL);
     keep[0] = 42;
 
     /* pop_to a mark drops exactly what came after it, padding included. */
-    mark = mymem_arena_get_used(a);
+    u32 mark = mymem_arena_get_used(a);
     assert(mymem_arena_write(a, "x", 1).success);
-    tmp = MYMEM_PUSH_ARRAY(a, int, 100);
+    int* tmp = MYMEM_PUSH_ARRAY(a, int, 100);
     assert(tmp != NULL);
     mymem_arena_pop_to(a, mark);
     assert(mymem_arena_get_used(a) == mark);
@@ -579,11 +577,11 @@ int mymem_pop_test_main(void) {
 
 /* Address space is reserved at create; memory is committed as used. */
 int mymem_commit_test_main(void) {
+
     const u32 step = 64u * 1024u;
     const u32 big = 1024u * 1024u * 1024u; /* 1 GiB: reserved, not used */
     MyArena* a = mymem_arena_create(big);
     MyArena* small = mymem_arena_create(1000);
-    unsigned char* p;
     assert(a != NULL && small != NULL);
 
     assert(mymem_arena_get_capacity(a) == big);
@@ -592,7 +590,7 @@ int mymem_commit_test_main(void) {
     /* The first byte commits one step; filling it exactly commits no more. */
     assert(mymem_arena_write(a, "x", 1).success);
     assert(mymem_arena_get_committed(a) == step);
-    p = MYMEM_PUSH_ARRAY(a, unsigned char, step - 1);
+    unsigned char* p = MYMEM_PUSH_ARRAY(a, unsigned char, step - 1);
     assert(p != NULL);
     memset(p, 1, step - 1);
     assert(mymem_arena_get_committed(a) == step);
@@ -624,12 +622,11 @@ int mymem_commit_test_main(void) {
 
 /* String pushes. */
 int mymem_string_test_main(void) {
+
     MyArena* a = mymem_arena_create(64);
-    char* s;
-    u32 used;
     assert(a != NULL);
 
-    s = mymem_arena_push_str(a, "hello");
+    char* s = mymem_arena_push_str(a, "hello");
     assert(s != NULL && strcmp(s, "hello") == 0);
     assert(mymem_arena_get_used(a) == 6);
 
@@ -645,7 +642,7 @@ int mymem_string_test_main(void) {
     assert(s != NULL && strcmp(s, "item-007") == 0);
 
     /* Does not fit (23 of 64 bytes used, 41 free): NULL, nothing used. */
-    used = mymem_arena_get_used(a);
+    u32 used = mymem_arena_get_used(a);
     assert(used == 23);
     assert(mymem_arena_push_fmt(a, "%060d", 1) == NULL);
     assert(mymem_arena_push_str(
@@ -659,19 +656,18 @@ int mymem_string_test_main(void) {
 
 /* Per-thread scratch arenas. */
 int mymem_scratch_test_main(void) {
+
     MyArenaTemp s1;
     MyArenaTemp s2;
     MyArenaTemp s3;
     MyArena* both[2];
     MyArena* out = mymem_arena_create(256);
-    char* result;
-    int* tmp;
     assert(out != NULL);
 
     /* No conflicts: the first scratch arena, rolled back at end. */
     s1 = mymem_scratch_begin(NULL, 0);
     assert(s1.arena != NULL);
-    tmp = MYMEM_PUSH_ARRAY(s1.arena, int, 1000);
+    int* tmp = MYMEM_PUSH_ARRAY(s1.arena, int, 1000);
     assert(tmp != NULL);
     assert(mymem_arena_get_used(s1.arena) >= 1000 * sizeof(int));
     mymem_scratch_end(s1);
@@ -698,7 +694,7 @@ int mymem_scratch_test_main(void) {
     s1 = mymem_scratch_begin(&out, 1);
     assert(s1.arena != out);
     assert(mymem_arena_push_fmt(s1.arena, "temp %d", 1) != NULL);
-    result = mymem_arena_push_str(out, "kept");
+    char* result = mymem_arena_push_str(out, "kept");
     mymem_scratch_end(s1);
     assert(strcmp(result, "kept") == 0);
 

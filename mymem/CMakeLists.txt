@@ -8,7 +8,7 @@ endif()
 
 project(mymem
     VERSION 0.1.0
-    DESCRIPTION "Memory arena and type-punning helpers for C89"
+    DESCRIPTION "Memory arena and type-punning helpers for C99"
     LANGUAGES C)
 
 # Emit compile_commands.json for clangd / VS Code IntelliSense.
@@ -20,8 +20,10 @@ option(MYMEM_SIZE_MISMATCH_WARNINGS
        "Enable -Wconversion so PUN() reports size mismatches at compile time" OFF)
 option(MYMEM_SANITIZE "Build with ASan/UBSan for debugging" OFF)
 
-# The header is C89-clean; keep consumers on the same dialect.
-set(CMAKE_C_STANDARD 90)
+# C99: declarations at first use, for (int i = ...), <stdint.h>,
+# <stdbool.h>, snprintf, va_copy. Supported by every compiler targeted
+# (MSVC since Visual Studio 2013).
+set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON) # __extension__ is used by the pointer-rejection checks
 
@@ -40,7 +42,7 @@ if(MYMEM_ENFORCE_NAMING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         set(CMAKE_C_CLANG_TIDY
             ${MYMEM_CLANG_TIDY_EXE}
             --quiet
-            --warnings-as-errors=readability-identifier-naming
+            --warnings-as-errors=readability-identifier-naming,cppcoreguidelines-init-variables
             --header-filter=${CMAKE_CURRENT_SOURCE_DIR}/include/.*)
         message(STATUS "mymem: naming convention enforced (${MYMEM_CLANG_TIDY_EXE})")
     else()
@@ -107,14 +109,67 @@ if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()
 
+# --- Formatting --------------------------------------------------------------
+# Every build first formats all C files in place: clang-format with the repo's
+# .clang-format, then tools/blank_line_after_brace.py, which adds the blank
+# line after each function's `{` that clang-format cannot add. Files already
+# formatted are not rewritten. VS Code does the same on save. The `format`
+# tests check it. Builds on the Mac host only (not the Windows presets, which
+# would race over the same files).
+option(MYMEM_FORMAT_ON_BUILD "Format the C sources in place on every build" ON)
+find_program(MYMEM_CLANG_FORMAT_EXE NAMES clang-format
+             HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
+find_package(Python3 COMPONENTS Interpreter)
+set(MYMEM_BLANK_LINE_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tools/blank_line_after_brace.py)
+file(GLOB_RECURSE MYMEM_FORMAT_FILES CONFIGURE_DEPENDS
+     include/*.h src/*.c src/*.h tests/*.c tests/*.h examples/*.c examples/*.h
+     bindings/*.cpp bindings/*.hpp)
+set(MYMEM_CAN_FORMAT OFF)
+if(MYMEM_CLANG_FORMAT_EXE AND Python3_Interpreter_FOUND AND NOT WIN32)
+    set(MYMEM_CAN_FORMAT ON)
+endif()
+if(MYMEM_FORMAT_ON_BUILD)
+    if(MYMEM_CAN_FORMAT)
+        add_custom_target(mymem_format
+            COMMAND ${MYMEM_CLANG_FORMAT_EXE} -i ${MYMEM_FORMAT_FILES}
+            COMMAND Python3::Interpreter ${MYMEM_BLANK_LINE_SCRIPT}
+                    ${MYMEM_FORMAT_FILES}
+            COMMENT "mymem: formatting C sources"
+            VERBATIM)
+        # Before the library compiles, so before everything that uses it.
+        add_dependencies(mymem mymem_format)
+    elseif(NOT WIN32)
+        message(WARNING "mymem: clang-format or python3 not found; sources not formatted on build")
+    endif()
+endif()
+
 # --- Tests -------------------------------------------------------------------
 if(MYMEM_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+
+    # Fail if any C file is not formatted (see Formatting above).
+    if(MYMEM_CAN_FORMAT)
+        add_test(NAME format
+                 COMMAND ${MYMEM_CLANG_FORMAT_EXE} --dry-run --Werror
+                         ${MYMEM_FORMAT_FILES})
+        add_test(NAME format_blank_line_after_brace
+                 COMMAND Python3::Interpreter ${MYMEM_BLANK_LINE_SCRIPT}
+                         --check ${MYMEM_FORMAT_FILES})
+    endif()
 endif()
 
 # --- Examples ----------------------------------------------------------------
 option(MYMEM_BUILD_EXAMPLES "Build the example programs in examples/" ON)
 if(MYMEM_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+# --- C++ bindings ------------------------------------------------------------
+# Lets C++ use the C library with destructors doing the cleanup. C++ is
+# enabled for this folder only; the library itself is C.
+option(MYMEM_BUILD_CPP_BINDINGS "Build the C++ wrapper example in bindings/cpp" ON)
+if(MYMEM_BUILD_CPP_BINDINGS)
+    enable_language(CXX)
+    add_subdirectory(bindings/cpp)
 endif()

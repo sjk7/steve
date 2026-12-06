@@ -21,6 +21,26 @@
     // it compiles the open file on its own, outside CMake, which never works
     // here. Debug through CMake Tools (status bar or Testing panel) instead.
     "C_Cpp.debugShortcut": false,
+    // Cmd+S formats C files with the repo's .clang-format (via clangd), then
+    // Run on Save (emeraldwalk.RunOnSave) adds the blank line after each
+    // function's `{`, which clang-format cannot add. The `format` ctest
+    // fails if any file is off-format.
+    "[c]": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+    },
+    "[cpp]": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+    },
+    "emeraldwalk.runonsave": {
+        "commands": [
+            {
+                "match": "\\.(c|h|cpp|hpp)$",
+                "cmd": "python3 \"${workspaceFolder}/tools/blank_line_after_brace.py\" \"${file}\""
+            }
+        ]
+    },
     "files.associations": {
         "*.h": "c"
     }

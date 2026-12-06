@@ -4,7 +4,8 @@
 // Scratch arenas: SCRATCH_COUNT per thread, created on first use. Built on
 // the temp API, so each use rolls back to where it began.
 //
-// C90 has no thread-local storage, so use each compiler's own spelling.
+// Thread-local storage arrived only in C11 (_Thread_local); in C99 use
+// each compiler's own spelling.
 #if defined(_MSC_VER)
 #define THREAD_LOCAL __declspec(thread)
 #elif defined(__GNUC__) || defined(__clang__)
@@ -21,8 +22,8 @@
 static THREAD_LOCAL MyArena* scratch[SCRATCH_COUNT];
 
 static int in_list(const MyArena* arena, MyArena* const* list, int count) {
-    int i;
-    for (i = 0; i < count; ++i) {
+
+    for (int i = 0; i < count; ++i) {
         if (list[i] == arena) {
             return 1;
         }
@@ -31,33 +32,34 @@ static int in_list(const MyArena* arena, MyArena* const* list, int count) {
 }
 
 MyArenaTemp mymem_scratch_begin(MyArena* const* conflicts, int count) {
-    MyArenaTemp none = {NULL, 0};
-    int i;
 
     assert(conflicts != NULL || count == 0);
-    for (i = 0; i < SCRATCH_COUNT; ++i) {
+    for (int i = 0; i < SCRATCH_COUNT; ++i) {
         if (scratch[i] == NULL) {
             scratch[i] = mymem_arena_create(MYMEM_SCRATCH_CAPACITY);
             if (scratch[i] == NULL) {
-                return none; // could not reserve the address space
+                break; // could not reserve the address space
             }
         }
         if (!in_list(scratch[i], conflicts, count)) {
             return mymem_arena_temp_begin(scratch[i]);
         }
     }
-    return none; // every scratch arena is in `conflicts`
+    // Every scratch arena is in `conflicts`, or one could not be created.
+    MyArenaTemp none = {NULL, 0};
+    return none;
 }
 
 void mymem_scratch_end(MyArenaTemp temp) {
+
     if (temp.arena != NULL) {
         mymem_arena_temp_end(temp);
     }
 }
 
 void mymem_scratch_release(void) {
-    int i;
-    for (i = 0; i < SCRATCH_COUNT; ++i) {
+
+    for (int i = 0; i < SCRATCH_COUNT; ++i) {
         mymem_arena_destroy(scratch[i]);
         scratch[i] = NULL;
     }

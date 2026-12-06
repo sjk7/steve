@@ -58,6 +58,7 @@ union OverlapTest {
 #endif
 
 int mypun_test_main(void) {
+
     /* 1. Same-size scalar punning (Zero warnings) */
     {
         float f = 3.14159265f;

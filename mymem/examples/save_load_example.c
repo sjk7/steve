@@ -43,6 +43,7 @@ typedef struct Particle {
  * alignment. MYMEM_PUSH_ARRAY does the same rounding when saving, and
  * loading puts every byte back at the same offset, so both sides agree. */
 static u32 particles_offset(void) {
+
     u32 align = (u32)MYMEM_ALIGNOF(Particle);
     return ((u32)sizeof(SaveHeader) + align - 1) / align * align;
 }
@@ -50,28 +51,27 @@ static u32 particles_offset(void) {
 /* (2) Checked, not assumed: the address must be a multiple of the type's
  * alignment. */
 static int is_aligned(const void* p, u32 align) {
+
     return (uintptr_t)p % align == 0;
 }
 
 static int save_particles(const char* filename) {
+
     MyArena* arena = mymem_arena_create(64 * 1024);
-    SaveHeader* header;
-    Particle* ps;
     MyResult r;
-    u32 i;
 
     if (arena == NULL) {
         return 0;
     }
-    header = MYMEM_PUSH_ARRAY(arena, SaveHeader, 1);
-    ps = MYMEM_PUSH_ARRAY(arena, Particle, 5);
+    SaveHeader* header = MYMEM_PUSH_ARRAY(arena, SaveHeader, 1);
+    Particle* ps = MYMEM_PUSH_ARRAY(arena, Particle, 5);
     if (header == NULL || ps == NULL) {
         mymem_arena_destroy(arena);
         return 0;
     }
     header->magic = SAVE_MAGIC;
     header->count = 5;
-    for (i = 0; i < 5; ++i) {
+    for (u32 i = 0; i < 5; ++i) {
         ps[i].x = (float)i * 1.5f;
         ps[i].y = (float)i * -2.0f;
         ps[i].id = 100 + i;
@@ -90,22 +90,17 @@ static int save_particles(const char* filename) {
 }
 
 int main(void) {
-    MyArena* arena;
+
     MyResult r;
-    uchar* data;
-    SaveHeader* header;
-    Particle* ps;
     Particle first;
     u32 offset = particles_offset();
-    u32 used;
-    u32 i;
 
     if (!save_particles(SAVE_FILE)) {
         return 1;
     }
 
     /* A brand new arena: nothing in it but what we load. */
-    arena = mymem_arena_create(64 * 1024);
+    MyArena* arena = mymem_arena_create(64 * 1024);
     if (arena == NULL) {
         return 1;
     }
@@ -116,8 +111,8 @@ int main(void) {
         mymem_arena_destroy(arena);
         return 1;
     }
-    data = mymem_arena_get_data(arena);
-    used = mymem_arena_get_used(arena);
+    uchar* data = mymem_arena_get_data(arena);
+    u32 used = mymem_arena_get_used(arena);
 
     /* (1) Is the header there, and is it ours? */
     if (used < sizeof(SaveHeader)) {
@@ -132,7 +127,7 @@ int main(void) {
         mymem_arena_destroy(arena);
         return 1;
     }
-    header = (SaveHeader*)(void*)data;
+    const SaveHeader* header = (const SaveHeader*)(const void*)data;
     if (header->magic != SAVE_MAGIC) {
         printf("not a particle file\n");
         mymem_arena_destroy(arena);
@@ -154,20 +149,22 @@ int main(void) {
         mymem_arena_destroy(arena);
         return 1;
     }
-    ps = (Particle*)(void*)(data + offset);
+    Particle* ps = (Particle*)(void*)(data + offset);
     printf("loaded %lu particles, used in place:\n",
            (unsigned long)header->count);
+    u32 i = 0;
     for (i = 0; i < header->count; ++i) {
         printf("  id %lu at (%4.1f, %4.1f)\n",
-               (unsigned long)ps[i].id, (double)ps[i].x, (double)ps[i].y);
+               (unsigned long)ps[i].id,
+               (double)ps[i].x,
+               (double)ps[i].y);
     }
 
     /* In place means writable too: no copy to update and write back. */
     for (i = 0; i < header->count; ++i) {
         ps[i].y += 10.0f;
     }
-    printf("after moving them all up by 10: first y = %.1f\n",
-           (double)ps[0].y);
+    printf("after moving them all up by 10: first y = %.1f\n", (double)ps[0].y);
 
     /* The alternative when you only want to read one: copy it out (the
      * arena's PUN). Bounds-checked, any offset, no cast at all. */
@@ -176,9 +173,12 @@ int main(void) {
         return 1;
     }
     printf("MYMEM_GET copy of the first: id %lu, y = %.1f\n",
-           (unsigned long)first.id, (double)first.y);
+           (unsigned long)first.id,
+           (double)first.y);
 
-    i = (ps[4].id == 104 && ps[4].x == 6.0f && first.y == 10.0f) ? 0 : 1;
+    const int failed = (ps[4].id == 104 && ps[4].x == 6.0f && first.y == 10.0f)
+                           ? 0
+                           : 1;
     mymem_arena_destroy(arena); /* (4) ps and header are dead from here */
-    return (int)i;
+    return failed;
 }

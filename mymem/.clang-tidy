@@ -6,9 +6,12 @@
 #   variables, params,
 #   struct fields      snake_case                   used_bytes
 #   macros             UPPER_CASE                   MYMEM_PUSH_ARRAY
+# Declarations: declare each variable where it gets its first value
+# (C99). cppcoreguidelines-init-variables fails any declaration without a
+# value, which keeps declarations at first use.
 # Exceptions: the basic type aliases uchar, u32 and u64 are lowercase, like
 # uint32_t. tests/.clang-tidy drops the prefixes for test code.
-Checks: '-*,readability-identifier-naming'
+Checks: '-*,readability-identifier-naming,cppcoreguidelines-init-variables'
 CheckOptions:
   readability-identifier-naming.FunctionCase: lower_case
   readability-identifier-naming.GlobalFunctionCase: lower_case

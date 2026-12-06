@@ -3,6 +3,12 @@
 #include "mytypes.h"
 #include <stddef.h> /* size_t */
 
+// C++ code can include this header: the library is C, so its functions keep
+// their C names.
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Opaque: the fields are private to the library. Use the functions below.
 typedef struct MyArena MyArena;
 
@@ -252,3 +258,7 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
 // header is expected or checked.
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
                                      u32* offset);
+
+#ifdef __cplusplus
+}
+#endif
