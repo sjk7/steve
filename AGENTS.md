@@ -1,7 +1,15 @@
 # Rules for AI agents working in this repo
 
 These rules apply to every AI agent or LLM tool (Claude, Codex, Copilot,
-Cursor, Gemini, and others). Follow them without being asked.
+Cursor, Gemini, DeepSeek, and others). Follow them without being asked.
+
+## Keep replies short - no visible reasoning
+
+- Do not narrate thinking, plans, or tool choices. No "let me...", no
+  step-by-step commentary between tool calls, no speculation out loud.
+- Report results only: what changed, what was verified, what is next.
+- This matters most for DeepSeek models, which otherwise stream their
+  whole reasoning into the chat.
 
 ## Push after every successful compile
 
