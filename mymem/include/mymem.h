@@ -11,6 +11,7 @@ extern "C" {
 
 // Opaque: the fields are private to the library. Use the functions below.
 typedef struct MyArena MyArena;
+typedef struct MySlice MySlice;
 
 // Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained, or if `size` is over the
@@ -153,6 +154,52 @@ MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
 // type rules (C11 6.5p6-7) are concerned.
 #define MYMEM_GET(arena, offset, x)                                            \
     mymem_arena_get((arena), (offset), &(x), sizeof(x))
+
+// --- Slices ------------------------------------------------------------------
+//
+// A slice is a borrowed view of bytes: it copies nothing and never changes
+// what it points at. The bytes may be arena bytes or anything else that
+// outlives the slice.
+//
+// Creating a slice takes sizeof(MySlice) bytes from the arena for the view
+// itself. The view points at bytes owned elsewhere; for arena bytes that
+// means until mymem_arena_clear, mymem_arena_destroy, or a pop past them.
+//
+// A slice is a view, not data: do not save one, or keep one in an arena for
+// reload. A saved pointer would still hold the old address after
+// mymem_arena_load. Make a new slice with mymem_slice_at instead.
+
+// A view of `len` bytes at `data`. Nothing is copied and the bytes cannot be
+// changed through the slice. Returns NULL, changing nothing (see
+// mymem_last_error), if `len` is over the size limit or the view does not
+// fit in the arena.
+MySlice* mymem_slice_view(MyArena* arena, const void* data, size_t len);
+
+// A view of `len` used bytes of `arena`, starting at `offset`. Returns NULL,
+// changing nothing, if that range is not inside the used bytes; see
+// mymem_last_error.
+MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len);
+
+// A view of the NUL-terminated string `s`, without its NUL. The string must
+// outlive the slice.
+MySlice* mymem_slice_str(MyArena* arena, const char* s);
+
+// A view of `len` bytes of `slice`, starting at `start`. Returns NULL,
+// changing nothing, if that range is not inside `slice`.
+MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
+                         size_t len);
+
+// The bytes and their length. `data` is never NULL for a valid slice, and
+// the bytes are not NUL-terminated.
+const uchar* mymem_slice_data(const MySlice* slice);
+u32 mymem_slice_len(const MySlice* slice);
+
+// 1 if the slices have the same length and bytes, else 0.
+int mymem_slice_eq(const MySlice* a, const MySlice* b);
+
+// Negative, 0 or positive as `a` sorts before, equal to, or after `b`:
+// byte-wise, and the shorter first when one is a prefix of the other.
+int mymem_slice_cmp(const MySlice* a, const MySlice* b);
 
 // --- Arrays --------------------------------------------------------------
 //

@@ -225,6 +225,17 @@ int mymem_failure_test_main(void) {
     expect_null("push_fmt too big", mymem_arena_push_fmt(a, "%d", 1234567));
     expect_unchanged(a, &snap);
 
+    printf("slice (NULL, nothing used)\n");
+    expect_null_saying("slice past the used bytes",
+                       mymem_slice_at(a, 8, 5),
+                       "cannot slice 5 bytes at offset 8",
+                       "the arena uses only 10 bytes",
+                       NULL);
+    expect_null_saying("slice with offset + len wrapping",
+                       mymem_slice_at(a, 0xFFFFFFFFu, 2),
+                       "cannot slice 2 bytes at offset 4294967295",
+                       NULL,
+                       NULL);
     printf("save\n");
     expect_failure("save into a missing folder",
                    mymem_arena_save(a, FILE_NO_DIR),
