@@ -755,8 +755,8 @@ static void per_thread_messages(void) {
     if (mismatch_count == mismatches_before) {
         printf("  (both failures are deliberate; each thread kept its own "
                "message)\n"
-               "  this thread failed ** AS EXPECTED **:  %s\n"
-               "  other thread failed ** AS EXPECTED **: %s\n",
+               "  this thread failed\n      ** AS EXPECTED **\n      %s\n"
+               "  other thread failed\n      ** AS EXPECTED **\n      %s\n",
                mine,
                thread_message);
     }
