@@ -19,6 +19,24 @@ struct MyArena {
     const u32 capacity_bytes;
 };
 
+// Per-thread variables: the scratch arenas and the failure message buffer.
+// Thread-local storage arrived only in C11 (_Thread_local); in C99 use each
+// compiler's own spelling.
+#if defined(_MSC_VER)
+#define MYMEM_THREAD_LOCAL __declspec(thread)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MYMEM_THREAD_LOCAL __thread
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define MYMEM_THREAD_LOCAL _Thread_local
+#else
+#error "mymem: no thread-local storage on this compiler"
+#endif
+
+// The largest size anything in mymem can be: arenas, pushes, writes, reads
+// and files. Sizes are taken as size_t (or u64) so that nothing larger is
+// cut short on the way in; it fails with a message naming this limit.
+#define MYMEM_MAX_SIZE 0xFFFFFFFFu
+
 // Memory is committed in steps of this many bytes (a multiple of every page
 // size in use: 4 KiB, 16 KiB on Apple silicon, 64 KiB Windows granularity).
 #define MYMEM_COMMIT_STEP (64u * 1024u)
@@ -34,7 +52,7 @@ struct MyArena {
 // can be tested with any values. None of them can overflow or truncate.
 
 // Do `size` bytes at `offset` lie within the first `used` bytes?
-int mymem_range_ok(u32 used, u32 offset, u64 size);
+int mymem_range_ok(u32 used, u64 offset, u64 size);
 // Do `size` more bytes fit after `used`, within `capacity`?
 int mymem_room_for(u32 used, u32 capacity, u64 size);
 // Can `count` elements of `size` bytes be pushed at the first address

@@ -26,7 +26,8 @@ static Arena primes_below(int limit) {
         return out;
     }
     Scratch scratch; // `out` is brand new: it cannot be a scratch arena
-    bool* composite = push<bool>(scratch.get(), limit);
+    bool* composite = push<bool>(scratch.get(),
+                                 static_cast<std::size_t>(limit));
     if (composite == nullptr) {
         return out;
     }

@@ -259,7 +259,9 @@ int mymem_save_load_test_main(void) {
     make_header(file, ARENA_MAGIC, 2, (u64)1 << 40);
     write_file(OTHER_FILE, file, 16);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(!r.success &&
+           strstr(r.message,
+                  "uint32 max is the maximum size: 4294967295 bytes") != NULL);
 
     /* Saving somewhere that cannot be written. */
     r = mymem_arena_save(a, "no/such/dir/" ARENA_FILE);

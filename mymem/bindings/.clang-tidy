@@ -1,0 +1,9 @@
+# C++ wrapper: same case rules as the library (../.clang-tidy). No mymem_ or
+# My prefixes: the mymem namespace does that job in C++ (mymem::push).
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.GlobalFunctionPrefix: ''
+  readability-identifier-naming.StructPrefix: ''
+  readability-identifier-naming.TypedefPrefix: ''
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.NamespaceCase: lower_case

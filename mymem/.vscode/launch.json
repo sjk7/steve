@@ -25,12 +25,44 @@
         },
         {
             // F5: only the failure test (every unhappy path, messages
-            // printed). Same folder as ctest uses, for its temporary files.
+            // printed). Rebuilds first. Same folder as ctest uses, for its
+            // temporary files.
             "name": "Debug failure test",
             "type": "lldb",
             "request": "launch",
+            "preLaunchTask": "Build debug",
             "program": "${workspaceFolder}/build/debug/tests/mymem_test",
             "args": ["mymem_failure_test_main"],
+            "cwd": "${workspaceFolder}/build/debug/tests",
+            "sourceLanguages": ["c"]
+        },
+        {
+            // The failure test under ASan + UBSan: any out-of-bounds access
+            // or undefined behaviour stops in the debugger at the exact line
+            // (abort_on_error), with ASan's report in the Debug Console.
+            "name": "Debug failure test (ASan)",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "Build debug-asan",
+            "program": "${workspaceFolder}/build/debug-asan/tests/mymem_test",
+            "args": ["mymem_failure_test_main"],
+            "cwd": "${workspaceFolder}/build/debug-asan/tests",
+            "env": {
+                "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1",
+                "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+            },
+            "sourceLanguages": ["c"]
+        },
+        {
+            // Asks which unhappy-path test to run: the failure test, the
+            // u32 overflow test, or the exhaustive bounds test (which prints
+            // any MISMATCH with its values; break on the MISMATCH lines).
+            "name": "Debug a failure-path test...",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "Build debug",
+            "program": "${workspaceFolder}/build/debug/tests/mymem_test",
+            "args": ["${input:failureTest}"],
             "cwd": "${workspaceFolder}/build/debug/tests",
             "sourceLanguages": ["c"]
         },
@@ -50,6 +82,19 @@
                 "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1"
             },
             "sourceLanguages": ["c"]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "failureTest",
+            "type": "pickString",
+            "description": "Which unhappy-path test?",
+            "options": [
+                "mymem_failure_test_main",
+                "mymem_overflow_test_main",
+                "mymem_bounds_test_main"
+            ],
+            "default": "mymem_failure_test_main"
         }
     ]
 }
