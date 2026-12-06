@@ -20,21 +20,31 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON) # __extension__ is used by the pointer-rejection checks
 
 # --- Library -----------------------------------------------------------------
-# Platform-specific sources: POSIX (macOS/Linux) uses mmap, Windows uses
-# VirtualAlloc. Each platform folder implements the same mymem.h API.
+# src/common/ is built on every platform; the platform folder supplies the
+# OS-specific parts of the mymem.h API: src/posix (macOS/Linux, mmap) or
+# src/win32 (Windows, VirtualAlloc).
 if(WIN32)
-    file(GLOB MYMEM_PLATFORM_SOURCES CONFIGURE_DEPENDS src/win32/*.c)
+    set(MYMEM_PLATFORM_DIR src/win32)
 else()
-    file(GLOB MYMEM_PLATFORM_SOURCES CONFIGURE_DEPENDS src/posix/*.c)
+    set(MYMEM_PLATFORM_DIR src/posix)
 endif()
+file(GLOB MYMEM_PLATFORM_SOURCES CONFIGURE_DEPENDS ${MYMEM_PLATFORM_DIR}/*.c)
+file(GLOB MYMEM_COMMON_SOURCES CONFIGURE_DEPENDS src/common/*.c)
 if(NOT MYMEM_PLATFORM_SOURCES)
-    message(FATAL_ERROR "mymem: no sources found for this platform")
+    message(FATAL_ERROR "mymem: no sources found in ${MYMEM_PLATFORM_DIR}")
 endif()
 
-add_library(mymem STATIC ${MYMEM_PLATFORM_SOURCES})
+add_library(mymem STATIC
+    ${MYMEM_COMMON_SOURCES}
+    ${MYMEM_PLATFORM_SOURCES}
+    include/private/mymem_private.h)
 add_library(mymem::mymem ALIAS mymem)
-target_include_directories(mymem PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+
+# include/ is the public API (mymem.h, mypun.h, mytypes.h): users of the
+# library get it. include/private/ is for the library's own sources only.
+target_include_directories(mymem
+    PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/private)
 
 # Warning flags are PUBLIC so the library and everything linking it (the
 # tests) are built with the same diagnostics.

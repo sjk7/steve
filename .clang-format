@@ -9,3 +9,6 @@ PenaltyBreakAssignment: 200
 # If a call's arguments don't fit, put them on their own line(s) after `(`
 # rather than packing them and stranding the last one.
 BinPackArguments: false
+# Put * next to the type: `uchar* p`, not `uchar *p`.
+PointerAlignment: Left
+DerivePointerAlignment: false
