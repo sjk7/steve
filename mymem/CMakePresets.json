@@ -22,7 +22,7 @@
     {
       "name": "debug",
       "displayName": "Debug",
-      "description": "Debug build with symbols. Reports every PUN() size mismatch, so the three expected warnings in src/mymem_test.c are the only diagnostics.",
+      "description": "Debug build with symbols. Reports every PUN() size mismatch, so the three expected warnings in tests/mypun_test.c are the only diagnostics.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": {

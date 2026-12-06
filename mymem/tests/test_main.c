@@ -1,0 +1,49 @@
+/* test_main.c - Test driver: runs one named test, or all of them.
+ *
+ *   mymem_test               run every test
+ *   mymem_test <name>        run just that one (used by CTest)
+ */
+#include <stdio.h>
+#include <string.h>
+
+int mymem_test_main(void);
+int mypun_test_main(void);
+
+struct test_entry {
+    const char *name;
+    int (*fn)(void);
+};
+
+static const struct test_entry tests[] = {
+    { "mymem_test_main", mymem_test_main },
+    { "mypun_test_main", mypun_test_main }
+};
+
+#define TEST_COUNT (sizeof(tests) / sizeof(tests[0]))
+
+int main(int argc, char **argv) {
+    size_t i;
+    int failures = 0;
+
+    if (argc < 2) {
+        for (i = 0; i < TEST_COUNT; ++i) {
+            if (tests[i].fn() != 0) {
+                fprintf(stderr, "FAILED: %s\n", tests[i].name);
+                ++failures;
+            }
+        }
+        return failures ? 1 : 0;
+    }
+
+    for (i = 0; i < TEST_COUNT; ++i) {
+        if (strcmp(argv[1], tests[i].name) == 0) {
+            return tests[i].fn();
+        }
+    }
+
+    fprintf(stderr, "Unknown test '%s'. Available tests:\n", argv[1]);
+    for (i = 0; i < TEST_COUNT; ++i) {
+        fprintf(stderr, "  %s\n", tests[i].name);
+    }
+    return 2;
+}

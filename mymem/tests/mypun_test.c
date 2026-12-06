@@ -2,7 +2,7 @@
 #include <string.h>
 #include <assert.h>
 
-#include "../include/mymem.h"
+#include "mypun.h"
 
 /* Fixture types for the struct/union punning cases below. */
 struct Vec2 {
@@ -46,7 +46,7 @@ union OverlapTest {
   #define PUN_MISMATCH_EXPECTED(call) call
 #endif
 
-int main(void) {
+int mypun_test_main(void) {
     /* 1. Same-size scalar punning (Zero warnings) */
     {
         float f = 3.14159265f;

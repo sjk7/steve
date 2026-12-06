@@ -46,19 +46,5 @@ endif()
 # --- Tests -------------------------------------------------------------------
 if(MYMEM_BUILD_TESTS)
     enable_testing()
-
-    add_executable(mymem_test src/mymem_test.c)
-    target_link_libraries(mymem_test PRIVATE mymem::mymem)
-
-    # Asserts are the actual test assertions: they must never be compiled out.
-    target_compile_options(mymem_test PRIVATE
-        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-UNDEBUG>
-        $<$<C_COMPILER_ID:MSVC>:/UNDEBUG>)
-
-    if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mymem_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(mymem_test PRIVATE -fsanitize=address,undefined)
-    endif()
-
-    add_test(NAME mymem.runtime COMMAND mymem_test)
+    add_subdirectory(tests)
 endif()
