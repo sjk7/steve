@@ -45,6 +45,14 @@ union OverlapTest {
                     _Pragma("GCC diagnostic ignored \"-Wconversion\"") call;   \
         _Pragma("GCC diagnostic pop")                                          \
     } while (0)
+#elif defined(_MSC_VER)
+/* MSVC reports it as C4305 (truncation from 'int' to 'char'). Only that one
+ * warning is disabled, and only for this call. */
+#define PUN_MISMATCH_EXPECTED(call)                                            \
+    do {                                                                       \
+        __pragma(warning(push)) __pragma(warning(disable : 4305)) call;        \
+        __pragma(warning(pop))                                                 \
+    } while (0)
 #else
 #define PUN_MISMATCH_EXPECTED(call) call
 #endif
