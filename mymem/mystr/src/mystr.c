@@ -2,6 +2,8 @@
 #include "mystr_private.h"
 #include "mymem_private.h"
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,31 +100,41 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     // misaligned and every later push paid a padded memset. Rounding costs at
     // most 3 bytes of slack and takes the padding off the hot path.
     const size_t need = (sizeof(MyStr) + len + 1 + 3) & ~(size_t)3;
-    // The size is a multiple of 4 and align is 4, so no padding can be
-    // needed: the aligned fast path skips working it out.
-    int fast = 0;
-    MyStr* out = (MyStr*)mymem_arena_push_fast_aligned(arena, need, &fast);
-    if (out == NULL) {
-        return NULL; // the slow path set the message
+    // The common case writes the string first and moves the arena's top
+    // last. The bytes are stored as chars, which may alias anything, so a
+    // top bumped *before* them had to be reloaded from memory on the next
+    // call: a store-to-load round trip on every string made, inline in a
+    // caller's loop. Bumped last, from the value already in a register,
+    // nothing aliasing comes between the store and the next call's load.
+    //
+    // Fast only when the top is already 4-aligned (a builder's end leaves it
+    // wherever its NUL fell) and the room is committed; otherwise the real
+    // push pads and commits. `need <` room, not <=, keeps the exact fit, which
+    // needs a commit for whatever follows, on the slow path too.
+    const u32 at = arena->used_bytes;
+    MyStr* out = NULL;
+    const int fast = (at & 3u) == 0 &&
+                     need < (size_t)(arena->committed_bytes - at);
+    if (fast) {
+        out = (MyStr*)(void*)(arena->data + at);
+#ifdef MYMEM_ASAN
+        ASAN_UNPOISON_MEMORY_REGION(out, need);
+#endif
+    } else {
+        out = (MyStr*)mymem_arena_push(
+            arena, need, 1, (u32)MYMEM_ALIGNOF(MyStr));
+        if (out == NULL) {
+            return NULL; // the push set the message
+        }
     }
-    // Exactly one word moves without a memcpy call. A memcpy with a runtime
-    // size cannot be inlined, and at 8 bytes the call and its prologue cost
-    // more than the copy itself. Only len == 8 qualifies: the load must not
-    // read past what the caller promised, and it may promise as little as len
-    // bytes with no NUL, so reading 8 from a shorter `s` is out of bounds.
-    // Interleaved A/B of the same binary: 6.2-7.1 -> 4.6-5.0 ns per string at
-    // 8 bytes, and no change at 64 (11.2-12.0 either way).
-    if (len == 8) {
-        u64 v = 0;
-        memcpy(&v, s, 8);
-        memcpy(out->bytes, &v, 8);
-    } else if (len != 0) {
-        memcpy(out->bytes, s, len);
-    }
+    mystr_copy_small(out->bytes, s, len);
     out->len = (u32)len;
     out->hash = 0;
-    out->arena = mymem_arena_id(arena);
+    out->arena = arena->id;
     out->bytes[len] = '\0';
+    if (fast) {
+        arena->used_bytes = at + (u32)need;
+    }
     return out;
 }
 
@@ -143,6 +155,249 @@ MyStr* mystr_new(MyArena* arena, const char* s) {
     return new_exact(arena, s, strlen(s));
 }
 
+// The printf conversions mystr formats itself: %d %i %u %x %X %s %c and %%,
+// with the - and 0 flags, a width, and the h hh l ll z j t lengths. That is
+// what string-building formats are made of, and vsnprintf spends most of a
+// short call (~100 ns on the Windows CRTs) on machinery they never use:
+// locale, the FILE-shaped output, float support. Anything else - a precision,
+// *, +, space, #, floats, pointers, a NULL %s - returns -1 before the result
+// is used, and the caller formats the whole string with vsnprintf instead,
+// so output is always exactly printf's.
+//
+// Writes at most `cap` bytes and no NUL. Returns the length, or -1 for a
+// format it leaves to vsnprintf or a result longer than `cap`.
+enum {
+    LEN_INT,
+    LEN_CHAR,
+    LEN_SHORT,
+    LEN_LONG,
+    LEN_LLONG,
+    LEN_SIZE,
+    LEN_MAX,
+    LEN_PTRDIFF
+};
+
+static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
+
+    size_t n = 0;
+    for (;;) {
+        // Literal text up to the next conversion, copied in one go.
+        const char* lit = f;
+        while (*f != '\0' && *f != '%') {
+            ++f;
+        }
+        const size_t run = (size_t)(f - lit);
+        if (run != 0) {
+            if (run > cap - n) {
+                return -1;
+            }
+            memcpy(out + n, lit, run);
+            n += run;
+        }
+        if (*f == '\0') {
+            return n > 0x7FFFFFFFu ? -1 : (int)n;
+        }
+        ++f; // the '%'
+        int left = 0;
+        int zero = 0;
+        for (;; ++f) {
+            if (*f == '-') {
+                left = 1;
+            } else if (*f == '0') {
+                zero = 1;
+            } else {
+                break;
+            }
+        }
+        size_t width = 0;
+        while (*f >= '0' && *f <= '9') {
+            width = width * 10 + (size_t)(*f++ - '0');
+            if (width > cap) {
+                return -1;
+            }
+        }
+        int len = LEN_INT;
+        switch (*f) {
+        case 'h':
+            ++f;
+            len = LEN_SHORT;
+            if (*f == 'h') {
+                ++f;
+                len = LEN_CHAR;
+            }
+            break;
+        case 'l':
+            ++f;
+            len = LEN_LONG;
+            if (*f == 'l') {
+                ++f;
+                len = LEN_LLONG;
+            }
+            break;
+        case 'z':
+            ++f;
+            len = LEN_SIZE;
+            break;
+        case 'j':
+            ++f;
+            len = LEN_MAX;
+            break;
+        case 't':
+            ++f;
+            len = LEN_PTRDIFF;
+            break;
+        default:
+            break;
+        }
+        const char conv = *f++;
+        char digits[24];
+        const char* body = NULL;
+        size_t body_len = 0;
+        char sign = 0;
+        int numeric = 1;
+        switch (conv) {
+        case '%':
+            if (left || zero || width != 0 || len != LEN_INT) {
+                return -1;
+            }
+            if (n == cap) {
+                return -1;
+            }
+            out[n++] = '%';
+            continue;
+        case 'd':
+        case 'i': {
+            long long v = 0;
+            switch (len) {
+            case LEN_CHAR:
+                v = (signed char)va_arg(*ap, int);
+                break;
+            case LEN_SHORT:
+                v = (short)va_arg(*ap, int);
+                break;
+            case LEN_LONG:
+                v = va_arg(*ap, long);
+                break;
+            case LEN_LLONG:
+                v = va_arg(*ap, long long);
+                break;
+            case LEN_SIZE:
+                v = (long long)va_arg(*ap, ptrdiff_t);
+                break;
+            case LEN_MAX:
+                v = (long long)va_arg(*ap, intmax_t);
+                break;
+            case LEN_PTRDIFF:
+                v = (long long)va_arg(*ap, ptrdiff_t);
+                break;
+            default:
+                v = va_arg(*ap, int);
+                break;
+            }
+            unsigned long long mag = (unsigned long long)v;
+            if (v < 0) {
+                sign = '-';
+                mag = 0ull - mag;
+            }
+            char* d = digits + sizeof digits;
+            do {
+                *--d = (char)('0' + (int)(mag % 10u));
+                mag /= 10u;
+            } while (mag != 0);
+            body = d;
+            body_len = (size_t)(digits + sizeof digits - d);
+            break;
+        }
+        case 'u':
+        case 'x':
+        case 'X': {
+            unsigned long long v = 0;
+            switch (len) {
+            case LEN_CHAR:
+                v = (unsigned char)va_arg(*ap, unsigned);
+                break;
+            case LEN_SHORT:
+                v = (unsigned short)va_arg(*ap, unsigned);
+                break;
+            case LEN_LONG:
+                v = va_arg(*ap, unsigned long);
+                break;
+            case LEN_LLONG:
+                v = va_arg(*ap, unsigned long long);
+                break;
+            case LEN_SIZE:
+                v = va_arg(*ap, size_t);
+                break;
+            case LEN_MAX:
+                v = (unsigned long long)va_arg(*ap, uintmax_t);
+                break;
+            case LEN_PTRDIFF:
+                v = (unsigned long long)va_arg(*ap, size_t);
+                break;
+            default:
+                v = va_arg(*ap, unsigned);
+                break;
+            }
+            const unsigned base = conv == 'u' ? 10u : 16u;
+            const char* const set = conv == 'X' ? "0123456789ABCDEF"
+                                                : "0123456789abcdef";
+            char* d = digits + sizeof digits;
+            do {
+                *--d = set[v % base];
+                v /= base;
+            } while (v != 0);
+            body = d;
+            body_len = (size_t)(digits + sizeof digits - d);
+            break;
+        }
+        case 's':
+            if (len != LEN_INT || zero) {
+                return -1; // %ls is wide; 0 with %s is undefined
+            }
+            body = va_arg(*ap, const char*);
+            if (body == NULL) {
+                return -1; // printf's "(null)" differs by CRT: let it say
+            }
+            body_len = strlen(body);
+            numeric = 0;
+            break;
+        case 'c':
+            if (len != LEN_INT || zero) {
+                return -1;
+            }
+            digits[0] = (char)va_arg(*ap, int);
+            body = digits;
+            body_len = 1;
+            numeric = 0;
+            break;
+        default:
+            return -1; // precision, *, +, space, #, floats, %p, %n, ...
+        }
+        const size_t total = body_len + (sign != 0 ? 1u : 0u);
+        const size_t pad = width > total ? width - total : 0;
+        if (total + pad > cap - n) {
+            return -1;
+        }
+        if (!left && !(zero && numeric)) {
+            memset(out + n, ' ', pad);
+            n += pad;
+        }
+        if (sign != 0) {
+            out[n++] = sign;
+        }
+        if (!left && zero && numeric) {
+            memset(out + n, '0', pad);
+            n += pad;
+        }
+        memcpy(out + n, body, body_len);
+        n += body_len;
+        if (left) {
+            memset(out + n, ' ', pad);
+            n += pad;
+        }
+    }
+}
+
 // A formatted string first tries to fit here (on the stack), so the common
 // short case needs one vsnprintf, not two. Output at least this long falls
 // back to measuring, then formatting into the arena.
@@ -158,6 +413,21 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     // largest short result, format into it, then give back what was not used.
     // Formatting into a stack buffer and copying cost a second pass over the
     // bytes: 68 -> 61 ns per string for "item %ld;", and one buffer fewer.
+    // Fastest: mystr formats it itself (see fmt_fast) into a stack buffer,
+    // then one exact push. Reserving the quick room below and trimming it
+    // cost more than the formatting once vsnprintf was out of the way.
+    {
+        char text[MYSTR_FMT_STACK];
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
+        va_list own;
+        va_copy(own, args);
+        const int n = fmt_fast(text, sizeof text, fmt, &own);
+        va_end(own);
+        if (n >= 0) {
+            va_end(args);
+            return new_exact(arena, text, (size_t)n);
+        }
+    }
     const u32 mark = mymem_arena_get_used(arena);
     MyStr* quick = alloc(arena, MYSTR_FMT_STACK);
     if (quick == NULL) {
@@ -167,6 +437,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list once;
     va_copy(once, args);
+    // A conversion fmt_fast leaves to the CRT, or longer than the room.
     const int short_len = vsnprintf(
         quick->bytes, (size_t)MYSTR_FMT_STACK + 1, fmt, once);
     va_end(once);
@@ -214,42 +485,70 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     return out;
 }
 
+// Numbers to strings, as std::to_string does. The integers are written
+// straight from their digits, with no format string to parse; the double
+// uses "%f", which is what to_string is defined to produce.
+//
+// Two digits per divide, from a table of "00".."99": half the divides of one
+// digit at a time, which is what std::to_char's implementations do too.
+static const char two_digits[201] =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536"
+    "37383940414243444546474849505152535455565758596061626364656667686970717273"
+    "74757677787980818283848586878889909192939495969798"
+    "99";
+
+// Writes the digits ending just before `end` and returns where they start.
+static char* digits_before(char* end, unsigned long long mag, int neg) {
+
+    char* d = end;
+    while (mag >= 100u) {
+        const unsigned pair = (unsigned)(mag % 100u) * 2u;
+        mag /= 100u;
+        d -= 2;
+        d[0] = two_digits[pair];
+        d[1] = two_digits[pair + 1];
+    }
+    if (mag >= 10u) {
+        d -= 2;
+        d[0] = two_digits[mag * 2u];
+        d[1] = two_digits[mag * 2u + 1];
+    } else {
+        *--d = (char)('0' + (int)mag);
+    }
+    if (neg) {
+        *--d = '-';
+    }
+    return d;
+}
+
+static MyStr* from_magnitude(MyArena* arena, unsigned long long mag, int neg) {
+
+    char digits[24];
+    char* const end = digits + sizeof digits;
+    const char* d = digits_before(end, mag, neg);
+    return new_exact(arena, d, (size_t)(end - d));
+}
+
+MyStr* mystr_from_int(MyArena* arena, long long v) {
+
+    const unsigned long long mag = (unsigned long long)v;
+    return v < 0 ? from_magnitude(arena, 0ull - mag, 1)
+                 : from_magnitude(arena, mag, 0);
+}
+
+MyStr* mystr_from_uint(MyArena* arena, unsigned long long v) {
+
+    return from_magnitude(arena, v, 0);
+}
+
+MyStr* mystr_from_float(MyArena* arena, double v) {
+
+    return mystr_fmt(arena, "%f", v);
+}
+
 MySlice* mystr_slice(MyArena* arena, const MyStr* s) {
 
     return mymem_slice_view(arena, s->bytes, s->len);
-}
-
-int mystr_eq(const MyStr* a, const MyStr* b) {
-
-    // Interning hands out one pointer per distinct string, so equal pointers
-    // are equal strings. The length test then rules out most of the rest
-    // before any bytes are read.
-    if (a == b) {
-        return 1;
-    }
-    return a->len == b->len &&
-           (a->len == 0 || memcmp(a->bytes, b->bytes, a->len) == 0);
-}
-
-int mystr_cmp(const MyStr* a, const MyStr* b) {
-
-    // Only the sign is promised, so memcmp's value can go straight out
-    // instead of being folded to -1/1: that saves a branch, and qsort and
-    // every other comparator only test the sign anyway.
-    //
-    // Different lengths answer it without reading a byte, and sorting by
-    // length first groups a string set by size, which is what a sorted set
-    // wants. Comparing the shorter prefix first cost 1.3 ns against 0.5 on
-    // 64-byte strings that differ only in length.
-    if (a->len != b->len) {
-        return a->len < b->len ? -1 : 1;
-    }
-    // Interning hands out one pointer per distinct string, so equal pointers
-    // mean equal strings and there is nothing to compare.
-    if (a == b || a->len == 0) {
-        return 0;
-    }
-    return memcmp(a->bytes, b->bytes, a->len);
 }
 
 int mystr_cmp_qsort(const void* a, const void* b) {
@@ -257,55 +556,123 @@ int mystr_cmp_qsort(const void* a, const void* b) {
     return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
 }
 
-// FNV-1a over 64-bit words, with each word avalanched before it is folded in.
-// Result 0 is mapped to 1, so 0 means "not computed yet".
+// The wyhash construction: each 16 bytes folded by one 64x64->128 multiply
+// (mum: the two halves of the product xored), with three independent lanes
+// past 48 bytes so the multiplies overlap. Short strings take two reads that
+// may overlap, never past the end.
 //
-// The textbook form mixes one byte per multiply, so every byte waits on the
-// multiply before it: measured 42 ns for 64 bytes, which was most of the cost
-// of a cold mystr_hash. Hashing a word at a time removes the dependency chain,
-// but xor-ing a raw word and multiplying once is not enough mixing - measured
-// bucket occupancy fell far below the old form (max 84 per bucket against 12),
-// and that is exactly what interning does not tolerate. Running each word
-// through a 64-bit finalizer first restores the distribution (max 14, no
-// collisions between strings that differ only in length) at 2.7 ns for the
-// same 64 bytes.
+// It replaced word-at-a-time FNV with a full finalizer per word, which was
+// sound but serial: every word waited on the last one's multiply, 14 ns for
+// 64 bytes against std::hash's 4, and interning at 64 bytes lost 1.6x on
+// that alone. Each multiply here spreads every input bit over the whole
+// 128-bit product, so it needs no separate finalizer.
 //
-// Hashes differ from the old form. Nothing persists them, so that is fine.
-static u64 mix64(u64 h) {
+// Hashes are not saved anywhere, so the change of function is free.
+#if defined(_MSC_VER) && !defined(__clang__) &&                                \
+    (defined(_M_X64) || defined(_M_ARM64))
+#include <intrin.h>
+#endif
 
-    h ^= h >> 33;
-    h *= 0xFF51AFD7ED558CCDu;
-    h ^= h >> 33;
-    h *= 0xC4CEB9FE1A85EC53u;
-    h ^= h >> 33;
-    return h;
+static u64 mum(u64 a, u64 b) {
+
+#if defined(__SIZEOF_INT128__)
+    const unsigned __int128 r = (unsigned __int128)a * b;
+    return (u64)r ^ (u64)(r >> 64);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    u64 hi = 0;
+    const u64 lo = _umul128(a, b, &hi);
+    return lo ^ hi;
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+    return (a * b) ^ __umulh(a, b);
+#else
+    // 32x32 pieces, for compilers with no 128-bit product.
+    const u64 al = a & 0xFFFFFFFFu, ah = a >> 32;
+    const u64 bl = b & 0xFFFFFFFFu, bh = b >> 32;
+    const u64 ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    const u64 mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
+    const u64 lo = (ll & 0xFFFFFFFFu) | (mid << 32);
+    const u64 hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+    return lo ^ hi;
+#endif
 }
 
-static u32 hash_of(const char* s, u32 n) {
+static u64 read64(const uchar* p) {
 
-    u64 h = 0xcbf29ce484222325u;
-    u32 i = 0;
-    for (; i + 8 <= n; i += 8) {
-        u64 w = 0;
-        memcpy(&w, s + i, 8); // alignment-safe
-        h ^= mix64(w);
-        h *= 0x100000001b3u;
-        h ^= h >> 32;
-    }
-    for (; i < n; ++i) {
-        h ^= (uchar)s[i];
-        h *= 0x100000001b3u;
-    }
-    return (u32)(h ^ (h >> 32)) | 1u;
+    u64 v = 0;
+    memcpy(&v, p, 8); // alignment-safe; one load
+    return v;
 }
 
-u64 mystr_hash(const MyStr* s) {
+static u64 read32(const uchar* p) {
+
+    u32 v = 0;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static u32 hash_of(const char* text, u32 n) {
+
+    static const u64 k0 = 0xa0761d6478bd642full;
+    static const u64 k1 = 0xe7037ed1a0b428dbull;
+    static const u64 k2 = 0x8ebc6af09c88c6e3ull;
+    static const u64 k3 = 0x589965cc75374cc3ull;
+    const uchar* p = (const uchar*)text;
+    u64 seed = k0;
+    u64 a = 0;
+    u64 b = 0;
+    if (n <= 16) {
+        // Short strings, most of those interned: the first and last 8 bytes
+        // (or 4, or the end bytes), overlapping when shorter, then a single
+        // multiply with the length folded in. One mum, not wyhash's two:
+        // the second only re-mixed what this one already spread.
+        if (n >= 8) {
+            a = read64(p);
+            b = read64(p + n - 8);
+        } else if (n >= 4) {
+            a = read32(p);
+            b = read32(p + n - 4);
+        } else if (n > 0) {
+            a = ((u64)p[0] << 16) | ((u64)p[n >> 1] << 8) | p[n - 1];
+        }
+        const u64 h = mum(a ^ k1 ^ ((u64)n << 56), b ^ k2 ^ seed);
+        const u32 folded = (u32)(h ^ (h >> 32));
+        return folded != 0 ? folded : 1u;
+    } else {
+        u32 i = n;
+        if (i > 48) {
+            u64 s1 = seed;
+            u64 s2 = seed;
+            do {
+                seed = mum(read64(p) ^ k1, read64(p + 8) ^ seed);
+                s1 = mum(read64(p + 16) ^ k2, read64(p + 24) ^ s1);
+                s2 = mum(read64(p + 32) ^ k3, read64(p + 40) ^ s2);
+                p += 48;
+                i -= 48;
+            } while (i > 48);
+            seed ^= s1 ^ s2;
+        }
+        while (i > 16) {
+            seed = mum(read64(p) ^ k1, read64(p + 8) ^ seed);
+            i -= 16;
+            p += 16;
+        }
+        a = read64(p + i - 16);
+        b = read64(p + i - 8);
+    }
+    const u64 h = mum(k1 ^ n, mum(a ^ k1, b ^ seed));
+    // 0 means "not computed yet", so a real 0 becomes 1. Only that one value
+    // moves: forcing bit 0 on every hash (h | 1) made every intern bucket
+    // odd, half the table unreachable as a home slot, and probes twice as
+    // long.
+    const u32 folded = (u32)(h ^ (h >> 32));
+    return folded != 0 ? folded : 1u;
+}
+
+u64 mystr_hash_compute(const MyStr* s) {
 
     // A MyStr is exposed as const, but its hash is a cache: fill it in once.
     MyStr* m = (MyStr*)s;
-    if (m->hash == 0) {
-        m->hash = hash_of(m->bytes, m->len);
-    }
+    m->hash = hash_of(m->bytes, m->len);
     return m->hash;
 }
 
@@ -337,27 +704,40 @@ const MyStr* mystr_at(const MyArena* arena, u32 offset) {
 
 // --- Interning ---------------------------------------------------------------
 //
-// One copy of each string per arena. The index is a table of offsets (no
-// pointers) in the arena, so it saves and loads with it.
+// One copy of each string per arena. The index is an open-addressed table of
+// {offset, hash} pairs in the arena itself (no pointers), so it saves and
+// loads with the strings. A lookup compares the stored hash before it reads
+// a string, so a probe that misses never touches string memory.
 //
-// Finding the table later is the hard part: the arena has no free list. The
-// answer is to keep the table at the very top of the arena: every intern
-// call pushes its result, then a fresh table including it, so the last
-// thing used is always the table. When anything else has been pushed since,
-// the table is rebuilt from the strings, whose count is known: the strings
-// are every MyStr in the arena, found by walking from the start. To avoid
-// that walk in the common case, the table's offset is also kept in a small
-// header pushed once, whose offset is remembered in a per-arena slot in the
-// library's own table (below).
+// New strings go into the table in place; when it passes 70% full a table of
+// twice the slots is pushed and the old one is left behind (an arena has no
+// free), which costs at most the final table's size again in total. The
+// table's offset lives in a small state pushed once, and the state's offset
+// in a per-thread list keyed by arena id.
+//
+// The state is only good while nothing it owns has been popped. The arena's
+// low_water mark records the lowest point any pop, clear or temp end has
+// taken it to; one compare against the end of the index's last push says
+// whether the state survives. If it does not, interning starts over in
+// whatever the arena now holds, so a cleared arena interns again correctly.
+
+typedef struct MyStrSlot {
+    u32 offset; // of a MyStr; 0 marks an empty slot (no string is at 0:
+                // the state is pushed before any interned string)
+    u32 hash;   // that string's hash_of, never 0
+} MyStrSlot;
 
 typedef struct MyStrTable {
-    u32 magic; // MYSTR_TABLE_MAGIC; the newest table has the highest offset
+    u32 magic; // MYSTR_TABLE_MAGIC
     u32 slots; // a power of two
     u32 count;
-    u32 entries[]; // offset of a MyStr, 0 for an empty slot
+    u32 reserved;
+    MyStrSlot entries[];
 } MyStrTable;
 
-#define MYSTR_TABLE_MAGIC 0x4C525354u // "TSRL" little-endian
+// "TSL2": the {offset, hash} layout. The offset-only tables before it used
+// another value, so one loaded from an old save is not misread.
+#define MYSTR_TABLE_MAGIC 0x324C5354u
 #define MYSTR_TABLE_MIN 16u
 
 // Where one arena's intern state is: one entry per arena that has interned.
@@ -381,32 +761,20 @@ typedef struct MyInternPage {
 
 static MYMEM_THREAD_LOCAL MyInternPage* intern_pages;
 
-// This arena's intern state, if it already has one, else NULL.
-//
-// A slot recorded under this arena's id names this arena's state: an id is
-// unique for its life and mymem_arena_load changes it, so a slot with another
-// id belongs to another arena, or to this one before a load, and is skipped
-// by its id alone. Its offset is never used, which matters because a fresh
-// arena has committed nothing: another arena's offset could point at a page
-// that is PROT_NONE and fault if read.
-static MyInternState* state_at(MyArena* arena, u32 offset) {
+static MyInternEntry* find_entry(u32 id) {
 
-    assert(offset + sizeof(MyInternState) <= mymem_arena_get_used(arena));
-    MyInternState* state = (MyInternState*)(uintptr_t)mymem_arena_at(arena,
-                                                                     offset);
-    assert(state != NULL && state->magic == MYSTR_INTERN_MAGIC &&
-           state->offset == offset);
-    return state;
+    for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
+        for (u32 i = 0; i < p->used; ++i) {
+            if (p->entries[i].arena_id == id) {
+                return &p->entries[i];
+            }
+        }
+    }
+    return NULL;
 }
 
-// Record `state` as this arena's intern state, under this arena's id, so
-// later lookups find it by id alone. A state adopted after a load still
-// records the id it was saved under; rewriting it here is what makes the id
-// name this arena from now on.
-static MyInternState* bind_state(MyArena* arena, MyInternState* state) {
+static MyInternEntry* new_entry(u32 id) {
 
-    const u32 id = mymem_arena_id(arena);
-    state->arena = id;
     if (intern_pages == NULL || intern_pages->used == INTERN_PAGE) {
         MyInternPage* page = (MyInternPage*)malloc(sizeof(MyInternPage));
         if (page == NULL) {
@@ -416,77 +784,134 @@ static MyInternState* bind_state(MyArena* arena, MyInternState* state) {
         page->next = intern_pages;
         intern_pages = page;
     }
-    intern_pages->entries[intern_pages->used].arena_id = id;
-    intern_pages->entries[intern_pages->used].offset = state->offset;
-    ++intern_pages->used;
+    MyInternEntry* e = &intern_pages->entries[intern_pages->used++];
+    e->arena_id = id;
+    e->offset = 0;
+    return e;
+}
+
+// The state at `offset`, if one is really there: inside the used bytes, with
+// its magic, and naming its own offset. Checked in every build, not asserted:
+// ids wrap after 65536 arenas a thread, so an entry can outlive its arena.
+static MyInternState* state_at(MyArena* arena, u32 offset) {
+
+    if ((u64)offset + sizeof(MyInternState) > arena->used_bytes ||
+        offset % (u32)MYMEM_ALIGNOF(MyInternState) != 0) {
+        return NULL;
+    }
+    MyInternState* state = (MyInternState*)(void*)(arena->data + offset);
+    if (state->magic != MYSTR_INTERN_MAGIC || state->offset != offset) {
+        return NULL;
+    }
     return state;
 }
 
-static MyInternState* find_state(MyArena* arena) {
+// A table loaded from a file is trusted only after every slot is shown to
+// name a whole string inside the arena. Run once, when a loaded state is
+// adopted; tables this process built are right by construction.
+static int table_holds(MyArena* arena, u32 table_offset) {
 
-    const u32 id = mymem_arena_id(arena);
-    for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
-        for (u32 i = 0; i < p->used; ++i) {
-            if (p->entries[i].arena_id == id) {
-                return state_at(arena, p->entries[i].offset);
-            }
+    const u32 used = arena->used_bytes;
+    if (table_offset == 0) {
+        return 1;
+    }
+    if ((u64)table_offset + sizeof(MyStrTable) > used ||
+        table_offset % (u32)MYMEM_ALIGNOF(MyStrTable) != 0) {
+        return 0;
+    }
+    const MyStrTable* t = (const MyStrTable*)(void*)(arena->data +
+                                                     table_offset);
+    if (t->magic != MYSTR_TABLE_MAGIC || t->slots < MYSTR_TABLE_MIN ||
+        (t->slots & (t->slots - 1)) != 0 ||
+        (u64)table_offset + sizeof(MyStrTable) +
+                (u64)t->slots * sizeof(MyStrSlot) >
+            used) {
+        return 0;
+    }
+    for (u32 i = 0; i < t->slots; ++i) {
+        const u32 off = t->entries[i].offset;
+        if (off != 0 &&
+            (off % (u32)MYMEM_ALIGNOF(MyStr) != 0 ||
+             !in_arena(arena, (const MyStr*)(void*)(arena->data + off)))) {
+            return 0;
         }
     }
-    return NULL;
+    return 1;
 }
 
-// An arena just loaded: mymem_arena_load gave it a new id, and no slot of its
-// own yet, but the bytes it now holds were written by the source arena and
-// include that arena's state, at some offset within these used bytes, still
-// recording the source's id. Find that state, checking it holds together at
-// its offset, and bind it to this arena under the new id. An offset that does
-// not hold a state is simply not it: the bytes are this arena's own and
-// committed, just not all of them a state.
+// An arena just loaded: mymem_arena_load gave it a new id and no entry of its
+// own, but the bytes it now holds were written by the source arena and
+// include that arena's state, at an offset some entry of this thread names.
+// Find a state that holds together there, and a table it can trust.
 static MyInternState* adopt_state(MyArena* arena) {
 
-    const u32 used = mymem_arena_get_used(arena);
     for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
         for (u32 i = 0; i < p->used; ++i) {
-            const u32 offset = p->entries[i].offset;
-            if (offset + sizeof(MyInternState) > used) {
-                continue;
-            }
-            const MyInternState* state = (const MyInternState*)(uintptr_t)
-                mymem_arena_at(arena, offset);
-            if (state != NULL && state->magic == MYSTR_INTERN_MAGIC &&
-                state->offset == offset) {
-                return bind_state(arena, (MyInternState*)(uintptr_t)state);
+            MyInternState* state = state_at(arena, p->entries[i].offset);
+            if (state != NULL) {
+                if (!table_holds(arena, state->table_offset)) {
+                    state->table_offset = 0; // the strings stay; the index
+                                             // starts over from here
+                }
+                return state;
             }
         }
     }
     return NULL;
 }
 
+// This arena's intern state, making it as needed. NULL if a push or the
+// list's page cannot be had.
+//
+// The arena itself says where the state is (intern_offset) and how far the
+// index reached (intern_high); its low_water says whether anything below
+// that has been popped since. So the common call is two compares and the
+// state's own check, with no list walk.
 static MyInternState* intern_state(MyArena* arena) {
 
-    MyInternState* found = find_state(arena);
-    if (found != NULL) {
-        return found;
+    MyInternState* state = NULL;
+    if (arena->intern_high != 0) {
+        // Nothing the index pushed has been popped: the state is as left.
+        if (arena->low_water >= arena->intern_high) {
+            state = state_at(arena, arena->intern_offset);
+        }
+    } else {
+        // First intern in this arena object: a loaded arena may already hold
+        // a state, at an offset this thread has recorded for some arena.
+        state = adopt_state(arena);
     }
-    found = adopt_state(arena);
-    if (found != NULL) {
-        return found;
-    }
-    MyInternState* state = (MyInternState*)mymem_arena_push_zero(
-        arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
     if (state == NULL) {
-        return NULL;
+        state = (MyInternState*)mymem_arena_push_zero(
+            arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
+        if (state == NULL) {
+            arena->intern_high = 0; // nothing to trust: start over next time
+            return NULL;
+        }
+        state->magic = MYSTR_INTERN_MAGIC;
+        state->offset = (u32)((uchar*)state - arena->data);
     }
-    state->magic = MYSTR_INTERN_MAGIC;
-    state->offset = (u32)mymem_arena_offset_of(arena, state).value;
-    return bind_state(arena, state);
+    if (state->arena != arena->id || arena->intern_high == 0 ||
+        arena->intern_offset != state->offset) {
+        // New to this arena: record it in the thread's list too, which is
+        // what lets a copy of these bytes, loaded later, find it.
+        if (find_entry(arena->id) == NULL && new_entry(arena->id) == NULL) {
+            return NULL;
+        }
+        find_entry(arena->id)->offset = state->offset;
+        state->arena = arena->id;
+    }
+    arena->intern_offset = state->offset;
+    arena->intern_high = arena->used_bytes;
+    // From here the mark only needs to catch pops after this call.
+    arena->low_water = 0xFFFFFFFFu;
+    return state;
 }
 
 static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
 
     MyStrTable* t = (MyStrTable*)mymem_arena_push_zero(
         arena,
-        sizeof(MyStrTable) + (size_t)slots * sizeof(u32),
+        sizeof(MyStrTable) + (size_t)slots * sizeof(MyStrSlot),
         1,
         (u32)MYMEM_ALIGNOF(MyStrTable));
     if (t != NULL) {
@@ -496,76 +921,85 @@ static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
     return t;
 }
 
-static u32 bucket(u32 hash, u32 slots) { return hash & (slots - 1); }
+static void table_put(MyStrTable* t, u32 offset, u32 hash) {
 
-static void table_put(MyStrTable* t, const MyArena* arena, const MyStr* s) {
-
-    u32 i = bucket(s->hash != 0 ? s->hash : (u32)mystr_hash(s), t->slots);
-    while (t->entries[i] != 0) {
-        i = (i + 1) & (t->slots - 1);
+    const u32 mask = t->slots - 1;
+    u32 i = hash & mask;
+    while (t->entries[i].offset != 0) {
+        i = (i + 1) & mask;
     }
-    t->entries[i] = (u32)mymem_arena_offset_of(arena, s).value;
+    t->entries[i].offset = offset;
+    t->entries[i].hash = hash;
     ++t->count;
 }
 
-static MyStr* intern_in(MyArena* arena, const char* s, size_t n) {
+static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
 
-    const size_t len = bounded_len(s, n);
+    if ((u64)len > (u64)MYMEM_MAX_SIZE) {
+        return mystr_new_exact(arena, s, len); // fails with its message
+    }
     MyInternState* state = intern_state(arena);
     if (state == NULL) {
         return NULL;
     }
-    const MyStrTable* t = state->table_offset != 0
-                              ? (const MyStrTable*)mymem_arena_at(
-                                    arena, state->table_offset)
-                              : NULL;
+    const u32 h = hash_of(s, (u32)len);
+    MyStrTable* t = state->table_offset != 0
+                        ? (MyStrTable*)(void*)(arena->data +
+                                               state->table_offset)
+                        : NULL;
     if (t != NULL) {
-        const u32 h = (u32)hash_of(s, (u32)len);
-        for (u32 i = bucket(h, t->slots); t->entries[i] != 0;
-             i = (i + 1) & (t->slots - 1)) {
-            const MyStr* there = mystr_at(arena, t->entries[i]);
-            if (there != NULL && there->len == (u32)len &&
-                memcmp(there->bytes, s, len) == 0) {
-                return (MyStr*)there;
+        const u32 mask = t->slots - 1;
+        for (u32 i = h & mask; t->entries[i].offset != 0; i = (i + 1) & mask) {
+            if (t->entries[i].hash == h) {
+                MyStr* there = (MyStr*)(void*)(arena->data +
+                                               t->entries[i].offset);
+                if (there->len == (u32)len &&
+                    (len == 0 || memcmp(there->bytes, s, len) == 0)) {
+                    return there;
+                }
             }
         }
     }
-    MyStr* made = mystr_new_n(arena, s, len);
+    MyStr* made = new_exact(arena, s, len);
     if (made == NULL) {
         return NULL;
     }
-    // Copy the table out with one more entry: the old table stays as it was,
-    // untouched, which keeps pointers to it valid for readers that have one.
-    const u32 slots = t == NULL ? MYSTR_TABLE_MIN : t->slots;
-    const u32 count = t == NULL ? 0 : t->count;
-    const u32 wanted = (count + 1) * 10 >= slots * 7 ? slots * 2 : slots;
-    MyStrTable* grown = new_str_table(arena, wanted);
-    if (grown == NULL) {
-        return NULL;
-    }
-    if (t != NULL) {
-        for (u32 i = 0; i < t->slots; ++i) {
-            const MyStr* there = t->entries[i] != 0
-                                     ? mystr_at(arena, t->entries[i])
-                                     : NULL;
-            if (there != NULL) {
-                table_put(grown, arena, there);
+    made->hash = h; // the same hash mystr_hash would compute
+    if (t == NULL || (t->count + 1) * 10 >= t->slots * 7) {
+        MyStrTable* grown = new_str_table(
+            arena, t == NULL ? MYSTR_TABLE_MIN : t->slots * 2);
+        if (grown == NULL) {
+            arena->intern_high = arena->used_bytes;
+            return NULL;
+        }
+        if (t != NULL) {
+            for (u32 i = 0; i < t->slots; ++i) {
+                if (t->entries[i].offset != 0) {
+                    table_put(grown, t->entries[i].offset, t->entries[i].hash);
+                }
             }
         }
+        t = grown;
+        state->table_offset = (u32)((uchar*)grown - arena->data);
     }
-    table_put(grown, arena, made);
-    state->table_offset = (u32)mymem_arena_offset_of(arena, grown).value;
+    table_put(t, (u32)((uchar*)made - arena->data), h);
+    arena->intern_high = arena->used_bytes;
     return made;
 }
 
 MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n) {
 
-    return intern_in(arena, s, n);
+    return intern_in(arena, s, bounded_len(s, n));
 }
 
 MyStr* mystr_intern(MyArena* arena, const char* s) {
 
     return intern_in(arena, s, strlen(s));
+}
+
+MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
+
+    return intern_in(arena, s, n);
 }
 
 // --- Builders ----------------------------------------------------------------
@@ -734,6 +1168,24 @@ MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
     return r;
 }
 
+MyResult mystr_builder_add_int(MyStrBuilder* b, long long v) {
+
+    char digits[24];
+    char* const end = digits + sizeof digits;
+    const unsigned long long mag = (unsigned long long)v;
+    const char* d = v < 0 ? digits_before(end, 0ull - mag, 1)
+                          : digits_before(end, mag, 0);
+    return mystr_builder_add(b, d, (size_t)(end - d));
+}
+
+MyResult mystr_builder_add_uint(MyStrBuilder* b, unsigned long long v) {
+
+    char digits[24];
+    char* const end = digits + sizeof digits;
+    const char* d = digits_before(end, v, 0);
+    return mystr_builder_add(b, d, (size_t)(end - d));
+}
+
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
 
     return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
@@ -781,6 +1233,14 @@ MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     va_list once;
     va_copy(once, args);
     const size_t room = (size_t)(b->end - b->cur);
+    const int quick = fmt_fast(b->cur, room, fmt, &once);
+    va_end(once);
+    if (quick >= 0) {
+        va_end(args);
+        b->cur += quick;
+        return b->failed;
+    }
+    va_copy(once, args);
     const int len = vsnprintf(b->cur, room, fmt, once);
     va_end(once);
     if (len < 0) {

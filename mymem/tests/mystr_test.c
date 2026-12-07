@@ -3,13 +3,180 @@
  */
 #include "mystr.h"
 
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define STR_FILE "mystr_test_arena.bin"
 
+/* mystr_fmt formats common conversions itself and hands the rest to
+ * vsnprintf; either way the bytes must be printf's. Each case is checked
+ * through mystr_fmt and through a builder's add_fmt, against snprintf. */
+static int fmt_fails;
+static MyArena* fmt_arena;
+
+#define FMT_SAME(...)                                                          \
+    do {                                                                       \
+        char ref[600];                                                         \
+        snprintf(ref, sizeof ref, __VA_ARGS__);                                \
+        MyStr* got = mystr_fmt(fmt_arena, __VA_ARGS__);                        \
+        MyStrBuilder* fb = mystr_builder_begin(fmt_arena);                     \
+        mystr_builder_add(fb, "<", 1);                                         \
+        mystr_builder_add_fmt(fb, __VA_ARGS__);                                \
+        mystr_builder_add(fb, ">", 1);                                         \
+        MyStr* built = mystr_builder_end(fb);                                  \
+        char want[610];                                                        \
+        snprintf(want, sizeof want, "<%s>", ref);                              \
+        if (got == NULL || strcmp(mystr_cstr(got), ref) != 0 ||                \
+            mystr_len(got) != strlen(ref) || built == NULL ||                  \
+            strcmp(mystr_cstr(built), want) != 0) {                            \
+            fprintf(stderr,                                                    \
+                    "fmt differs from snprintf: %s -> '%s' / '%s', "           \
+                    "want '%s'\n",                                             \
+                    #__VA_ARGS__,                                              \
+                    got ? mystr_cstr(got) : "(NULL)",                          \
+                    built ? mystr_cstr(built) : "(NULL)",                      \
+                    ref);                                                      \
+            ++fmt_fails;                                                       \
+        }                                                                      \
+    } while (0)
+
+static void fmt_matches_printf(void) {
+
+    fmt_arena = mymem_arena_create(1u << 20);
+    assert(fmt_arena != NULL);
+    char wide[400];
+    memset(wide, 'w', sizeof wide - 1);
+    wide[sizeof wide - 1] = '\0';
+    FMT_SAME("%s", "");
+    FMT_SAME("plain text, no conversions");
+    FMT_SAME("item %ld;", 42L);
+    FMT_SAME("%d %d %d %d", 0, -1, INT_MAX, INT_MIN);
+    FMT_SAME("%i|%5d|%-5d|%05d|%-6d|%1d", 7, -42, -42, -42, 42, 12345);
+    FMT_SAME("%u %u", 0u, UINT_MAX);
+    FMT_SAME("%x %X %08x %-8X|", 0xBEEFu, 0xBEEFu, 0x1Fu, 0xABu);
+    FMT_SAME("%ld %lu %lx", LONG_MIN, ULONG_MAX, ULONG_MAX);
+    FMT_SAME("%lld %llu %llX", LLONG_MIN, ULLONG_MAX, ULLONG_MAX);
+    FMT_SAME("%zu %zx", (size_t)SIZE_MAX, (size_t)1234);
+    FMT_SAME("%zd %td", (ptrdiff_t)-5, (ptrdiff_t)PTRDIFF_MIN);
+    FMT_SAME("%jd %ju", (intmax_t)INTMAX_MIN, (uintmax_t)UINTMAX_MAX);
+    FMT_SAME("%hd %hu %hhd %hhu", 70000, 70000, 200, 300);
+    FMT_SAME("[%c][%3c][%-3c]", 'a', 'b', 'c');
+    FMT_SAME("[%s][%8s][%-8s][%2s]", "abc", "abc", "abc", "abcdef");
+    FMT_SAME("100%% sure %%d");
+    FMT_SAME("%s-%03d", "item", 7);
+    /* Past the 256-byte quick room: the long path. */
+    FMT_SAME("%s", wide);
+    FMT_SAME("%300d|", 5);
+    FMT_SAME("x%-280s|", "left");
+    /* Left to vsnprintf: precision, *, +, space, #, floats. */
+    FMT_SAME("%.3d %.2s %+d % d %#x %#o %o", 5, "abc", 5, 5, 255u, 8u, 8u);
+    FMT_SAME("%*d|%-*d|%.*s", 6, 42, 6, 42, 2, "abc");
+    FMT_SAME("%f %.2f %e %g", 1.5, 2.345, 1e10, 0.1);
+    FMT_SAME("mixed %d then %f then %s", 1, 2.5, "end");
+    mymem_arena_destroy(fmt_arena);
+    assert(fmt_fails == 0);
+}
+
+/* Interning keeps working when what it pushed is popped: a clear, a pop to
+ * below the index, and pops above it (mystr_fmt trims its own room). */
+static void intern_survives_pops(void) {
+
+    MyArena* ia = mymem_arena_create(1u << 20);
+    assert(ia != NULL);
+    MyStr* k1 = mystr_intern(ia, "alpha");
+    assert(k1 != NULL && mystr_intern(ia, "alpha") == k1);
+
+    /* Pops above the index leave it intact: grow the table past several
+     * doublings with fmt trims in between, and every key comes back. */
+    MyStr* keys[600];
+    char name[32];
+    for (int i = 0; i < 600; ++i) {
+        snprintf(name, sizeof name, "key-%d", i);
+        keys[i] = mystr_intern(ia, name);
+        assert(keys[i] != NULL && strcmp(mystr_cstr(keys[i]), name) == 0);
+        assert(mystr_fmt(ia, "noise %d", i) != NULL);
+    }
+    for (int i = 0; i < 600; ++i) {
+        snprintf(name, sizeof name, "key-%d", i);
+        assert(mystr_intern(ia, name) == keys[i]);
+        assert(mystr_hash(keys[i]) != 0);
+    }
+    assert(mystr_intern(ia, "alpha") == k1);
+
+    /* Cleared: interning starts over and is consistent again. */
+    mymem_arena_clear(ia);
+    MyStr* k2 = mystr_intern(ia, "alpha");
+    assert(k2 != NULL && strcmp(mystr_cstr(k2), "alpha") == 0);
+    assert(mystr_intern(ia, "alpha") == k2);
+    assert(mystr_intern(ia, "beta") != k2);
+
+    /* Popped to below an interned string: that string is gone, so it is
+     * made again, and found again after that. */
+    const u32 mark = mymem_arena_get_used(ia);
+    MyStr* g1 = mystr_intern(ia, "gamma");
+    assert(g1 != NULL);
+    assert(mymem_arena_pop_to(ia, mark).success);
+    MyStr* g2 = mystr_intern(ia, "gamma");
+    assert(g2 != NULL && strcmp(mystr_cstr(g2), "gamma") == 0);
+    assert(mystr_intern(ia, "gamma") == g2);
+    mymem_arena_destroy(ia);
+}
+
+/* Numbers come out as printf's %lld, %llu and %f, which is what
+ * std::to_string is defined as. */
+static void numbers_match_printf(void) {
+
+    MyArena* na = mymem_arena_create(1u << 16);
+    assert(na != NULL);
+    const long long ints[] = {
+        0, 1, -1, 9, 10, -10, 123456789, LLONG_MAX, LLONG_MIN};
+    char ref[64];
+    for (size_t i = 0; i < sizeof ints / sizeof ints[0]; ++i) {
+        snprintf(ref, sizeof ref, "%lld", ints[i]);
+        MyStr* got = mystr_from_int(na, ints[i]);
+        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_len(got) == strlen(ref));
+        snprintf(ref, sizeof ref, "%llu", (unsigned long long)ints[i]);
+        got = mystr_from_uint(na, (unsigned long long)ints[i]);
+        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+    }
+    const double reals[] = {0.0, -0.5, 3.14159265, 1e20, -123.456};
+    for (size_t i = 0; i < sizeof reals / sizeof reals[0]; ++i) {
+        snprintf(ref, sizeof ref, "%f", reals[i]);
+        MyStr* got = mystr_from_float(na, reals[i]);
+        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+    }
+    /* The builder's number adds write the same digits. */
+    MyStrBuilder* nb = mystr_builder_begin(na);
+    mystr_builder_add_int(nb, -1234567890123LL);
+    mystr_builder_add_char(nb, '|');
+    mystr_builder_add_uint(nb, ULLONG_MAX);
+    MyStr* joined = mystr_builder_end(nb);
+    snprintf(ref, sizeof ref, "%lld|%llu", -1234567890123LL, ULLONG_MAX);
+    assert(joined != NULL && strcmp(mystr_cstr(joined), ref) == 0);
+
+    /* A builder's end leaves the top just past its NUL, unaligned for most
+     * lengths; a string made next must still start aligned for its header. */
+    for (int k = 0; k < 8; ++k) {
+        MyStrBuilder* ab = mystr_builder_begin(na);
+        mystr_builder_add(ab, "abcdefgh", (size_t)k);
+        assert(mystr_builder_end(ab) != NULL);
+        MyStr* after = mystr_new(na, "next");
+        assert(after != NULL && strcmp(mystr_cstr(after), "next") == 0);
+        assert((uintptr_t)after % 4u == 0);
+    }
+    mymem_arena_destroy(na);
+}
+
 int mystr_test_main(void) {
+
+    fmt_matches_printf();
+    numbers_match_printf();
+    intern_survives_pops();
 
     MyArena* a = mymem_arena_create(4096);
     assert(a != NULL);

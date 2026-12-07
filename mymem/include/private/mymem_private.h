@@ -23,6 +23,18 @@ struct MyArena {
     u32 committed_bytes;
     const u32 capacity_bytes;
     const u32 id;
+    // The lowest used_bytes has been taken back to by a pop, clear or temp
+    // end since a client last reset it (UINT32_MAX: nothing taken back).
+    // mystr's intern index keys off it: index state below this mark is gone,
+    // and one compare per intern call says so, where reading the stale bytes
+    // would not.
+    u32 low_water;
+    // mystr's intern index in this arena: the state's offset, and the used
+    // bytes after the index's last push (0: this arena has not interned).
+    // Here rather than in a per-thread list so a lookup reads no TLS. Not
+    // part of the data, so not saved: a loaded arena finds its index again.
+    u32 intern_offset;
+    u32 intern_high;
 };
 
 // Defines the opaque type that mymem.h declares as `typedef struct MySlice`.

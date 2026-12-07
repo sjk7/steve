@@ -55,6 +55,39 @@ struct MyStr {
 
 // --- Strings -----------------------------------------------------------------
 
+// Copy `n` bytes with fixed-size moves where it can: 4 to 16 bytes as two
+// overlapping loads and stores, which compilers inline, instead of a memcpy
+// call whose size is only known at run time. Short strings are most of the
+// strings made, and at 8 bytes the call cost more than the copy. Reads and
+// writes exactly the bytes [0, n) of each side. Internal: used by the
+// inline builder adds and by the library.
+static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
+
+    unsigned char* d = (unsigned char*)dst;
+    const unsigned char* s = (const unsigned char*)src;
+    if (n >= 8 && n <= 16) {
+        u64 a = 0;
+        u64 b = 0;
+        memcpy(&a, s, 8);
+        memcpy(&b, s + n - 8, 8);
+        memcpy(d, &a, 8);
+        memcpy(d + n - 8, &b, 8);
+    } else if (n >= 4 && n < 8) {
+        u32 a = 0;
+        u32 b = 0;
+        memcpy(&a, s, 4);
+        memcpy(&b, s + n - 4, 4);
+        memcpy(d, &a, 4);
+        memcpy(d + n - 4, &b, 4);
+    } else if (n > 16) {
+        memcpy(d, s, n);
+    } else {
+        for (size_t i = 0; i < n; ++i) {
+            d[i] = s[i];
+        }
+    }
+}
+
 // A copy of the first `n` bytes of `s` as a string. `s` need not be
 // NUL-terminated; a NUL within the first `n` bytes ends it early, as
 // strndup does. Returns NULL, changing nothing (see mymem_last_error), if
@@ -75,6 +108,14 @@ MyStr* mystr_new(MyArena* arena, const char* s);
 //   MyStr* name = mystr_fmt(arena, "item_%03d.bin", i);
 MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
 
+// A number as a string, the same text std::to_string makes: decimal digits
+// with a leading '-' if negative; the double as "%f" (six decimals).
+// NULL (see mymem_last_error) if it does not fit.
+//   MyStr* id = mystr_from_int(arena, -42);       // "-42"
+MyStr* mystr_from_int(MyArena* arena, long long v);
+MyStr* mystr_from_uint(MyArena* arena, unsigned long long v);
+MyStr* mystr_from_float(MyArena* arena, double v);
+
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
 // of the length and may not be written through this pointer.
@@ -92,7 +133,19 @@ static inline u32 mystr_len(const MyStr* s) { return s->len; }
 MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 
 // 1 if the strings have the same length and bytes, else 0.
-int mystr_eq(const MyStr* a, const MyStr* b);
+//
+// Inline, as std::string's == is: as an out-of-line call it lost to == by
+// 1.3-1.5x on MSVC, where the call was most of the cost. Interning hands out
+// one pointer per distinct string, so equal pointers are equal strings, and
+// the length rules out most of the rest before any byte is read.
+static inline int mystr_eq(const MyStr* a, const MyStr* b) {
+
+    if (a == b) {
+        return 1;
+    }
+    return a->len == b->len &&
+           (a->len == 0 || memcmp(a->bytes, b->bytes, a->len) == 0);
+}
 
 // Compares by length first, then bytes: negative, 0 or positive as `a` sorts
 // before, equal to, or after `b`. Only the sign is meaningful (the magnitude
@@ -103,15 +156,34 @@ int mystr_eq(const MyStr* a, const MyStr* b);
 // Length-first is not just an optimisation: a string set sorted this way
 // groups by length, and for interned strings the pointer test answers equal
 // strings without reading a byte.
-int mystr_cmp(const MyStr* a, const MyStr* b);
+//
+// Inline for the same reason as mystr_eq. Only the sign is promised, so
+// memcmp's value goes straight out instead of being folded to -1/1.
+static inline int mystr_cmp(const MyStr* a, const MyStr* b) {
+
+    if (a->len != b->len) {
+        return a->len < b->len ? -1 : 1;
+    }
+    if (a == b || a->len == 0) {
+        return 0;
+    }
+    return memcmp(a->bytes, b->bytes, a->len);
+}
 
 // mystr_cmp as qsort wants it: compares two `const MyStr*` taken from an
 // array of pointers, so a MyStr* array sorts directly:
 //   qsort(strs, n, sizeof strs[0], mystr_cmp_qsort);
 int mystr_cmp_qsort(const void* a, const void* b);
 
-// The string's hash, computed once and stored in it.
-u64 mystr_hash(const MyStr* s);
+// Computes and stores the hash. Call mystr_hash, not this.
+u64 mystr_hash_compute(const MyStr* s);
+
+// The string's hash, computed once and stored in it. The stored case is a
+// load, inline, so a repeat hash is not a call.
+static inline u64 mystr_hash(const MyStr* s) {
+
+    return s->hash != 0 ? (u64)s->hash : mystr_hash_compute(s);
+}
 
 // Where `s` starts in `arena`: the u32 to save if a position is needed later.
 // Fails, with a message, if `s` is not in `arena` (a pointer from another
@@ -134,6 +206,10 @@ const MyStr* mystr_at(const MyArena* arena, u32 offset);
 // mymem_last_error) if it does not fit.
 MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n);
 MyStr* mystr_intern(MyArena* arena, const char* s);
+
+// mystr_intern_n for exactly `n` bytes, with no scan for a NUL inside them:
+// the length is already the whole string (see mystr_new_exact).
+MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n);
 
 // --- Builders ----------------------------------------------------------------
 //
@@ -170,9 +246,7 @@ static inline MyResult mystr_builder_add(MyStrBuilder* b, const void* data,
                                          size_t n) {
 
     if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
-        if (n != 0) {
-            memcpy(b->cur, data, n);
-        }
+        mystr_copy_small(b->cur, data, n);
         b->cur += n;
         const MyResult ok = {1, "", 0};
         return ok;
@@ -201,6 +275,10 @@ static inline MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
 }
 
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
+
+// A number's digits, as mystr_from_int / mystr_from_uint write them.
+MyResult mystr_builder_add_int(MyStrBuilder* b, long long v);
+MyResult mystr_builder_add_uint(MyStrBuilder* b, unsigned long long v);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set
