@@ -70,6 +70,11 @@ def parse(path):
     return out
 
 
+def _rel_spread(vals):
+    lo, hi = min(vals), max(vals)
+    return (hi - lo) / lo if lo > 0 else 0.0
+
+
 def num(x):
     return f"{x:.3e}" if x >= 1e4 else f"{x:.1f}"
 
@@ -79,16 +84,19 @@ def cell(value, cut, op):
         return "n/a"
     if op in UNSTABLE:
         return "unstable"
-    m, s = value
+    m, s, n, spread = value
     # Report how many times faster the winner is, not a percentage of the
     # loser's time. A percentage compresses the top end (60% off is 2.5x,
     # 96% off is 25x) and reads as "60 times faster" to anyone skimming.
+    noisy = spread > 0.15
     if abs(m - s) / max(m, s) < 0.03:
-        return "tie"
+        return "tie~" if noisy else "tie"
     ahead = m < s
     ratio = max(m, s) / min(m, s)
     win = "**mystr**" if ahead else "std"
     body = f"{win} {ratio:.2f}x"
+    if noisy:
+        body += "~"
     if cut == "clang":
         body += f" ({num(m)}/{num(s)})"
     return body
@@ -124,16 +132,23 @@ def main(dirs):
         tag = TAG[cut]
         files = []
         for d in dirs:
-            files += sorted(glob.glob(f"{d}/{tag}{std}.txt"))
+            # Accept clang20.txt, clang20.b.txt and clang20.1.txt alike: every
+            # run of the same configuration is one more sample.
+            files += sorted(glob.glob(f"{d}/{tag}{std}.*.txt")) + sorted(
+                glob.glob(f"{d}/{tag}{std}.txt"))
         merged = {}
         if files:
-            parses = [parse(f) for f in files]
+            parses = [parse(f) for f in files if parse(f)]
             for key in parses[0]:
                 vals = [p[key] for p in parses if key in p]
-                merged[key] = (
-                    statistics.median(v[0] for v in vals),
-                    statistics.median(v[1] for v in vals),
-                )
+                ms = [v[0] for v in vals]
+                ss = [v[1] for v in vals]
+                # The ratio is taken from the medians, and its reliability is
+                # the worst run-to-run spread of the two sides: a ratio built
+                # from numbers that moved 40% between runs is not a ratio.
+                spread = max(_rel_spread(ms), _rel_spread(ss))
+                merged[key] = (statistics.median(ms), statistics.median(ss),
+                               len(vals), spread)
         data[(cut, std)] = merged
 
     when = stamps(dirs)
@@ -144,8 +159,10 @@ def main(dirs):
         dates = sorted(w.split()[0] for w in when)
         machines = sorted({w[3] for w in when if len(w) > 3})
         machine = _machine(dirs)
-        print(f"<!-- {len(when)} configurations, {dates[0]} to {dates[-1]} -->")
-        print(f"Generated {dates[-1]} on {machine} ({len(when)} configurations).")
+        per = len(when) // 6 if len(when) >= 6 else len(when)
+        print(f"<!-- {len(when)} runs, {dates[0]} to {dates[-1]} -->")
+        print(f"Generated {dates[-1]} on {machine}: {len(when)} runs, "
+              f"median of {per} per configuration.")
         print()
 
     for section, label in [
