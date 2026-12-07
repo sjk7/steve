@@ -498,6 +498,8 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
         b->arena = arena;
         b->start = mymem_arena_get_used(arena);
         b->failed.success = 1;
+        b->header = MYSTR_NO_HEADER;
+        b->reserved = 0;
     }
     return b;
 }
@@ -518,6 +520,44 @@ static MyResult builder_add_slow(MyStrBuilder* b) {
     }
     b->failed = mymem_last_error();
     return b->failed;
+}
+
+MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
+
+    if (b == NULL || b->arena == NULL) {
+        return mymem_last_error();
+    }
+    if (!b->failed.success) {
+        return b->failed;
+    }
+    // Every add up to `n` bytes must land in committed room. On top of that
+    // end() has to finish the string behind the builder's bytes, so the
+    // reservation also covers the header, its alignment padding, and the NUL -
+    // and then the header is laid down here, before any bytes, so end() has
+    // nothing to move.
+    const size_t header = (size_t)sizeof(MyStr) + (size_t)MYMEM_ALIGNOF(MyStr);
+    const MyResult r = mymem_arena_reserve(b->arena, n + 1 + header);
+    if (!r.success) {
+        b->failed = r;
+        return r;
+    }
+    if (b->header != MYSTR_NO_HEADER || b->len != 0) {
+        // A header can only go first while nothing has been added, and it is
+        // laid down once: a second reserve would have to move the bytes.
+        return r;
+    }
+    // Only the header is pushed here. The bytes follow it, and end() pushes
+    // the NUL after them, so every byte finish() writes is a used byte.
+    MyStr* const h = (MyStr*)mymem_arena_push(
+        b->arena, sizeof(MyStr), 1, (u32)MYMEM_ALIGNOF(MyStr));
+    if (h == NULL) {
+        b->failed = mymem_last_error();
+        return b->failed;
+    }
+    b->header = b->start;
+    b->reserved = (u32)n;
+    b->start = mymem_arena_get_used(b->arena); // the bytes begin after it
+    return r;
 }
 
 MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
@@ -620,14 +660,33 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         return NULL;
     }
     // The builder's bytes are at b->start; the string header goes before
-    // them, so pop and rebuild: the header, then the bytes again as one
-    // push. If the builder began at the arena's top with nothing else
-    // pushed, the bytes are already in place, so only the header moves.
+    // them. A reserved builder laid the header down first, so the string is
+    // already whole: finish it where it lies and move nothing.
     MyArena* arena = b->arena;
     const u32 used = mymem_arena_get_used(arena);
     if (used != b->start + b->len) {
         b->failed.success = 0;
         return NULL; // the bytes are no longer contiguous
+    }
+    if (b->header != MYSTR_NO_HEADER) {
+        // reserve pushed the header with MyStr's alignment, so this is
+        // aligned; the cast cannot show that.
+        const uintptr_t at = (uintptr_t)mymem_arena_get_data(arena) +
+                             (uintptr_t)b->header;
+        MyStr* out = (MyStr*)at;
+        if (b->len > b->reserved) {
+            b->failed.success = 0;
+            return NULL; // more bytes than the reservation promised
+        }
+        // The reservation left room for this NUL; pushing it makes it a used
+        // byte right after the last appended one, so finish() stays inside
+        // the arena.
+        if (mymem_arena_push(arena, 1, 1, 1) == NULL) {
+            b->failed = mymem_last_error();
+            return NULL;
+        }
+        b->arena = NULL;
+        return finish(arena, out, b->len);
     }
     char* copy = NULL;
     if (b->len != 0) {

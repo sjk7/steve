@@ -86,6 +86,30 @@ int mystr_test_main(void) {
     MyStr* ebuilt = mystr_builder_end(eb);
     assert(ebuilt != NULL && mystr_len(ebuilt) == 0);
 
+    /* A reservation covers every add up to the stated total and end()'s
+     * header re-push, so a builder filled exactly to its reservation still
+     * ends without the arena having to grow. */
+    MyStrBuilder* rb = mystr_builder_begin(a);
+    assert(rb != NULL);
+    const MyResult rres = mystr_builder_reserve(rb, 8);
+    assert(rres.success);
+    assert(mystr_builder_add(rb, "abcd", 4).success);
+    assert(mystr_builder_add(rb, "efgh", 4).success);
+    MyStr* rbuilt = mystr_builder_end(rb);
+    assert(rbuilt != NULL);
+    assert(strcmp(mystr_cstr(rbuilt), "abcdefgh") == 0);
+
+    /* A reservation past the arena's room fails and marks the builder failed;
+     * the builder reports that and ends as NULL. */
+    MyArena* tiny = mymem_arena_create(256);
+    assert(tiny != NULL);
+    MyStrBuilder* tb = mystr_builder_begin(tiny);
+    assert(tb != NULL);
+    assert(!mystr_builder_reserve(tb, 1u << 20).success);
+    assert(!mystr_builder_add(tb, "x", 1).success);
+    assert(mystr_builder_end(tb) == NULL);
+    mymem_arena_destroy(tiny);
+
     /* Interning: the same bytes come back as the same string. */
     MyStr* in1 = mystr_intern(a, "key");
     MyStr* in2 = mystr_intern(a, "key");
