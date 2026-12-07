@@ -1,6 +1,6 @@
 #pragma once
 // mymem_private.h - Private header for mymem library
-#include "mytypes.h"
+#include "mymem.h"
 #include <stddef.h> /* NULL, size_t */
 
 // Defines the opaque type that mymem.h declares as `typedef struct MyArena`.
@@ -12,11 +12,16 @@
 // committed only as the arena fills: the first committed_bytes are usable,
 // and always used_bytes <= committed_bytes <= capacity_bytes. Committing is
 // not growing: the arena's address and capacity never change.
+//
+// `id` is unique for the life of the process and never reused: it catches a
+// pointer or a temp mark from another arena (such as one loaded or moved)
+// before it is used, and lets a string library tell arenas apart.
 struct MyArena {
     uchar* const data;
     u32 used_bytes;
     u32 committed_bytes;
     const u32 capacity_bytes;
+    const u64 id;
 };
 
 // Defines the opaque type that mymem.h declares as `typedef struct MySlice`.

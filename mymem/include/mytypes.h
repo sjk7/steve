@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h> /* size_t */
 
 typedef unsigned char uchar;
 typedef uint32_t u32;
@@ -18,4 +19,7 @@ typedef struct MyResult {
     // gone when the thread ends. Copy it to keep it longer, or to hand it to
     // another thread.
     const char* message;
+    // A value that goes with the result: what offset_of, and later a
+    // string's lookup, found. Only meaningful when success is 1.
+    u64 value;
 } MyResult;

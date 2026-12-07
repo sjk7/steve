@@ -90,7 +90,7 @@ static MYMEM_THREAD_LOCAL char last_error_message[512];
 // ": <strerror(err)>" when `err` is non-zero.
 static MyResult fail(int err, const char* fmt, ...) {
 
-    const MyResult result = {0, last_error_message};
+    const MyResult result = {0, last_error_message, 0};
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
@@ -141,15 +141,64 @@ static const char* number_text(u64 n, char* buf) {
 
 static MyResult ok(void) {
 
-    const MyResult result = {1, ""};
+    const MyResult result = {1, "", 0};
+    return result;
+}
+
+// A successful MyResult carrying a value: an offset or a count.
+static MyResult ok_with(u64 value) {
+
+    const MyResult result = {1, "", value};
     return result;
 }
 
 MyResult mymem_last_error(void) {
 
-    const MyResult result = {last_error_message[0] == '\0' ? 1u : 0u,
-                             last_error_message};
+    const MyResult result = {
+        last_error_message[0] == '\0' ? 1u : 0u, last_error_message, 0};
     return result;
+}
+
+// One id per arena, unique for the life of the process (see MyArena). Two
+// arenas can share a capacity or an address after one is destroyed; they
+// never share an id, so a stale pointer is caught rather than trusted.
+//
+// Threads: an id comes from a process-wide counter, so it takes a lock.
+// Once the lookups below matter more than the lock, replace the counter
+// with per-thread ranges from an atomic block allocator.
+static u64 next_arena_id = 1;
+
+#ifdef _WIN32
+#include <windows.h>
+static CRITICAL_SECTION id_lock;
+static INIT_ONCE id_lock_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK init_id_lock(PINIT_ONCE once, PVOID param, PVOID* ctx) {
+
+    (void)once;
+    (void)param;
+    (void)ctx;
+    InitializeCriticalSection(&id_lock);
+    return TRUE;
+}
+static void lock_ids(void) {
+
+    InitOnceExecuteOnce(&id_lock_once, init_id_lock, NULL, NULL);
+    EnterCriticalSection(&id_lock);
+}
+static void unlock_ids(void) { LeaveCriticalSection(&id_lock); }
+#else
+#include <pthread.h>
+static pthread_mutex_t id_lock = PTHREAD_MUTEX_INITIALIZER;
+static void lock_ids(void) { pthread_mutex_lock(&id_lock); }
+static void unlock_ids(void) { pthread_mutex_unlock(&id_lock); }
+#endif
+
+static u64 new_arena_id(void) {
+
+    lock_ids();
+    const u64 id = next_arena_id++;
+    unlock_ids();
+    return id;
 }
 
 MyArena* mymem_arena_create(size_t size) {
@@ -181,13 +230,42 @@ MyArena* mymem_arena_create(size_t size) {
              bytes_text(size, text));
         return NULL;
     }
-    // data and capacity_bytes are const: set once here, by copying in a
+    // data, capacity_bytes and id are const: set once here, by copying in a
     // fully initialised struct, and never again (see struct MyArena).
     {
-        MyArena init = {data, 0, 0, (u32)size};
+        MyArena init = {data, 0, 0, (u32)size, new_arena_id()};
         memcpy(arena, &init, sizeof(init));
     }
     return arena;
+}
+
+u64 mymem_arena_id(const MyArena* arena) {
+
+    ASSERT_ARENA(arena);
+    return arena->id;
+}
+
+MyResult mymem_arena_offset_of(const MyArena* arena, const void* p) {
+
+    ASSERT_ARENA(arena);
+    const uintptr_t base = (uintptr_t)arena->data;
+    const uintptr_t at = (uintptr_t)p;
+    if (at < base || at > base + arena->used_bytes) {
+        char have[TEXT_MAX];
+        return fail(0,
+                    "the pointer is not inside this arena: it uses %s",
+                    bytes_text(arena->used_bytes, have));
+    }
+    return ok_with(at - base);
+}
+
+const void* mymem_arena_at(const MyArena* arena, u32 offset) {
+
+    ASSERT_ARENA(arena);
+    if (offset > arena->used_bytes) {
+        return NULL;
+    }
+    return arena->data + offset;
 }
 
 void mymem_arena_destroy(MyArena* arena) {
