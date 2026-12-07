@@ -99,9 +99,10 @@ int mystr_test_main(void) {
     assert(rbuilt != NULL);
     assert(strcmp(mystr_cstr(rbuilt), "abcdefgh") == 0);
 
-    /* A reservation is a capacity hint, not a limit: adding past it falls
-     * back to the checked write and the builder still builds the string. That
-     * is what makes the unchecked reserve path safe to take. */
+    /* The reservation is a floor, not a limit: adding more than it promised
+     * still builds the right string, falling back to the checked write once
+     * the committed room is spent. This is what lets the unchecked append
+     * trust the room it was given. */
     MyArena* small = mymem_arena_create(256);
     assert(small != NULL);
     MyStrBuilder* ob = mystr_builder_begin(small);
@@ -109,9 +110,26 @@ int mystr_test_main(void) {
     assert(mystr_builder_reserve(ob, 4).success);
     assert(mystr_builder_add(ob, "abcd", 4).success);
     assert(mystr_builder_add(ob, "ef", 2).success); /* past the reservation */
+    assert(mystr_builder_add(ob, "ghijklmnop", 10).success);
     MyStr* obuilt = mystr_builder_end(ob);
     assert(obuilt != NULL);
-    assert(strcmp(mystr_cstr(obuilt), "abcdef") == 0);
+    assert(strcmp(mystr_cstr(obuilt), "abcdefghijklmnop") == 0);
+
+    /* Same with pieces far larger than the reservation, so the overflow runs
+     * well past the committed step and has to take the slow path repeatedly. */
+    MyArena* roomy = mymem_arena_create(1024);
+    assert(roomy != NULL);
+    MyStrBuilder* lb = mystr_builder_begin(roomy);
+    assert(lb != NULL);
+    assert(mystr_builder_reserve(lb, 1).success);
+    char big[200];
+    memset(big, 'z', sizeof(big));
+    big[sizeof(big) - 1] = '\0';
+    assert(mystr_builder_add(lb, big, sizeof(big) - 1).success);
+    MyStr* lbuilt = mystr_builder_end(lb);
+    assert(lbuilt != NULL && mystr_len(lbuilt) == sizeof(big) - 1);
+    assert(strcmp(mystr_cstr(lbuilt), big) == 0);
+    mymem_arena_destroy(roomy);
     mymem_arena_destroy(small);
 
     /* A reservation past the arena's room fails and marks the builder failed;

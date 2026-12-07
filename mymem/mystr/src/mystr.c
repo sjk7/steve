@@ -530,11 +530,10 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
     if (!b->failed.success) {
         return b->failed;
     }
-    // Every add up to `n` bytes must land in committed room. On top of that
-    // end() has to finish the string behind the builder's bytes, so the
-    // reservation also covers the header, its alignment padding, and the NUL -
-    // and then the header is laid down here, before any bytes, so end() has
-    // nothing to move.
+    // At least `n` bytes must land in committed room. On top of that end() has
+    // to finish the string behind the builder's bytes, so the reservation also
+    // covers the header, its alignment padding, and the NUL - and then the
+    // header is laid down here, before any bytes, so end() has nothing to move.
     const size_t header = (size_t)sizeof(MyStr) + (size_t)MYMEM_ALIGNOF(MyStr);
     const MyResult r = mymem_arena_reserve(b->arena, n + 1 + header);
     if (!r.success) {
@@ -556,18 +555,24 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
         return b->failed;
     }
     b->header = b->start;
-    b->reserved = (u32)n;
     b->start = mymem_arena_get_used(b->arena); // the bytes begin after it
+    // What is actually promised is the committed room from here to the arena's
+    // committed top, which is at least the `n` asked for and may be more; the
+    // header and NUL allowances are not part of it. Recording the room rather
+    // than the request is what makes the unchecked append exact: it may spend
+    // down to this ceiling and no further.
+    b->reserved = mymem_arena_get_committed(b->arena) - b->start;
     return r;
 }
 
 MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b != NULL && b->arena != NULL && (b->failed.success != 0)) {
-        // A reserved builder has committed room for everything up to its
-        // reservation, so an append that fits inside it needs no bounds check
-        // and cannot fail. reserve() also keeps room for the header and the
-        // NUL, so this test alone is what protects the write.
+        // b->reserved is the committed room from the bytes' start, so an
+        // append that fits inside it needs no bounds check and cannot fail.
+        // The room is at least what reserve() was asked for, so a builder may
+        // add more than it reserved and still take this path: the contract is
+        // "at least n bytes", not "exactly n".
         if (b->header != MYSTR_NO_RESERVED_HEADER &&
             n <= (size_t)(b->reserved - b->len)) {
             if (n != 0) {
