@@ -144,14 +144,18 @@ MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 MyResult mystr_builder_add_char(MyStrBuilder* b, char c);
 
-// Say that about `n` more bytes will be added, so the arena commits the room
-// once instead of in steps as the bytes arrive. Concatenating a known set of
-// pieces has a known total, and a builder that has reserved it copies each
+// Say that at least `n` more bytes will be added, so the arena commits the
+// room once instead of in steps as the bytes arrive. Concatenating a known set
+// of pieces has a known total, and a builder that has reserved it copies each
 // piece straight in with no commit check. Optional: adds still work without
 // it, they just commit as they go.
 //
-// Reserving more than is added wastes the difference, so reserve the total,
-// not an over-estimate. Fails, with a message, if it does not fit.
+// `n` is a floor, not a limit: adding more than that is allowed and still
+// works, it just falls back to the checked write once the committed room is
+// spent. So an over-estimate costs nothing but the commit it asks for, and
+// reserving slightly too little is not an error.
+//
+// Fails, with a message, if the room cannot be committed.
 MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n);
 MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
     MYMEM_PRINTF_LIKE(2, 3);
