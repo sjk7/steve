@@ -63,12 +63,27 @@ struct MyStr {
 // strings made, and at 8 bytes the call cost more than the copy. Reads and
 // writes exactly the bytes [0, n) of each side. Internal: used by the
 // inline builder adds and by the library.
+// The word-at-a-time paths below pay only when the compiler turns their
+// fixed-size memcpys into single loads and stores. Unoptimised, each one is
+// a call, so a 16-byte copy became four calls instead of one and a debug
+// builder lost to += by 2.5x on MSVC. Without optimisation they defer to the
+// one plain library call. (gcc and clang say so with __OPTIMIZE__; MSVC has
+// no such macro, and its debug configurations define _DEBUG.)
+#if defined(__OPTIMIZE__) || (defined(_MSC_VER) && !defined(_DEBUG))
+#define MYSTR_WORD_PATHS 1
+#endif
+
 // Up to 16 bytes inline and anything longer by memcpy: the copy for code
 // that must itself stay small enough to inline, such as making a string,
 // where the wider copy below pushed the whole function over the inliner's
 // limit and made every string a call.
 static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
 
+#ifndef MYSTR_WORD_PATHS
+    if (n != 0) {
+        memcpy(dst, src, n);
+    }
+#else
     uchar* d = (uchar*)dst;
     const uchar* s = (const uchar*)src;
     if (n >= 8 && n <= 16) {
@@ -92,10 +107,16 @@ static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
             d[i] = s[i];
         }
     }
+#endif
 }
 
 static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
 
+#ifndef MYSTR_WORD_PATHS
+    if (n != 0) {
+        memcpy(dst, src, n);
+    }
+#else
     uchar* d = (uchar*)dst;
     const uchar* s = (const uchar*)src;
     if (n >= 8 && n <= 16) {
@@ -134,6 +155,7 @@ static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
             d[i] = s[i];
         }
     }
+#endif
 }
 
 // A copy of the first `n` bytes of `s` as a string. `s` need not be
@@ -200,6 +222,9 @@ MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 
 static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
 
+#ifndef MYSTR_WORD_PATHS
+    return n == 0 || memcmp(a, b, n) == 0;
+#else
     if (n >= 8 && n <= 16) {
         uint64_t a0 = 0, b0 = 0, a1 = 0, b1 = 0;
         memcpy(&a0, a, 8);
@@ -230,11 +255,15 @@ static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
         }
     }
     return 1;
+#endif
 }
 
 // Negative, 0 or positive, as memcmp orders the n bytes.
 static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
 
+#ifndef MYSTR_WORD_PATHS
+    return n == 0 ? 0 : memcmp(a, b, n);
+#else
 #ifdef MYSTR_LITTLE_ENDIAN
     if (n >= 8 && n <= 16) {
         uint64_t x = 0, y = 0;
@@ -282,6 +311,7 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
         return 0;
     }
     return memcmp(a, b, n);
+#endif
 }
 
 // 1 if the strings have the same length and bytes, else 0.
@@ -500,7 +530,13 @@ static inline MyResult mystr_builder_add(MyStrBuilder* b, const void* data,
                                          size_t n) {
 
     if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
+#ifdef MYSTR_WORD_PATHS
         mystr_copy_small(b->cur, data, n);
+#else
+        if (n != 0) {
+            memcpy(b->cur, data, n); // one call fewer when nothing inlines
+        }
+#endif
         b->cur += n;
         const MyResult ok = {1, "", 0};
         return ok;
