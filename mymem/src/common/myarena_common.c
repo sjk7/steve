@@ -69,6 +69,9 @@ static void release(MyArena* arena, u32 from) {
 
     mark_unused(arena->data + from, arena->used_bytes - from);
     arena->used_bytes = from;
+    if (from < arena->low_water) {
+        arena->low_water = from;
+    }
 }
 
 // Drop the used bytes from `from` on: overwrite them in debug builds (see
@@ -81,6 +84,9 @@ static void discard(MyArena* arena, u32 from) {
 #endif
     mark_unused(arena->data + from, n);
     arena->used_bytes = from;
+    if (from < arena->low_water) {
+        arena->low_water = from;
+    }
 }
 
 // Every public function checks the arena it is given. Capacity is fixed at
@@ -277,7 +283,8 @@ MyArena* mymem_arena_create(size_t size) {
     // data, capacity_bytes and id are const: set once here, by copying in a
     // fully initialised struct, and never again (see struct MyArena).
     {
-        MyArena init = {data, 0, 0, (u32)size, new_arena_id()};
+        MyArena init = {
+            data, 0, 0, (u32)size, new_arena_id(), 0xFFFFFFFFu, 0, 0};
         memcpy(arena, &init, sizeof(init));
     }
     return arena;
@@ -1081,7 +1088,10 @@ MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
                            arena->used_bytes,
                            arena->committed_bytes,
                            arena->capacity_bytes,
-                           new_arena_id()};
+                           new_arena_id(),
+                           0xFFFFFFFFu,
+                           0,
+                           0};
         memcpy((void*)arena, &renewed, sizeof(renewed));
     }
     return loaded;

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Turn captured benchmark output into the mystr-vs-std tables.
 
-    gen_tables.py <samples-dir> [<samples-dir>.b ...]
+    gen_tables.py [--build release|debug] <samples-dir> [<samples-dir>.b ...]
+
+--build names the build the samples came from; it goes into every table's
+heading, so a table pasted anywhere still says which build it measured.
 
 Each input is one run of mystr_bench_test. Give several per configuration and
 the row is the *median* of them: a single run is not a measurement, and the
@@ -34,27 +37,21 @@ TITLE = {
     "builder (reserved) vs += (reserved)": "builder (reserved) vs `+=` (reserved)",
     "new vs std::string": "new vs `std::string`",
     "push_str vs string()": "push_str vs `string()`",
-    "fmt (vsnprintf) vs snprintf": "fmt (vsnprintf) vs `snprintf`",
-    "fmt (vsnprintf) vs std::format": "fmt (vsnprintf) vs `std::format`",
-    "concat vs to_string": "concat vs `to_string`",
+    "fmt vs snprintf": "fmt vs `snprintf`",
+    "fmt vs std::format": "fmt vs `std::format`",
+    "concat vs to_string": "concat vs `+ to_string +`",
+    "from_int vs to_string": "from_int vs `to_string`",
     "eq vs ==": "eq vs `==`",
     "cmp vs compare": "cmp vs `compare`",
-    "hash vs std::hash": "hash (miss)",
-    "hash cached vs std::hash": "**hash cached (hit)**",
-    "sort (qsort) vs std::sort": "sort (qsort) vs `std::sort`",
-    "sort (std::sort+cmp) vs std::sort": "sort (std::sort+cmp) vs `std::sort`",
-    "intern vs std::set": "intern vs `std::set`",
+    "hash vs std::hash": "hash (make + hash) vs `std::hash`",
+    "hash cached vs std::hash": "**hash again (cached)** vs `std::hash`",
+    "sort (qsort) vs std::sort": "sort (`qsort`, C API) vs `std::sort`",
+    "sort (std::sort+cmp) vs std::sort": "sort (`std::sort`) vs `std::sort`",
+    "intern vs std::unordered_set": "intern vs `std::unordered_set`",
     "read file vs std::string": "read file vs `std::string`",
     "write file vs std::string": "write file vs `std::string`",
 }
-ORDER = [
-    "builder vs +=", "builder (reserved) vs += (reserved)", "new vs std::string",
-    "push_str vs string()", "fmt (vsnprintf) vs snprintf",
-    "fmt (vsnprintf) vs std::format", "concat vs to_string", "eq vs ==",
-    "cmp vs compare", "hash vs std::hash", "hash cached vs std::hash",
-    "sort (qsort) vs std::sort", "sort (std::sort+cmp) vs std::sort",
-    "intern vs std::set", "read file vs std::string", "write file vs std::string",
-]
+ORDER = list(TITLE)
 
 ROW = re.compile(r"(.+?)\s{2,}([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)x")
 
@@ -126,7 +123,7 @@ def _machine(dirs):
     return "unknown machine"
 
 
-def main(dirs):
+def main(dirs, build):
     data = {}
     for cut, std in CONFIGS:
         tag = TAG[cut]
@@ -168,9 +165,10 @@ def main(dirs):
               f"median of {per} per configuration.")
         print()
 
+    tag = f" — {build} build" if build else ""
     for section, label in [
-        ("sso", "## 8-byte pieces (SSO)"),
-        ("big", "## 64-byte pieces (non-SSO / heap)"),
+        ("sso", f"## 8-byte pieces (SSO){tag}"),
+        ("big", f"## 64-byte pieces (non-SSO / heap){tag}"),
     ]:
         print(label)
         print()
@@ -181,11 +179,16 @@ def main(dirs):
             cells = [cell(data[(c, s)].get((section, op)), c, op) for c, s in CONFIGS]
             print(f"| {TITLE[op]} | " + " | ".join(cells) + " |")
         print()
-        print("Winner over the loser; ns in parentheses for clang, mystr/std.")
+        print(f"{build.capitalize() + ' build. ' if build else ''}"
+              "Winner over the loser; ns in parentheses for clang, mystr/std.")
         print()
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    args = sys.argv[1:]
+    build = ""
+    if len(args) >= 2 and args[0] == "--build":
+        build, args = args[1], args[2:]
+    if not args:
         sys.exit(__doc__)
-    main(sys.argv[1:])
+    main(args, build)

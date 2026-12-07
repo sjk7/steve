@@ -201,14 +201,11 @@ int mystr_failure_test_main(void) {
     /* More than two arenas, and keys long enough that every arena's state
      * and table sit past its first committed page (64 KiB): a lookup that
      * used a wrong arena's offset would then land on the wrong page, not only
-     * the wrong offset. Long keys matter because the table holds a copy of
-     * each key; 160 of ~200 bytes push it past the first page without needing
-     * enough keys to run the arena out of room (intern copies the table out
-     * on every call, so many small keys grow it far faster than the keys
-     * themselves; that is a separate matter). */
+     * the wrong offset. 400 keys of ~220 bytes are ~90 KiB of strings, so
+     * the table's later doublings land past the first page. */
     enum {
         ARENAS = 4,
-        PER_ARENA = 160,
+        PER_ARENA = 400,
         KEY_BYTES = 200,
         CAPACITY = 1 << 20,
         HEAD = 256
@@ -257,8 +254,8 @@ int mystr_failure_test_main(void) {
 
     /* Interning into a small arena that fills: the new string cannot be
      * pushed, so intern returns NULL with a message saying so, and nothing is
-     * left half-done. (Intern needs room for the string and a copy of the
-     * table, so a small arena runs out quickly.) */
+     * left half-done. (Intern needs room for the string and, when the table
+     * doubles, a new table, so a small arena runs out quickly.) */
     printf("\nmystr: interning until the arena is full\n");
     MyArena* small = mymem_arena_create(512);
     assert(small != NULL);
