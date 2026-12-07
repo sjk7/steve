@@ -13,3 +13,13 @@ Two files, because the two builds answer different questions:
 Both come from `bindings/cpp/perf/mystr_bench_test.cpp`, run on
 {clang, MSVC, MinGW} x {C++11, C++20}, with 8-byte (SSO) and 64-byte (heap)
 pieces.
+
+Each page states its build next to every table, lists the rows std still
+wins and why, and spells out the five rules that keep each row
+like-for-like.
+
+To regenerate (five runs of each configuration, median taken):
+
+    .claude/skills/benchmark-toolchains/scripts/bench.sh --release clang 20 out.txt
+    .claude/skills/benchmark-toolchains/scripts/gen_tables.py --build release <dir of outputs>
+    .claude/skills/benchmark-toolchains/scripts/md_to_html.py perf/X.md perf/X.html --title "..."
