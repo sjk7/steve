@@ -11,7 +11,7 @@
 # Declarations: declare each variable where it gets its first value
 # (C99). cppcoreguidelines-init-variables fails any declaration without a
 # value, which keeps declarations at first use.
-# Exceptions: the basic type aliases uchar, u32 and u64 are lowercase, like
+# Exceptions: the basic type aliases uchar, u32, u64, i32 and i64 are lowercase, like
 # uint32_t. tests/.clang-tidy drops the prefixes for test code.
 Checks: '-*,readability-identifier-naming,cppcoreguidelines-init-variables'
 CheckOptions:
@@ -26,7 +26,7 @@ CheckOptions:
   readability-identifier-naming.EnumConstantCase: UPPER_CASE
   readability-identifier-naming.TypedefCase: CamelCase
   readability-identifier-naming.TypedefPrefix: 'My'
-  readability-identifier-naming.TypedefIgnoredRegexp: '^(uchar|u32|u64|pun_no_ptr_.*)$'
+  readability-identifier-naming.TypedefIgnoredRegexp: '^(uchar|u32|u64|i32|i64|pun_no_ptr_.*)$'
   readability-identifier-naming.VariableCase: lower_case
   readability-identifier-naming.ParameterCase: lower_case
   readability-identifier-naming.MemberCase: lower_case

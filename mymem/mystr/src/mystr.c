@@ -127,11 +127,15 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
             return NULL; // the push set the message
         }
     }
+    // Bytes and NUL first, header last: the NUL is a char store, which may
+    // alias anything, so a header written before it would have to be read
+    // back from memory by a caller that hashes the new string straight away.
+    // Written last, the 0 just stored in hash is still known.
     mystr_copy_small(out->bytes, s, len);
+    out->bytes[len] = '\0';
     out->len = (u32)len;
     out->hash = 0;
     out->arena = arena->id;
-    out->bytes[len] = '\0';
     if (fast) {
         arena->used_bytes = at + (u32)need;
     }
@@ -294,7 +298,7 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
                 v = va_arg(*ap, int);
                 break;
             }
-            unsigned long long mag = (unsigned long long)v;
+            u64 mag = (unsigned long long)v;
             if (v < 0) {
                 sign = '-';
                 mag = 0ull - mag;
@@ -311,10 +315,10 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
         case 'u':
         case 'x':
         case 'X': {
-            unsigned long long v = 0;
+            u64 v = 0;
             switch (len) {
             case LEN_CHAR:
-                v = (unsigned char)va_arg(*ap, unsigned);
+                v = (uchar)va_arg(*ap, unsigned);
                 break;
             case LEN_SHORT:
                 v = (unsigned short)va_arg(*ap, unsigned);
@@ -338,7 +342,7 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
                 v = va_arg(*ap, unsigned);
                 break;
             }
-            const unsigned base = conv == 'u' ? 10u : 16u;
+            const u32 base = conv == 'u' ? 10u : 16u;
             const char* const set = conv == 'X' ? "0123456789ABCDEF"
                                                 : "0123456789abcdef";
             char* d = digits + sizeof digits;
@@ -498,11 +502,11 @@ static const char two_digits[201] =
     "99";
 
 // Writes the digits ending just before `end` and returns where they start.
-static char* digits_before(char* end, unsigned long long mag, int neg) {
+static char* digits_before(char* end, u64 mag, int neg) {
 
     char* d = end;
     while (mag >= 100u) {
-        const unsigned pair = (unsigned)(mag % 100u) * 2u;
+        const u32 pair = (u32)(mag % 100u) * 2u;
         mag /= 100u;
         d -= 2;
         d[0] = two_digits[pair];
@@ -521,7 +525,7 @@ static char* digits_before(char* end, unsigned long long mag, int neg) {
     return d;
 }
 
-static MyStr* from_magnitude(MyArena* arena, unsigned long long mag, int neg) {
+static MyStr* from_magnitude(MyArena* arena, u64 mag, int neg) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -529,14 +533,54 @@ static MyStr* from_magnitude(MyArena* arena, unsigned long long mag, int neg) {
     return new_exact(arena, d, (size_t)(end - d));
 }
 
-MyStr* mystr_from_int(MyArena* arena, long long v) {
+// The same, in 32-bit arithmetic: a 32-bit divide by a constant is a
+// cheaper multiply than a 64-bit one on 32-bit targets, and no dearer on
+// 64-bit ones.
+static MyStr* from_magnitude32(MyArena* arena, u32 mag, int neg) {
 
-    const unsigned long long mag = (unsigned long long)v;
+    char digits[16];
+    char* const end = digits + sizeof digits;
+    char* d = end;
+    while (mag >= 100u) {
+        const u32 pair = (mag % 100u) * 2u;
+        mag /= 100u;
+        d -= 2;
+        d[0] = two_digits[pair];
+        d[1] = two_digits[pair + 1];
+    }
+    if (mag >= 10u) {
+        d -= 2;
+        d[0] = two_digits[mag * 2u];
+        d[1] = two_digits[mag * 2u + 1];
+    } else {
+        *--d = (char)('0' + (int)mag);
+    }
+    if (neg) {
+        *--d = '-';
+    }
+    return new_exact(arena, d, (size_t)(end - d));
+}
+
+MyStr* mystr_from_i32(MyArena* arena, i32 v) {
+
+    const u32 mag = (u32)v;
+    return v < 0 ? from_magnitude32(arena, 0u - mag, 1)
+                 : from_magnitude32(arena, mag, 0);
+}
+
+MyStr* mystr_from_u32(MyArena* arena, u32 v) {
+
+    return from_magnitude32(arena, (u32)v, 0);
+}
+
+MyStr* mystr_from_i64(MyArena* arena, i64 v) {
+
+    const u64 mag = (unsigned long long)v;
     return v < 0 ? from_magnitude(arena, 0ull - mag, 1)
                  : from_magnitude(arena, mag, 0);
 }
 
-MyStr* mystr_from_uint(MyArena* arena, unsigned long long v) {
+MyStr* mystr_from_u64(MyArena* arena, u64 v) {
 
     return from_magnitude(arena, v, 0);
 }
@@ -610,62 +654,70 @@ static u64 read32(const uchar* p) {
     return v;
 }
 
-static u32 hash_of(const char* text, u32 n) {
+static const u64 hash_k0 = 0xa0761d6478bd642full;
+static const u64 hash_k1 = 0xe7037ed1a0b428dbull;
+static const u64 hash_k2 = 0x8ebc6af09c88c6e3ull;
+static const u64 hash_k3 = 0x589965cc75374cc3ull;
 
-    static const u64 k0 = 0xa0761d6478bd642full;
-    static const u64 k1 = 0xe7037ed1a0b428dbull;
-    static const u64 k2 = 0x8ebc6af09c88c6e3ull;
-    static const u64 k3 = 0x589965cc75374cc3ull;
-    const uchar* p = (const uchar*)text;
-    u64 seed = k0;
-    u64 a = 0;
-    u64 b = 0;
-    if (n <= 16) {
-        // Short strings, most of those interned: the first and last 8 bytes
-        // (or 4, or the end bytes), overlapping when shorter, then a single
-        // multiply with the length folded in. One mum, not wyhash's two:
-        // the second only re-mixed what this one already spread.
-        if (n >= 8) {
-            a = read64(p);
-            b = read64(p + n - 8);
-        } else if (n >= 4) {
-            a = read32(p);
-            b = read32(p + n - 4);
-        } else if (n > 0) {
-            a = ((u64)p[0] << 16) | ((u64)p[n >> 1] << 8) | p[n - 1];
-        }
-        const u64 h = mum(a ^ k1 ^ ((u64)n << 56), b ^ k2 ^ seed);
-        const u32 folded = (u32)(h ^ (h >> 32));
-        return folded != 0 ? folded : 1u;
-    } else {
-        u32 i = n;
-        if (i > 48) {
-            u64 s1 = seed;
-            u64 s2 = seed;
-            do {
-                seed = mum(read64(p) ^ k1, read64(p + 8) ^ seed);
-                s1 = mum(read64(p + 16) ^ k2, read64(p + 24) ^ s1);
-                s2 = mum(read64(p + 32) ^ k3, read64(p + 40) ^ s2);
-                p += 48;
-                i -= 48;
-            } while (i > 48);
-            seed ^= s1 ^ s2;
-        }
-        while (i > 16) {
-            seed = mum(read64(p) ^ k1, read64(p + 8) ^ seed);
-            i -= 16;
-            p += 16;
-        }
-        a = read64(p + i - 16);
-        b = read64(p + i - 8);
-    }
-    const u64 h = mum(k1 ^ n, mum(a ^ k1, b ^ seed));
-    // 0 means "not computed yet", so a real 0 becomes 1. Only that one value
-    // moves: forcing bit 0 on every hash (h | 1) made every intern bucket
-    // odd, half the table unreachable as a home slot, and probes twice as
-    // long.
+// 0 means "not computed yet", so a real 0 becomes 1. Only that one value
+// moves: forcing bit 0 on every hash (h | 1) made every intern bucket odd,
+// half the table unreachable as a home slot, and probes twice as long.
+static u32 hash_fold(u64 h) {
+
     const u32 folded = (u32)(h ^ (h >> 32));
     return folded != 0 ? folded : 1u;
+}
+
+// More than 16 bytes: out of line, so the short path below stays small
+// enough to inline where a string is made and hashed straight away.
+static u32 hash_long(const uchar* p, u32 n) {
+
+    u64 seed = hash_k0;
+    u32 i = n;
+    if (i > 48) {
+        u64 s1 = seed;
+        u64 s2 = seed;
+        do {
+            seed = mum(read64(p) ^ hash_k1, read64(p + 8) ^ seed);
+            s1 = mum(read64(p + 16) ^ hash_k2, read64(p + 24) ^ s1);
+            s2 = mum(read64(p + 32) ^ hash_k3, read64(p + 40) ^ s2);
+            p += 48;
+            i -= 48;
+        } while (i > 48);
+        seed ^= s1 ^ s2;
+    }
+    while (i > 16) {
+        seed = mum(read64(p) ^ hash_k1, read64(p + 8) ^ seed);
+        i -= 16;
+        p += 16;
+    }
+    const u64 a = read64(p + i - 16);
+    const u64 b = read64(p + i - 8);
+    return hash_fold(mum(hash_k1 ^ n, mum(a ^ hash_k1, b ^ seed)));
+}
+
+static inline u32 hash_of(const char* text, u32 n) {
+
+    const uchar* p = (const uchar*)text;
+    if (n > 16) {
+        return hash_long(p, n);
+    }
+    // Short strings, most of those made and interned: the first and last 8
+    // bytes (or 4, or the end bytes), overlapping when shorter, then a single
+    // multiply with the length folded in. One mum, not wyhash's two: the
+    // second only re-mixed what this one already spread.
+    u64 a = 0;
+    u64 b = 0;
+    if (n >= 8) {
+        a = read64(p);
+        b = read64(p + n - 8);
+    } else if (n >= 4) {
+        a = read32(p);
+        b = read32(p + n - 4);
+    } else if (n > 0) {
+        a = ((u64)p[0] << 16) | ((u64)p[n >> 1] << 8) | p[n - 1];
+    }
+    return hash_fold(mum(a ^ hash_k1 ^ ((u64)n << 56), b ^ hash_k2 ^ hash_k0));
 }
 
 u64 mystr_hash_compute(const MyStr* s) {
@@ -954,7 +1006,7 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
                 MyStr* there = (MyStr*)(void*)(arena->data +
                                                t->entries[i].offset);
                 if (there->len == (u32)len &&
-                    (len == 0 || memcmp(there->bytes, s, len) == 0)) {
+                    mystr_bytes_equal(there->bytes, s, len)) {
                     return there;
                 }
             }
@@ -1017,7 +1069,7 @@ MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
 // Offset of `p` in the arena: every pointer here is inside it.
 static u32 offset_in(MyArena* arena, const char* p) {
 
-    return (u32)((const uchar*)p - mymem_arena_get_data(arena));
+    return (u32)((const uchar*)p - arena->data); // a field read, no call
 }
 
 // Mark `b` failed with `r`: from now on every add takes the slow path (cur and
@@ -1035,13 +1087,12 @@ static MyResult builder_fail(MyStrBuilder* b, MyResult r) {
 static int give_back_room(MyStrBuilder* b) {
 
     const u32 end = offset_in(b->arena, b->end);
-    if (mymem_arena_get_used(b->arena) != end) {
+    if (b->arena->used_bytes != end) {
         return 0;
     }
-    const MyResult r = mymem_arena_pop_to(b->arena,
-                                          offset_in(b->arena, b->cur));
-    assert(r.success);
-    (void)r;
+    // The builder owns the top, so the mark is known good: give it back
+    // directly rather than through pop_to's checks and messages.
+    mymem_arena_discard_to(b->arena, offset_in(b->arena, b->cur));
     b->end = b->cur;
     return 1;
 }
@@ -1144,6 +1195,40 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     return b;
 }
 
+MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena) {
+
+    const u32 align = (u32)MYMEM_ALIGNOF(MyStr);
+    const size_t want = sizeof(MyStr) + BUILDER_FIRST_ROOM;
+    const u32 at = arena->used_bytes;
+    uchar* p = NULL;
+    if ((at & (align - 1)) == 0 &&
+        want < (size_t)(arena->committed_bytes - at)) {
+        // Aligned and committed already: claim it directly, as new_exact
+        // does, without the general push's padding and commit work.
+        p = arena->data + at;
+#ifdef MYMEM_ASAN
+        ASAN_UNPOISON_MEMORY_REGION(p, want);
+#endif
+        arena->used_bytes = at + (u32)want;
+    } else {
+        p = (uchar*)mymem_arena_push(arena, want, 1, align);
+    }
+    if (p == NULL) {
+        p = (uchar*)mymem_arena_push(arena, sizeof(MyStr), 1, align);
+        if (p == NULL) {
+            return NULL;
+        }
+    }
+    b->str = (MyStr*)(void*)p;
+    b->arena = arena;
+    b->cur = b->str->bytes;
+    b->end = (char*)arena->data + arena->used_bytes;
+    b->failed.success = 1;
+    b->failed.message = "";
+    b->failed.value = 0;
+    return b;
+}
+
 MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
@@ -1172,13 +1257,13 @@ MyResult mystr_builder_add_int(MyStrBuilder* b, long long v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
-    const unsigned long long mag = (unsigned long long)v;
+    const u64 mag = (unsigned long long)v;
     const char* d = v < 0 ? digits_before(end, 0ull - mag, 1)
                           : digits_before(end, mag, 0);
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-MyResult mystr_builder_add_uint(MyStrBuilder* b, unsigned long long v) {
+MyResult mystr_builder_add_uint(MyStrBuilder* b, u64 v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1288,8 +1373,14 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
     MyStr* out = b->str;
     const u32 len = (u32)(b->cur - out->bytes);
     finish(arena, out, len); // writes the NUL at bytes[len]
-    // Give back the room after the NUL, if nothing was pushed on top of it.
+    // Give back the room after the NUL, if nothing was pushed on top of it,
+    // keeping up to 3 bytes of it so the top stays 4-aligned and the next
+    // string made takes new_exact's fast path.
     b->cur += 1;
+    const size_t pad = (size_t)(0u - (uintptr_t)b->cur) & 3u;
+    if (pad <= (size_t)(b->end - b->cur)) {
+        b->cur += pad;
+    }
     if (!give_back_room(b)) {
         // Something else sits after the room: the string is whole where it
         // is, and the rest of its room just stays unused.

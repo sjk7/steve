@@ -78,15 +78,7 @@ static void release(MyArena* arena, u32 from) {
 // MYMEM_FILL_DISCARDED), mark them unused, and shrink used_bytes to `from`.
 static void discard(MyArena* arena, u32 from) {
 
-    u32 n = arena->used_bytes - from;
-#ifdef MYMEM_FILL_DISCARDED
-    memset(arena->data + from, MYMEM_DISCARDED_BYTE, n);
-#endif
-    mark_unused(arena->data + from, n);
-    arena->used_bytes = from;
-    if (from < arena->low_water) {
-        arena->low_water = from;
-    }
+    mymem_arena_discard_to(arena, from);
 }
 
 // Every public function checks the arena it is given. Capacity is fixed at

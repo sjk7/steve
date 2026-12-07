@@ -12,6 +12,8 @@
  * ** AS EXPECTED **) on stdout, and anything unexpected on stderr. --quiet
  * sends stdout to the null device, so only the unexpected is left.
  */
+#include "mytypes.h"
+
 #include <stdio.h>
 #include <string.h>
 #ifdef _MSC_VER
@@ -65,7 +67,7 @@ static const struct TestEntry tests[] = {
 
 int main(int argc, char** argv) {
 
-    unsigned failures = 0;
+    u32 failures = 0;
 
 #ifdef _MSC_VER
     /* A failed assert or abort() in an MSVC build shows a dialog by default.
@@ -113,13 +115,11 @@ int main(int argc, char** argv) {
             }
         }
         printf("%u of %u tests passed\n",
-               (unsigned)TEST_COUNT - failures,
-               (unsigned)TEST_COUNT);
+               (u32)TEST_COUNT - failures,
+               (u32)TEST_COUNT);
         if (failures != 0) {
-            fprintf(stderr,
-                    "%u of %u tests FAILED\n",
-                    failures,
-                    (unsigned)TEST_COUNT);
+            fprintf(
+                stderr, "%u of %u tests FAILED\n", failures, (u32)TEST_COUNT);
         }
         return failures ? 1 : 0;
     }

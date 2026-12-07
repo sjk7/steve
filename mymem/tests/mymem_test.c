@@ -21,7 +21,7 @@
 /* `n` bytes the arena no longer uses: poisoned under ASan, else filled with
  * 0xDD in debug builds of the library (MYMEM_TEST_EXPECT_FILL, set by CMake
  * for Debug), else nothing to check. */
-static void expect_discarded(const unsigned char* p, size_t n) {
+static void expect_discarded(const uchar* p, size_t n) {
 
 #if defined(TEST_ASAN)
     /* Poisoned from its first byte. ASan works in 8-byte granules and can
@@ -39,7 +39,7 @@ static void expect_discarded(const unsigned char* p, size_t n) {
 }
 
 /* Under ASan, the space past the used bytes is poisoned. */
-static void expect_unused(const unsigned char* p) {
+static void expect_unused(const uchar* p) {
 
 #ifdef TEST_ASAN
     assert(__asan_address_is_poisoned(p));
@@ -50,7 +50,7 @@ static void expect_unused(const unsigned char* p) {
 
 int mymem_test_main(void) {
 
-    static unsigned char fill[1024];
+    static uchar fill[1024];
     MyArena* a = mymem_arena_create(1024);
     assert(a != NULL);
     assert(mymem_arena_get_capacity(a) == 1024);
@@ -134,7 +134,7 @@ int mymem_write_read_test_main(void) {
 
     /* The arena never grows or moves: same memory, same capacity, through
      * writes, a failed write and a clear. */
-    unsigned char* data = mymem_arena_get_data(a);
+    uchar* data = mymem_arena_get_data(a);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(!mymem_arena_write(a, "x", 1).success); /* full */
     mymem_arena_clear(a);
@@ -169,7 +169,7 @@ static void write_file(const char* name, const void* bytes, size_t n) {
 }
 
 /* Read up to `max` bytes of a file; returns how many were read. */
-static size_t read_file(const char* name, unsigned char* out, size_t max) {
+static size_t read_file(const char* name, uchar* out, size_t max) {
 
     FILE* f = fopen(name, "rb");
     assert(f != NULL);
@@ -180,16 +180,15 @@ static size_t read_file(const char* name, unsigned char* out, size_t max) {
 
 /* A format-2 file header, built byte by byte in little-endian order so the
  * tests do not depend on this machine's byte order. */
-static void make_header(unsigned char out[16], u32 magic, u32 version,
-                        u64 length) {
+static void make_header(uchar out[16], u32 magic, u32 version, u64 length) {
 
     int i = 0;
     for (i = 0; i < 4; ++i) {
-        out[i] = (unsigned char)(magic >> (8 * i));
-        out[4 + i] = (unsigned char)(version >> (8 * i));
+        out[i] = (uchar)(magic >> (8 * i));
+        out[4 + i] = (uchar)(version >> (8 * i));
     }
     for (i = 0; i < 8; ++i) {
-        out[8 + i] = (unsigned char)(length >> (8 * i));
+        out[8 + i] = (uchar)(length >> (8 * i));
     }
 }
 
@@ -200,8 +199,8 @@ int mymem_save_load_test_main(void) {
     MyArena* c = mymem_arena_create(1000);
     MyResult r;
     char big[1000];
-    unsigned char file[64];
-    unsigned char expected[16];
+    uchar file[64];
+    uchar expected[16];
     assert(a != NULL && b != NULL && c != NULL);
 
     /* Round trip: contents and used size come back exactly. */
@@ -311,8 +310,8 @@ int mymem_save_load_test_main(void) {
 
 int mymem_append_test_main(void) {
 
-    static unsigned char big[100000];
-    unsigned char file[64];
+    static uchar big[100000];
+    uchar file[64];
     MyArena* a = mymem_arena_create(64);
     MyArena* src = mymem_arena_create(16);
     MyResult r;
@@ -379,7 +378,7 @@ int mymem_append_test_main(void) {
     /* The arena is now full. Neither kind of append grows it: both fail
      * and leave it exactly as it was. */
     for (size_t i = 0; i < sizeof(big); ++i) {
-        big[i] = (unsigned char)(i * 7);
+        big[i] = (uchar)(i * 7);
     }
     write_file(APPEND_OTHER_FILE, big, sizeof(big));
     r = mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset);
@@ -409,7 +408,7 @@ int mymem_append_test_main(void) {
      * read_file reads them back, so a binary file survives a round trip. */
     mymem_arena_clear(a);
     for (size_t i = 0; i < sizeof(big); ++i) {
-        big[i] = (unsigned char)(i * 31 + 7); /* 0x00..0xFF, mixed */
+        big[i] = (uchar)(i * 31 + 7); /* 0x00..0xFF, mixed */
     }
     assert(mymem_arena_write(a, big, sizeof(big)).success);
     assert(mymem_arena_write_file(a, APPEND_OTHER_FILE).success);
@@ -445,7 +444,7 @@ int mymem_append_test_main(void) {
 static void expect_fresh(const void* p, size_t n) {
 
 #ifdef MYMEM_TEST_EXPECT_FILL
-    const unsigned char* b = (const unsigned char*)p;
+    const uchar* b = (const uchar*)p;
     for (size_t i = 0; i < n; ++i) {
         assert(b[i] == 0xCD);
     }
@@ -472,7 +471,7 @@ int mymem_push_test_main(void) {
     double* xs = MYMEM_PUSH_ARRAY(a, double, 4);
     assert(xs != NULL);
     assert((uintptr_t)xs % MYMEM_ALIGNOF(double) == 0);
-    assert((unsigned char*)xs == mymem_arena_get_data(a) + 8);
+    assert((uchar*)xs == mymem_arena_get_data(a) + 8);
     assert(mymem_arena_get_used(a) == 8 + 4 * sizeof(double));
     assert(memcmp(mymem_arena_read(a, 3, 5), "\0\0\0\0\0", 5) == 0);
     expect_fresh(xs, 4 * sizeof(double)); /* not yet written */
@@ -523,13 +522,13 @@ int mymem_push_test_main(void) {
     remove(PUSH_FILE);
 
     /* Clear discards pushed memory like any other. */
-    unsigned char* p = (unsigned char*)xs;
+    uchar* p = (uchar*)xs;
     mymem_arena_clear(a);
     expect_discarded(p, 4 * sizeof(double));
 
     /* Large alignments are honoured by address, not just by offset. */
     assert(mymem_arena_write(big, "x", 1).success);
-    p = (unsigned char*)mymem_arena_push(big, 16, 1, 4096);
+    p = (uchar*)mymem_arena_push(big, 16, 1, 4096);
     assert(p != NULL);
     assert((uintptr_t)p % 4096 == 0);
     assert(mymem_arena_push(big, 1, 4096 * 3, 1) == NULL); /* no room left */
@@ -589,7 +588,7 @@ int mymem_pop_test_main(void) {
     MyArenaTemp outer;
     MyArenaTemp inner;
     assert(a != NULL);
-    unsigned char* base = mymem_arena_get_data(a);
+    uchar* base = mymem_arena_get_data(a);
 
     int* keep = MYMEM_PUSH_ARRAY(a, int, 4);
     assert(keep != NULL);
@@ -651,7 +650,7 @@ int mymem_commit_test_main(void) {
     /* The first byte commits one step; filling it exactly commits no more. */
     assert(mymem_arena_write(a, "x", 1).success);
     assert(mymem_arena_get_committed(a) == step);
-    unsigned char* p = MYMEM_PUSH_ARRAY(a, unsigned char, step - 1);
+    uchar* p = MYMEM_PUSH_ARRAY(a, uchar, step - 1);
     assert(p != NULL);
     memset(p, 1, step - 1);
     assert(mymem_arena_get_committed(a) == step);
@@ -659,7 +658,7 @@ int mymem_commit_test_main(void) {
     /* One more byte: the next step. A big push: whole steps, rounded up. */
     assert(mymem_arena_write(a, "y", 1).success);
     assert(mymem_arena_get_committed(a) == 2 * step);
-    p = MYMEM_PUSH_ARRAY(a, unsigned char, 8 * step + 5);
+    p = MYMEM_PUSH_ARRAY(a, uchar, 8 * step + 5);
     assert(p != NULL);
     p[8 * step + 4] = 7; /* the last byte is really usable */
     /* used = 1 + (step - 1) + 1 + (8 * step + 5) = 9 steps + 6 bytes. */
@@ -669,7 +668,7 @@ int mymem_commit_test_main(void) {
     /* Clear keeps it; pushes reuse it without committing more. */
     mymem_arena_clear(a);
     assert(mymem_arena_get_committed(a) == 10 * step);
-    assert(MYMEM_PUSH_ARRAY(a, unsigned char, 10 * step) != NULL);
+    assert(MYMEM_PUSH_ARRAY(a, uchar, 10 * step) != NULL);
     assert(mymem_arena_get_committed(a) == 10 * step);
 
     /* The last commit stops at the capacity, not a whole step past it. */
