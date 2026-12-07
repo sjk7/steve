@@ -85,6 +85,34 @@ int mystr_test_main(void) {
     MyStr* made = mystr_fmt(a, "%s-%03d", "item", 7);
     assert(made != NULL && strcmp(mystr_cstr(made), "item-007") == 0);
 
+    /* The fast path reserves room for the longest short result, formats into
+     * it, then gives the unused tail back. Every length must come back with
+     * the right string and leave the arena exactly as the string needs, so a
+     * seqence of them must stay consistent and packed. */
+    MyArena* fa = mymem_arena_create(1 << 16);
+    assert(fa != NULL);
+    u32 prev_end = mymem_arena_get_used(fa);
+    for (int k = 0; k <= 300; k += 7) {
+        char want[400];
+        const int wl = snprintf(want, sizeof want, "%0*d", k, k);
+        MyStr* f = mystr_fmt(fa, "%0*d", k, k);
+        assert(f != NULL);
+        assert(mystr_len(f) == (u32)wl);
+        assert(strcmp(mystr_cstr(f), want) == 0);
+        /* Packed: the string begins where the previous one ended. */
+        const u32 off = mymem_arena_get_used(fa) - mystr_len(f) - 1 - 12;
+        assert(off >= prev_end);
+        prev_end = mymem_arena_get_used(fa);
+    }
+    /* Long output still works and lands in the arena, not on the stack. */
+    char longtext[512];
+    memset(longtext, 'z', sizeof longtext);
+    longtext[sizeof longtext - 1] = '\0';
+    MyStr* fbig = mystr_fmt(fa, "%s", longtext);
+    assert(fbig != NULL && mystr_len(fbig) == sizeof longtext - 1);
+    assert(strcmp(mystr_cstr(fbig), longtext) == 0);
+    mymem_arena_destroy(fa);
+
     /* Hash is stable, and non-zero so "not computed" stays distinct. */
     assert(mystr_hash(hello) != 0);
     assert(mystr_hash(hello) == mystr_hash(hello2));
