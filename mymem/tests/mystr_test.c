@@ -54,6 +54,22 @@ int mystr_test_main(void) {
     assert(empty != NULL && mystr_len(empty) == 0);
     assert(strcmp(mystr_cstr(empty), "") == 0);
 
+    /* A source with no NUL and no slack must not be read past its n bytes.
+     * The 8-byte copy path only runs at exactly len == 8, so these shorter
+     * buffers stay inside what the caller promised. */
+    char exact3[3] = {'x', 'y', 'z'};
+    MyStr* e3 = mystr_new_n(a, exact3, sizeof exact3);
+    assert(e3 != NULL && mystr_len(e3) == 3);
+    assert(memcmp(mystr_cstr(e3), "xyz", 3) == 0);
+    char exact8[8] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
+    MyStr* e8 = mystr_new_n(a, exact8, sizeof exact8);
+    assert(e8 != NULL && mystr_len(e8) == 8);
+    assert(memcmp(mystr_cstr(e8), "abcdefgh", 8) == 0);
+    char exact9[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    MyStr* e9 = mystr_new_n(a, exact9, sizeof exact9);
+    assert(e9 != NULL && mystr_len(e9) == 9);
+    assert(memcmp(mystr_cstr(e9), "123456789", 9) == 0);
+
     /* Formatting. */
     MyStr* made = mystr_fmt(a, "%s-%03d", "item", 7);
     assert(made != NULL && strcmp(mystr_cstr(made), "item-007") == 0);
