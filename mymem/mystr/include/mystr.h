@@ -23,12 +23,21 @@ typedef struct MyStrBuilder MyStrBuilder;
 // after len are private - write them only through this API, never directly,
 // and do not depend on their order (it is the save/load format). Reading
 // len and bytes is stable and is what the inline accessors use.
+// MSVC in C++ mode has no flexible array member and warns C4200 at /W4; the
+// declaration is valid C99, and C++ compiles it as the same trailing array.
+#if defined(_MSC_VER) && defined(__cplusplus)
+#pragma warning(push)
+#pragma warning(disable : 4200) /* nonstandard extension: zero-sized array */
+#endif
 struct MyStr {
     u32 len;
     u32 hash;     // 0 until computed; a real hash is never 0
     u32 arena;    // mymem_arena_id of the arena holding it
     char bytes[]; // len bytes, then a NUL
 };
+#if defined(_MSC_VER) && defined(__cplusplus)
+#pragma warning(pop)
+#endif
 
 // --- Strings -----------------------------------------------------------------
 

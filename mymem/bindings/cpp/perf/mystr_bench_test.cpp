@@ -39,7 +39,11 @@
 // windows.h must come first: mmsystem.h uses its types without including it.
 #include <windows.h>
 #include <mmsystem.h> // timeBeginPeriod
+// MSVC auto-links the import library from this pragma; MinGW needs an
+// explicit -lwinmm on the link line instead, so the pragma is MSVC-only.
+#if defined(_MSC_VER)
 #pragma comment(lib, "winmm.lib")
+#endif
 #define BENCH_FILENO _fileno
 #define BENCH_SYNC _commit
 #else

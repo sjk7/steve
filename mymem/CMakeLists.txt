@@ -126,7 +126,10 @@ endif()
 # about 8%). It is off for sanitizer builds: LTO and -fsanitize address are a
 # poor pair, and a sanitizer build is for finding bugs, not for timing.
 option(MYMEM_LTO "Enable link-time optimisation" ON)
-if(MYMEM_LTO AND NOT MYMEM_SANITIZE)
+# Also off for Debug: its whole point is to step through unoptimised code, and
+# an LTO link both defeats that and leaves behind -flto objects that a later
+# non-LTO link then complains it cannot read ("unable to open /tmp/lto.o").
+if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(MYMEM_LTO_ACTIVE ON)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(mymem PUBLIC -flto)
