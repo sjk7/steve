@@ -55,12 +55,17 @@ struct MySlice {
 #if defined(__GNUC__) || defined(__clang__)
 #define MYMEM_COLD __attribute__((cold, noinline))
 #define MYMEM_NOINLINE __attribute__((noinline))
+// Write the definition into every caller that can see it. For the hottest
+// calls, where the call itself (not the work) is most of the cost.
+#define MYMEM_ALWAYS_INLINE __attribute__((always_inline)) inline
 #elif defined(_MSC_VER)
 #define MYMEM_COLD __declspec(noinline)
 #define MYMEM_NOINLINE __declspec(noinline)
+#define MYMEM_ALWAYS_INLINE __forceinline
 #else
 #define MYMEM_COLD
 #define MYMEM_NOINLINE
+#define MYMEM_ALWAYS_INLINE inline
 #endif
 
 // The largest size anything in mymem can be: arenas, pushes, writes, reads

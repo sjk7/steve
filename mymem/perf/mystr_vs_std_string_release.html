@@ -20,7 +20,7 @@ li{margin:.3em 0}
 .when{background:#1b2430;border-left:4px solid #4a86e8;color:#bcd4f5;
       padding:.55em .85em;margin:.6em 0 1.1em;border-radius:0 4px 4px 0}
 </style></head><body><h1>mystr vs std::string — release</h1>
-<p class="when"><strong>Generated 2026-12-07 05:42:15 GMT to 2026-12-07 05:44:00 GMT on Darwin arm64: 30 runs, median of 5 per configuration.</strong></p>
+<p class="when"><strong>Generated 2026-12-07 06:08:33 GMT to 2026-12-07 06:10:40 GMT on Darwin arm64: 30 runs, median of 5 per configuration.</strong></p>
 <p>50,000 calls per operation, best of 5 timed runs after 4 warm-ups, in each of 5 process runs per configuration; the table shows the median. Times in parentheses for clang, mystr/std.</p>
 <p><strong>The number is the speedup ratio.</strong> <code>2.00x</code> means the winner took half the time. <code>tie</code> is under 3%. A <code>~</code> marks a ratio whose two sides moved more than 15% between runs, so treat the direction as indicative and the size as not. MSVC and MinGW run under Wine: compare the ratio down a column, never raw ns across columns.</p>
 <p><code>write file</code> is reported <code>unstable</code>, not measured: the same binary varied up to 4x between runs. That is the filesystem, not either library.</p>
@@ -29,48 +29,52 @@ li{margin:.3em 0}
 <li><code>new</code> and <code>push_str</code> keep every string alive on <strong>both</strong> sides. A <code>std::string</code> made and destroyed per iteration allocates nothing at all at 8 bytes, so comparing it against an arena retaining 20,000 strings read as a 7x loss that was not one.</li>
 <li><code>concat</code> formats on both sides. The mystr side has no concat primitive - <code>mystr_fmt</code> is <code>vsnprintf</code> - so pairing it with <code>&quot;item &quot; + to_string(...)</code> compared formatting against concatenation.</li>
 <li><code>sort</code> has two rows: <code>qsort</code>, which is what a C caller has, and <code>std::sort</code> with <code>mystr_cmp</code> on both sides, which isolates the strings from qsort&#x27;s function-pointer indirection.</li>
-<li><code>read file</code> clears one arena between reads instead of making and destroying it per call. A fresh <code>mmap</code> hands back pages that have never been touched, so every byte <code>fread</code> writes faults; <code>malloc</code> recycles a 1 MiB block that stays faulted in, so the old row compared the one faulting path against one that does not and lost 2.3x to that alone.</li>
+<li><code>read file</code> clears one arena between reads instead of making and destroying it per call. A fresh <code>mmap</code> hands back pages never touched, so every byte <code>fread</code> writes faults; <code>malloc</code> recycles a 1 MiB block that stays faulted in, so the old row compared a faulting path against one that does not and lost 2.3x to that alone.</li>
 </ul>
-<p>Remaining losses are the 8-byte SSO rows: a <code>std::string</code> of 8 bytes copies into its own inline buffer and never allocates, so <code>new</code> costs it ~2 ns while any arena must do bookkeeping. At 64 bytes, where both sides allocate, <code>new</code> and <code>push_str</code> are wins.</p>
+<p>Two API notes, both from measuring rather than guessing:</p>
+<ul>
+<li><code>mystr_new_exact</code> stores <code>n</code> bytes without scanning them for a NUL. Use it when the length is already the whole string (a <code>std::string</code>&#x27;s size, a slice just measured). It is what makes <code>new</code> competitive at 8 bytes: the scan it skips was 2.05 ns of a 3.95 ns call.</li>
+<li>The builder&#x27;s <code>add</code> is still an out-of-line call. Inlining it measured 3.57 -&gt; 2.69 ns per append, but it needs <code>MyStrBuilder</code> (and, for the copy, <code>MyArena</code>) published in the public headers, which is an ABI change. Left alone deliberately; the 8-byte builder rows are the cost of that.</li>
+</ul>
 <h2>8-byte pieces (SSO)</h2>
 <table>
 <tr><th>operation</th><th>clang C++11</th><th>clang C++20</th><th>MSVC C++11</th><th>MSVC C++20</th><th>MinGW C++11</th><th>MinGW C++20</th></tr>
-<tr><td>builder vs <code>+=</code></td><td>tie~</td><td>std 1.25x~ (4.5/3.6)</td><td><strong>mystr</strong> 1.14x~</td><td>std 1.04x~</td><td><strong>mystr</strong> 1.30x~</td><td><strong>mystr</strong> 1.28x</td></tr>
-<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>tie~</td><td>std 1.25x~ (4.0/3.2)</td><td>std 1.03x~</td><td>std 1.33x~</td><td><strong>mystr</strong> 1.17x~</td><td><strong>mystr</strong> 1.25x</td></tr>
-<tr><td>new vs <code>std::string</code></td><td>std 2.70x~ (5.4/2.0)</td><td>std 2.45x~ (4.9/2.0)</td><td>std 1.22x~</td><td>std 1.35x~</td><td>tie</td><td>std 1.09x</td></tr>
-<tr><td>push_str vs <code>string()</code></td><td>std 1.20x~ (7.1/5.9)</td><td>std 1.17x~ (7.0/6.0)</td><td>std 1.10x</td><td>std 1.19x~</td><td>std 1.05x~</td><td>std 1.12x~</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.14x~ (76.7/67.3)</td><td>std 1.12x~ (73.8/65.6)</td><td>std 1.47x~</td><td>std 1.42x~</td><td>std 1.82x~</td><td>std 2.04x</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.39x (75.4/31.6)</td><td>n/a</td><td>tie</td><td>n/a</td><td>std 1.08x</td></tr>
-<tr><td>concat vs <code>to_string</code></td><td>std 1.24x (75.6/60.8)</td><td>std 1.21x (73.8/60.8)</td><td>std 1.53x</td><td>std 1.52x</td><td>std 2.23x~</td><td>std 2.30x</td></tr>
-<tr><td>eq vs <code>==</code></td><td><strong>mystr</strong> 1.14x (2.2/2.5)</td><td><strong>mystr</strong> 1.25x (2.0/2.5)</td><td>std 1.31x</td><td>std 1.25x</td><td>std 1.09x</td><td>std 1.07x</td></tr>
-<tr><td>cmp vs <code>compare</code></td><td><strong>mystr</strong> 1.09x (2.3/2.5)</td><td><strong>mystr</strong> 1.09x (2.2/2.4)</td><td>std 1.06x</td><td>std 1.09x</td><td>tie</td><td><strong>mystr</strong> 1.05x</td></tr>
-<tr><td>hash (miss)</td><td>std 1.97x~ (6.7/3.4)</td><td>std 1.94x (6.6/3.4)</td><td>std 1.19x~</td><td>std 1.35x</td><td>std 1.09x~</td><td>std 1.19x</td></tr>
-<tr><td><strong>hash cached (hit)</strong></td><td><strong>mystr</strong> 5.25x~ (0.4/2.1)</td><td><strong>mystr</strong> 5.00x (0.4/2.0)</td><td><strong>mystr</strong> 1.67x</td><td><strong>mystr</strong> 8.14x</td><td>std 1.07x</td><td>std 1.07x</td></tr>
-<tr><td>sort (qsort) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.03x~ (49.8/51.4)</td><td>tie</td><td>std 1.39x~</td><td>std 1.51x~</td><td>std 1.39x~</td><td><strong>mystr</strong> 1.04x~</td></tr>
-<tr><td>sort (std::sort+cmp) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.03x~ (49.6/51.2)</td><td>tie</td><td>std 1.17x</td><td>tie~</td><td><strong>mystr</strong> 1.07x</td><td><strong>mystr</strong> 1.18x</td></tr>
-<tr><td>intern vs <code>std::set</code></td><td>tie~</td><td>tie</td><td>std 1.80x</td><td>std 1.52x</td><td>std 1.33x</td><td>std 1.34x</td></tr>
-<tr><td>read file vs <code>std::string</code></td><td>tie~</td><td><strong>mystr</strong> 1.07x (4.402e+04/4.731e+04)</td><td><strong>mystr</strong> 2.80x</td><td><strong>mystr</strong> 2.79x~</td><td><strong>mystr</strong> 3.05x~</td><td><strong>mystr</strong> 2.91x</td></tr>
+<tr><td>builder vs <code>+=</code></td><td>tie~</td><td>std 1.24x~ (4.6/3.7)</td><td>std 1.07x~</td><td>std 1.20x~</td><td><strong>mystr</strong> 1.16x~</td><td><strong>mystr</strong> 1.22x~</td></tr>
+<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td><strong>mystr</strong> 1.07x~ (4.0/4.3)</td><td>std 1.24x~ (4.1/3.3)</td><td>std 1.19x~</td><td>std 1.60x~</td><td><strong>mystr</strong> 1.28x</td><td><strong>mystr</strong> 1.23x</td></tr>
+<tr><td>new vs <code>std::string</code></td><td>std 2.10x~ (4.2/2.0)</td><td>std 2.45x~ (4.9/2.0)</td><td><strong>mystr</strong> 1.16x</td><td><strong>mystr</strong> 1.08x</td><td><strong>mystr</strong> 1.48x</td><td><strong>mystr</strong> 1.30x</td></tr>
+<tr><td>push_str vs <code>string()</code></td><td><strong>mystr</strong> 1.20x~ (4.9/5.9)</td><td><strong>mystr</strong> 1.18x~ (5.1/6.0)</td><td><strong>mystr</strong> 1.18x</td><td><strong>mystr</strong> 1.19x~</td><td><strong>mystr</strong> 1.36x</td><td><strong>mystr</strong> 1.32x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.12x~ (75.5/67.2)</td><td>std 1.14x~ (76.1/66.7)</td><td>std 1.43x</td><td>std 1.42x</td><td>std 1.97x</td><td>std 2.11x~</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.35x (75.3/32.1)</td><td>n/a</td><td>std 1.06x</td><td>n/a</td><td>std 1.06x</td></tr>
+<tr><td>concat vs <code>to_string</code></td><td>std 1.22x (75.5/62.1)</td><td>std 1.22x (74.2/61.0)</td><td>std 1.52x</td><td>std 1.57x</td><td>std 2.26x</td><td>std 2.30x~</td></tr>
+<tr><td>eq vs <code>==</code></td><td><strong>mystr</strong> 1.25x (2.0/2.5)</td><td><strong>mystr</strong> 1.09x (2.3/2.5)</td><td>std 1.29x</td><td>std 1.29x</td><td>std 1.09x</td><td>std 1.07x~</td></tr>
+<tr><td>cmp vs <code>compare</code></td><td><strong>mystr</strong> 1.14x (2.2/2.5)</td><td><strong>mystr</strong> 1.09x~ (2.2/2.4)</td><td>tie</td><td>std 1.06x</td><td><strong>mystr</strong> 1.05x</td><td><strong>mystr</strong> 1.07x~</td></tr>
+<tr><td>hash (miss)</td><td>std 1.50x (5.1/3.4)</td><td>std 1.53x (5.2/3.4)</td><td><strong>mystr</strong> 1.06x~</td><td>std 1.08x</td><td><strong>mystr</strong> 1.18x~</td><td><strong>mystr</strong> 1.10x~</td></tr>
+<tr><td><strong>hash cached (hit)</strong></td><td><strong>mystr</strong> 5.00x (0.4/2.0)</td><td><strong>mystr</strong> 5.00x (0.4/2.0)</td><td><strong>mystr</strong> 1.67x~</td><td><strong>mystr</strong> 8.10x</td><td>std 1.07x</td><td>std 1.07x</td></tr>
+<tr><td>sort (qsort) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.06x~ (48.6/51.3)</td><td><strong>mystr</strong> 1.04x (48.1/50.2)</td><td>std 1.33x~</td><td>std 1.12x~</td><td><strong>mystr</strong> 1.04x~</td><td><strong>mystr</strong> 1.13x~</td></tr>
+<tr><td>sort (std::sort+cmp) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.06x (48.2/51.1)</td><td><strong>mystr</strong> 1.05x (48.0/50.2)</td><td>std 1.13x</td><td><strong>mystr</strong> 1.05x</td><td><strong>mystr</strong> 1.17x</td><td><strong>mystr</strong> 1.22x</td></tr>
+<tr><td>intern vs <code>std::set</code></td><td>std 1.04x (112.4/108.1)</td><td>tie</td><td>std 1.74x</td><td>std 1.56x</td><td>std 1.46x</td><td>std 1.40x</td></tr>
+<tr><td>read file vs <code>std::string</code></td><td><strong>mystr</strong> 1.04x (4.530e+04/4.728e+04)</td><td><strong>mystr</strong> 1.08x (4.381e+04/4.754e+04)</td><td><strong>mystr</strong> 2.80x</td><td><strong>mystr</strong> 2.91x</td><td><strong>mystr</strong> 2.90x</td><td><strong>mystr</strong> 2.95x</td></tr>
 <tr><td>write file vs <code>std::string</code></td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
 </table>
 <p>Winner over the loser; ns in parentheses for clang, mystr/std.</p>
 <h2>64-byte pieces (non-SSO / heap)</h2>
 <table>
 <tr><th>operation</th><th>clang C++11</th><th>clang C++20</th><th>MSVC C++11</th><th>MSVC C++20</th><th>MinGW C++11</th><th>MinGW C++20</th></tr>
-<tr><td>builder vs <code>+=</code></td><td>std 2.20x~ (15.2/6.9)</td><td>std 2.24x~ (13.2/5.9)</td><td><strong>mystr</strong> 1.25x~</td><td><strong>mystr</strong> 1.19x~</td><td>std 1.04x~</td><td>std 1.12x</td></tr>
-<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>std 2.33x~ (10.7/4.6)</td><td>std 2.52x~ (10.1/4.0)</td><td>std 1.06x~</td><td>std 1.20x</td><td>std 1.15x~</td><td>std 1.22x</td></tr>
-<tr><td>new vs <code>std::string</code></td><td><strong>mystr</strong> 1.95x (12.9/25.1)</td><td><strong>mystr</strong> 1.98x (12.6/25.0)</td><td><strong>mystr</strong> 1.69x~</td><td><strong>mystr</strong> 1.69x~</td><td>std 1.22x</td><td>std 1.23x</td></tr>
-<tr><td>push_str vs <code>string()</code></td><td><strong>mystr</strong> 1.77x~ (16.9/29.9)</td><td><strong>mystr</strong> 1.82x (16.4/29.9)</td><td><strong>mystr</strong> 1.65x~</td><td><strong>mystr</strong> 1.65x~</td><td>std 1.11x</td><td>std 1.13x</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.14x~ (76.6/67.4)</td><td>std 1.12x (73.8/65.9)</td><td>std 1.49x</td><td>std 1.44x~</td><td>std 1.99x</td><td>std 2.09x</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.33x (74.0/31.7)</td><td>n/a</td><td>std 1.03x~</td><td>n/a</td><td>std 1.10x</td></tr>
-<tr><td>concat vs <code>to_string</code></td><td>std 1.24x (75.6/60.9)</td><td>std 1.21x (73.9/61.1)</td><td>std 1.53x</td><td>std 1.54x</td><td>std 2.31x~</td><td>std 2.28x</td></tr>
-<tr><td>eq vs <code>==</code></td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td>std 1.48x</td><td>std 1.39x~</td><td>std 1.09x</td><td>std 1.09x</td></tr>
-<tr><td>cmp vs <code>compare</code></td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td>std 1.31x</td><td>std 1.27x~</td><td>tie</td><td><strong>mystr</strong> 1.05x</td></tr>
-<tr><td>hash (miss)</td><td>tie</td><td>tie</td><td><strong>mystr</strong> 1.96x</td><td><strong>mystr</strong> 1.96x~</td><td>std 1.26x</td><td>std 1.30x</td></tr>
-<tr><td><strong>hash cached (hit)</strong></td><td><strong>mystr</strong> 4.75x (0.8/3.8)</td><td><strong>mystr</strong> 4.75x (0.8/3.8)</td><td><strong>mystr</strong> 18.73x</td><td><strong>mystr</strong> 62.18x~</td><td><strong>mystr</strong> 2.39x~</td><td><strong>mystr</strong> 2.33x</td></tr>
-<tr><td>sort (qsort) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.32x (63.5/84.1)</td><td><strong>mystr</strong> 1.31x (62.2/81.3)</td><td>std 1.21x~</td><td>std 1.24x~</td><td>std 1.30x~</td><td>std 1.27x~</td></tr>
-<tr><td>sort (std::sort+cmp) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.28x (66.1/84.3)</td><td><strong>mystr</strong> 1.26x (66.8/83.9)</td><td>std 1.05x</td><td><strong>mystr</strong> 1.21x~</td><td>std 1.15x</td><td>std 1.20x</td></tr>
-<tr><td>intern vs <code>std::set</code></td><td>std 1.32x (166.8/126.4)</td><td>std 1.28x (162.4/127.2)</td><td>std 1.75x</td><td>std 1.65x~</td><td>std 1.78x</td><td>std 1.75x</td></tr>
-<tr><td>read file vs <code>std::string</code></td><td><strong>mystr</strong> 1.06x~ (4.529e+04/4.790e+04)</td><td><strong>mystr</strong> 1.06x (4.442e+04/4.692e+04)</td><td><strong>mystr</strong> 2.87x~</td><td><strong>mystr</strong> 2.81x</td><td><strong>mystr</strong> 2.87x</td><td><strong>mystr</strong> 2.83x</td></tr>
+<tr><td>builder vs <code>+=</code></td><td>std 2.08x~ (13.5/6.5)</td><td>std 2.24x~ (13.2/5.9)</td><td><strong>mystr</strong> 1.17x</td><td><strong>mystr</strong> 1.18x~</td><td>std 1.09x~</td><td>std 1.12x~</td></tr>
+<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>std 2.24x~ (10.1/4.5)</td><td>std 2.50x~ (10.0/4.0)</td><td>std 1.15x</td><td>std 1.19x</td><td>std 1.16x</td><td>std 1.23x</td></tr>
+<tr><td>new vs <code>std::string</code></td><td><strong>mystr</strong> 2.40x (10.5/25.2)</td><td><strong>mystr</strong> 2.47x~ (10.3/25.4)</td><td><strong>mystr</strong> 2.06x</td><td><strong>mystr</strong> 2.04x</td><td><strong>mystr</strong> 1.82x</td><td><strong>mystr</strong> 1.77x</td></tr>
+<tr><td>push_str vs <code>string()</code></td><td><strong>mystr</strong> 2.23x~ (13.4/29.9)</td><td><strong>mystr</strong> 2.32x (13.0/30.2)</td><td><strong>mystr</strong> 1.87x</td><td><strong>mystr</strong> 1.80x</td><td><strong>mystr</strong> 1.48x</td><td><strong>mystr</strong> 1.47x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.15x (75.3/65.6)</td><td>std 1.11x (74.0/66.7)</td><td>std 1.45x</td><td>std 1.47x</td><td>std 1.89x</td><td>std 2.08x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.32x (74.0/31.9)</td><td>n/a</td><td>std 1.06x~</td><td>n/a</td><td>std 1.08x</td></tr>
+<tr><td>concat vs <code>to_string</code></td><td>std 1.22x (75.5/61.7)</td><td>std 1.21x (74.0/61.0)</td><td>std 1.53x</td><td>std 1.57x</td><td>std 2.24x</td><td>std 2.28x~</td></tr>
+<tr><td>eq vs <code>==</code></td><td><strong>mystr</strong> 1.20x (2.0/2.4)</td><td><strong>mystr</strong> 1.20x (2.0/2.4)</td><td>std 1.45x</td><td>std 1.36x</td><td>tie</td><td>std 1.07x~</td></tr>
+<tr><td>cmp vs <code>compare</code></td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td><strong>mystr</strong> 1.15x (2.0/2.3)</td><td>std 1.31x</td><td>std 1.31x</td><td><strong>mystr</strong> 1.05x</td><td><strong>mystr</strong> 1.07x~</td></tr>
+<tr><td>hash (miss)</td><td><strong>mystr</strong> 1.15x (24.4/28.0)</td><td><strong>mystr</strong> 1.15x (24.3/27.9)</td><td><strong>mystr</strong> 2.38x</td><td><strong>mystr</strong> 2.39x</td><td><strong>mystr</strong> 1.28x</td><td><strong>mystr</strong> 1.26x</td></tr>
+<tr><td><strong>hash cached (hit)</strong></td><td><strong>mystr</strong> 4.88x (0.8/3.9)</td><td><strong>mystr</strong> 4.88x (0.8/3.9)</td><td><strong>mystr</strong> 18.73x</td><td><strong>mystr</strong> 61.91x</td><td><strong>mystr</strong> 2.36x</td><td><strong>mystr</strong> 2.36x</td></tr>
+<tr><td>sort (qsort) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.39x (60.2/83.5)</td><td><strong>mystr</strong> 1.36x (60.0/81.8)</td><td>std 1.11x~</td><td>tie~</td><td>tie~</td><td>tie~</td></tr>
+<tr><td>sort (std::sort+cmp) vs <code>std::sort</code></td><td><strong>mystr</strong> 1.32x (63.6/83.8)</td><td><strong>mystr</strong> 1.27x~ (64.0/81.6)</td><td>tie</td><td><strong>mystr</strong> 1.20x</td><td><strong>mystr</strong> 1.09x~</td><td><strong>mystr</strong> 1.03x</td></tr>
+<tr><td>intern vs <code>std::set</code></td><td>std 1.24x (166.9/134.4)</td><td>std 1.24x (163.5/132.0)</td><td>std 1.70x</td><td>std 1.72x</td><td>std 1.86x</td><td>std 1.80x</td></tr>
+<tr><td>read file vs <code>std::string</code></td><td><strong>mystr</strong> 1.06x (4.456e+04/4.734e+04)</td><td><strong>mystr</strong> 1.06x (4.444e+04/4.701e+04)</td><td><strong>mystr</strong> 2.90x</td><td><strong>mystr</strong> 2.71x</td><td><strong>mystr</strong> 3.07x~</td><td><strong>mystr</strong> 2.53x~</td></tr>
 <tr><td>write file vs <code>std::string</code></td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
 </table>
 <p>Winner over the loser; ns in parentheses for clang, mystr/std.</p></body></html>

@@ -80,7 +80,12 @@ static size_t bounded_len(const char* s, size_t n) {
     return nul != NULL ? (size_t)(nul - s) : n;
 }
 
-MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+// Store `len` bytes that are known to contain no NUL, so nothing is scanned.
+// This is the whole body of new_n; the scan that decides `len` lives in the
+// callers. Measured at 8 bytes: scanning with memchr cost 2.05 ns of a 3.95 ns
+// call, over half of it, because bounded_len has to look for a NUL the caller
+// already knew about.
+static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
 
     // One push, then the bytes and the header written in place. The space is
     // pushed uninitialised and filled below, so the inline fast path (which
@@ -92,7 +97,6 @@ MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
     // len is 3 mod 4, so three strings in four used to leave the top
     // misaligned and every later push paid a padded memset. Rounding costs at
     // most 3 bytes of slack and takes the padding off the hot path.
-    const size_t len = bounded_len(s, n);
     const size_t need = (sizeof(MyStr) + len + 1 + 3) & ~(size_t)3;
     // The size is a multiple of 4 and align is 4, so no padding can be
     // needed: the aligned fast path skips working it out.
@@ -122,16 +126,21 @@ MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
     return out;
 }
 
+MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+
+    return new_exact(arena, s, bounded_len(s, n));
+}
+
+MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
+
+    return new_exact(arena, s, n);
+}
+
 MyStr* mystr_new(MyArena* arena, const char* s) {
 
-    // strlen finds the length; new_n would then run bounded_len over the same
-    // bytes and stop at the same NUL, so the bytes are scanned twice. Passing
-    // len + 1 keeps the NUL inside the bound, so new_n finds it immediately
-    // and does no scanning of its own. The saving is under a nanosecond at
-    // 8 bytes, where memchr is all call overhead - it is done because it is
-    // clearly free, not because it measured.
-    const size_t n = strlen(s);
-    return mystr_new_n(arena, s, n + 1);
+    // strlen already found the length and the NUL, so skip new_n's rescan of
+    // the same bytes and store straight away with the exact length.
+    return new_exact(arena, s, strlen(s));
 }
 
 // A formatted string first tries to fit here (on the stack), so the common
@@ -545,12 +554,17 @@ MyStr* mystr_intern(MyArena* arena, const char* s) {
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena) {
 
-    MyStrBuilder* b = (MyStrBuilder*)mymem_arena_push_zero(
+    // Every field is written here, so the space need not be zeroed first:
+    // push_zero would memset 24 bytes that are then overwritten.
+    MyStrBuilder* b = (MyStrBuilder*)mymem_arena_push(
         arena, sizeof(MyStrBuilder), 1, (u32)MYMEM_ALIGNOF(MyStrBuilder));
     if (b != NULL) {
         b->arena = arena;
         b->start = mymem_arena_get_used(arena);
+        b->len = 0;
         b->failed.success = 1;
+        b->failed.message = "";
+        b->failed.value = 0;
         b->header = MYSTR_NO_RESERVED_HEADER;
         b->reserved = 0;
     }
@@ -618,7 +632,12 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
     return r;
 }
 
-MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+// The append is the hottest call in the library and the compiler does not
+// inline it on its own under LTO - the library has a call per append, which
+// is most of its 3.6 ns against a 0.17 ns floor. always_inline moves the
+// common path into the caller; the failure path stays out of line.
+MYMEM_ALWAYS_INLINE static MyResult
+builder_add_inline(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b != NULL && b->arena != NULL && (b->failed.success != 0)) {
         // b->reserved is the committed room from the bytes' start, so an
@@ -642,6 +661,11 @@ MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
         }
     }
     return builder_add_slow(b);
+}
+
+MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+
+    return builder_add_inline(b, data, n);
 }
 
 MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
