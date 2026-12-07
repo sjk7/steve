@@ -1,44 +1,44 @@
 <html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;max-width:1150px;margin:1.5em auto;padding:0 1em;line-height:1.45;font-size:14px}table{border-collapse:collapse;width:100%;font-size:13px;margin:.8em 0}td,th{border:1px solid #ccc;padding:4px 7px;text-align:left}th{background:#eee;font-weight:600}code{background:#f2f2f2;padding:1px 3px;border-radius:3px;font-size:12px}h1{font-size:22px;border-bottom:2px solid #333;padding-bottom:.25em;margin-bottom:.4em}h2{font-size:16px;margin-top:1.3em}</style></head><body><h1>mystr vs std::string — release</h1>
 <p>50,000 calls per operation, best of 5 after 4 warm-ups. Every column is a CMake build of <code>bindings/cpp/perf/mystr_bench_test.cpp</code> at release.</p>
-<p><code>ns</code> in parentheses for clang (mystr/std). A <code>tie</code> is under 3%. <code>n/a</code> means the row does not exist at that standard (<code>std::format</code> is C++20). MSVC and MinGW run under Wine, so their absolute times are not comparable to clang's native arm64 — compare winner and margin down a column, not raw ns across.</p>
+<p>**The number is the speedup ratio**: <code>2.00x</code> means the winner took half the time. <code>tie</code> is under 3%. <code>n/a</code> means the row does not exist at that standard (<code>std::format</code> is C++20). Times in parentheses for clang, mystr/std. MSVC and MinGW run under Wine, so their absolute times are not comparable to clang's native arm64 — compare the ratio down a column, not raw ns across.</p>
 <p><code>write file</code> is reported <code>unstable</code>, not measured: the same binary varied up to 4x between runs. That is the filesystem, not either library.</p>
 <h2>8-byte pieces (SSO)</h2>
 <table>
 <tr><th>operation</th><th>clang C++11</th><th>clang C++20</th><th>MSVC C++11</th><th>MSVC C++20</th><th>MinGW C++11</th><th>MinGW C++20</th></tr>
-<tr><td>builder vs <code>+=</code></td><td>std 15% (6.1/5.2)</td><td>std 20% (4.5/3.6)</td><td>**mystr 19%**</td><td>std 4%</td><td>**mystr 29%**</td><td>**mystr 20%**</td></tr>
-<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>**mystr 4%** (4.5/4.7)</td><td>std 20% (4.0/3.2)</td><td>tie</td><td>std 17%</td><td>**mystr 34%**</td><td>**mystr 15%**</td></tr>
-<tr><td>new vs <code>std::string</code></td><td>std 86% (7.9/1.1)</td><td>std 85% (6.8/1.0)</td><td>std 90%</td><td>std 90%</td><td>std 71%</td><td>std 81%</td></tr>
-<tr><td>push_str vs <code>string()</code></td><td>std 44% (9.4/5.3)</td><td>std 44% (9.0/5.0)</td><td>std 62%</td><td>std 62%</td><td>std 52%</td><td>std 64%</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 10% (75.4/67.8)</td><td>std 10% (75.1/67.5)</td><td>std 32%</td><td>std 34%</td><td>std 49%</td><td>std 54%</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 58% (73.8/31.2)</td><td>n/a</td><td>std 6%</td><td>n/a</td><td>std 8%</td></tr>
-<tr><td>concat vs <code>to_string</code></td><td>std 42% (74.7/43.6)</td><td>std 82% (74.5/13.7)</td><td>std 70%</td><td>std 71%</td><td>std 66%</td><td>std 82%</td></tr>
-<tr><td>eq vs <code>==</code></td><td>**mystr 12%** (2.2/2.5)</td><td>**mystr 12%** (2.2/2.5)</td><td>std 26%</td><td>std 16%</td><td>std 8%</td><td>std 9%</td></tr>
-<tr><td>cmp vs <code>compare</code></td><td>**mystr 12%** (2.2/2.5)</td><td>**mystr 8%** (2.2/2.4)</td><td>std 8%</td><td>std 5%</td><td>**mystr 22%**</td><td>tie</td></tr>
-<tr><td>hash (miss)</td><td>std 76% (9.7/2.3)</td><td>std 77% (9.9/2.3)</td><td>std 78%</td><td>std 79%</td><td>std 46%</td><td>std 68%</td></tr>
-<tr><td>**hash cached (hit)**</td><td>**mystr 80%** (0.4/2.0)</td><td>**mystr 80%** (0.4/2.0)</td><td>**mystr 54%**</td><td>**mystr 46%**</td><td>**mystr 43%**</td><td>**mystr 45%**</td></tr>
-<tr><td>sort vs <code>std::sort</code></td><td>tie</td><td>tie</td><td>std 29%</td><td>std 18%</td><td>std 16%</td><td>**mystr 4%**</td></tr>
-<tr><td>intern vs <code>std::set</code></td><td>tie</td><td>tie</td><td>std 43%</td><td>std 35%</td><td>std 29%</td><td>std 32%</td></tr>
-<tr><td>read file vs <code>std::string</code></td><td>std 60% (1.156e+05/4.659e+04)</td><td>std 62% (1.240e+05/4.668e+04)</td><td>std 15%</td><td>std 16%</td><td>std 18%</td><td>std 7%</td></tr>
+<tr><td>builder vs <code>+=</code></td><td>std 1.17x (6.1/5.2)</td><td>std 1.25x (4.5/3.6)</td><td>**mystr** 1.23x</td><td>std 1.05x</td><td>**mystr** 1.40x</td><td>**mystr** 1.24x</td></tr>
+<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>**mystr** 1.04x (4.5/4.7)</td><td>std 1.25x (4.0/3.2)</td><td>tie</td><td>std 1.20x</td><td>**mystr** 1.53x</td><td>**mystr** 1.18x</td></tr>
+<tr><td>new vs <code>std::string</code></td><td>std 7.18x (7.9/1.1)</td><td>std 6.80x (6.8/1.0)</td><td>std 9.59x</td><td>std 10.31x</td><td>std 3.45x</td><td>std 5.20x</td></tr>
+<tr><td>push_str vs <code>string()</code></td><td>std 1.77x (9.4/5.3)</td><td>std 1.80x (9.0/5.0)</td><td>std 2.65x</td><td>std 2.65x</td><td>std 2.08x</td><td>std 2.76x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.11x (75.4/67.8)</td><td>std 1.11x (75.1/67.5)</td><td>std 1.47x</td><td>std 1.52x</td><td>std 1.94x</td><td>std 2.16x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.37x (73.8/31.2)</td><td>n/a</td><td>std 1.07x</td><td>n/a</td><td>std 1.09x</td></tr>
+<tr><td>concat vs <code>to_string</code></td><td>std 1.71x (74.7/43.6)</td><td>std 5.44x (74.5/13.7)</td><td>std 3.37x</td><td>std 3.50x</td><td>std 2.94x</td><td>std 5.50x</td></tr>
+<tr><td>eq vs <code>==</code></td><td>**mystr** 1.14x (2.2/2.5)</td><td>**mystr** 1.14x (2.2/2.5)</td><td>std 1.34x</td><td>std 1.18x</td><td>std 1.09x</td><td>std 1.10x</td></tr>
+<tr><td>cmp vs <code>compare</code></td><td>**mystr** 1.14x (2.2/2.5)</td><td>**mystr** 1.09x (2.2/2.4)</td><td>std 1.09x</td><td>std 1.05x</td><td>**mystr** 1.29x</td><td>tie</td></tr>
+<tr><td>hash (miss)</td><td>std 4.22x (9.7/2.3)</td><td>std 4.30x (9.9/2.3)</td><td>std 4.51x</td><td>std 4.67x</td><td>std 1.86x</td><td>std 3.11x</td></tr>
+<tr><td>**hash cached (hit)**</td><td>**mystr** 5.00x (0.4/2.0)</td><td>**mystr** 5.00x (0.4/2.0)</td><td>**mystr** 2.19x</td><td>**mystr** 1.84x</td><td>**mystr** 1.76x</td><td>**mystr** 1.81x</td></tr>
+<tr><td>sort vs <code>std::sort</code></td><td>tie</td><td>tie</td><td>std 1.40x</td><td>std 1.22x</td><td>std 1.20x</td><td>**mystr** 1.04x</td></tr>
+<tr><td>intern vs <code>std::set</code></td><td>tie</td><td>tie</td><td>std 1.76x</td><td>std 1.53x</td><td>std 1.41x</td><td>std 1.46x</td></tr>
+<tr><td>read file vs <code>std::string</code></td><td>std 2.48x (1.156e+05/4.659e+04)</td><td>std 2.66x (1.240e+05/4.668e+04)</td><td>std 1.17x</td><td>std 1.19x</td><td>std 1.22x</td><td>std 1.08x</td></tr>
 <tr><td>write file vs <code>std::string</code></td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
 </table>
 <p>Winner over the loser; ns in parentheses for clang, mystr/std.</p>
 <h2>64-byte pieces (non-SSO / heap)</h2>
 <table>
 <tr><th>operation</th><th>clang C++11</th><th>clang C++20</th><th>MSVC C++11</th><th>MSVC C++20</th><th>MinGW C++11</th><th>MinGW C++20</th></tr>
-<tr><td>builder vs <code>+=</code></td><td>std 60% (16.8/6.8)</td><td>std 60% (14.6/5.8)</td><td>**mystr 19%**</td><td>**mystr 18%**</td><td>std 7%</td><td>std 10%</td></tr>
-<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>std 59% (11.1/4.5)</td><td>std 55% (9.6/4.3)</td><td>std 12%</td><td>std 13%</td><td>std 9%</td><td>std 16%</td></tr>
-<tr><td>new vs <code>std::string</code></td><td>**mystr 48%** (15.0/29.1)</td><td>**mystr 60%** (12.8/32.3)</td><td>**mystr 18%**</td><td>**mystr 14%**</td><td>std 39%</td><td>std 39%</td></tr>
-<tr><td>push_str vs <code>string()</code></td><td>**mystr 51%** (17.3/35.2)</td><td>**mystr 60%** (16.5/41.0)</td><td>**mystr 16%**</td><td>**mystr 17%**</td><td>std 26%</td><td>std 31%</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 9% (74.3/67.3)</td><td>std 10% (73.9/66.2)</td><td>std 30%</td><td>std 32%</td><td>std 49%</td><td>std 54%</td></tr>
-<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 58% (73.7/31.2)</td><td>n/a</td><td>tie</td><td>n/a</td><td>std 6%</td></tr>
-<tr><td>concat vs <code>to_string</code></td><td>std 40% (74.5/44.7)</td><td>std 81% (74.0/13.7)</td><td>std 71%</td><td>std 72%</td><td>std 64%</td><td>std 82%</td></tr>
-<tr><td>eq vs <code>==</code></td><td>**mystr 17%** (2.0/2.4)</td><td>**mystr 13%** (2.0/2.3)</td><td>std 31%</td><td>std 22%</td><td>std 6%</td><td>std 8%</td></tr>
-<tr><td>cmp vs <code>compare</code></td><td>**mystr 17%** (2.0/2.4)</td><td>**mystr 13%** (2.0/2.3)</td><td>std 16%</td><td>std 16%</td><td>tie</td><td>**mystr 5%**</td></tr>
-<tr><td>hash (miss)</td><td>std 47% (58.5/30.8)</td><td>std 42% (58.7/34.1)</td><td>**mystr 21%**</td><td>**mystr 20%**</td><td>std 63%</td><td>std 64%</td></tr>
-<tr><td>**hash cached (hit)**</td><td>**mystr 79%** (0.8/3.9)</td><td>**mystr 79%** (0.8/3.8)</td><td>**mystr 96%**</td><td>**mystr 96%**</td><td>**mystr 78%**</td><td>**mystr 79%**</td></tr>
-<tr><td>sort vs <code>std::sort</code></td><td>**mystr 26%** (62.5/83.9)</td><td>**mystr 32%** (62.4/92.2)</td><td>std 15%</td><td>std 6%</td><td>std 25%</td><td>std 17%</td></tr>
-<tr><td>intern vs <code>std::set</code></td><td>std 48% (257.6/134.3)</td><td>std 49% (256.6/130.5)</td><td>std 60%</td><td>std 59%</td><td>std 61%</td><td>std 59%</td></tr>
-<tr><td>read file vs <code>std::string</code></td><td>std 59% (1.172e+05/4.859e+04)</td><td>std 55% (1.025e+05/4.624e+04)</td><td>std 14%</td><td>std 14%</td><td>std 11%</td><td>std 14%</td></tr>
+<tr><td>builder vs <code>+=</code></td><td>std 2.47x (16.8/6.8)</td><td>std 2.52x (14.6/5.8)</td><td>**mystr** 1.23x</td><td>**mystr** 1.23x</td><td>std 1.07x</td><td>std 1.11x</td></tr>
+<tr><td>builder (reserved) vs <code>+=</code> (reserved)</td><td>std 2.47x (11.1/4.5)</td><td>std 2.23x (9.6/4.3)</td><td>std 1.14x</td><td>std 1.15x</td><td>std 1.10x</td><td>std 1.19x</td></tr>
+<tr><td>new vs <code>std::string</code></td><td>**mystr** 1.94x (15.0/29.1)</td><td>**mystr** 2.52x (12.8/32.3)</td><td>**mystr** 1.22x</td><td>**mystr** 1.16x</td><td>std 1.63x</td><td>std 1.64x</td></tr>
+<tr><td>push_str vs <code>string()</code></td><td>**mystr** 2.03x (17.3/35.2)</td><td>**mystr** 2.48x (16.5/41.0)</td><td>**mystr** 1.19x</td><td>**mystr** 1.21x</td><td>std 1.35x</td><td>std 1.45x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>snprintf</code></td><td>std 1.10x (74.3/67.3)</td><td>std 1.12x (73.9/66.2)</td><td>std 1.42x</td><td>std 1.46x</td><td>std 1.97x</td><td>std 2.15x</td></tr>
+<tr><td>fmt (vsnprintf) vs <code>std::format</code></td><td>n/a</td><td>std 2.36x (73.7/31.2)</td><td>n/a</td><td>tie</td><td>n/a</td><td>std 1.07x</td></tr>
+<tr><td>concat vs <code>to_string</code></td><td>std 1.67x (74.5/44.7)</td><td>std 5.40x (74.0/13.7)</td><td>std 3.40x</td><td>std 3.56x</td><td>std 2.79x</td><td>std 5.41x</td></tr>
+<tr><td>eq vs <code>==</code></td><td>**mystr** 1.20x (2.0/2.4)</td><td>**mystr** 1.15x (2.0/2.3)</td><td>std 1.45x</td><td>std 1.28x</td><td>std 1.07x</td><td>std 1.09x</td></tr>
+<tr><td>cmp vs <code>compare</code></td><td>**mystr** 1.20x (2.0/2.4)</td><td>**mystr** 1.15x (2.0/2.3)</td><td>std 1.19x</td><td>std 1.19x</td><td>tie</td><td>**mystr** 1.05x</td></tr>
+<tr><td>hash (miss)</td><td>std 1.90x (58.5/30.8)</td><td>std 1.72x (58.7/34.1)</td><td>**mystr** 1.27x</td><td>**mystr** 1.25x</td><td>std 2.67x</td><td>std 2.79x</td></tr>
+<tr><td>**hash cached (hit)**</td><td>**mystr** 4.88x (0.8/3.9)</td><td>**mystr** 4.75x (0.8/3.8)</td><td>**mystr** 26.00x</td><td>**mystr** 25.69x</td><td>**mystr** 4.59x</td><td>**mystr** 4.81x</td></tr>
+<tr><td>sort vs <code>std::sort</code></td><td>**mystr** 1.34x (62.5/83.9)</td><td>**mystr** 1.48x (62.4/92.2)</td><td>std 1.18x</td><td>std 1.07x</td><td>std 1.33x</td><td>std 1.20x</td></tr>
+<tr><td>intern vs <code>std::set</code></td><td>std 1.92x (257.6/134.3)</td><td>std 1.97x (256.6/130.5)</td><td>std 2.49x</td><td>std 2.45x</td><td>std 2.58x</td><td>std 2.44x</td></tr>
+<tr><td>read file vs <code>std::string</code></td><td>std 2.41x (1.172e+05/4.859e+04)</td><td>std 2.22x (1.025e+05/4.624e+04)</td><td>std 1.16x</td><td>std 1.16x</td><td>std 1.12x</td><td>std 1.17x</td></tr>
 <tr><td>write file vs <code>std::string</code></td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
 </table>
 <p>Winner over the loser; ns in parentheses for clang, mystr/std.</p></body></html>
