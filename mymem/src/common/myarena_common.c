@@ -138,6 +138,19 @@ static MYMEM_COLD MyResult fail(int err, const char* fmt, ...) {
     return result;
 }
 
+// fail() for the other libraries built on the arena (mystr): the same
+// thread-local message buffer, so mymem_last_error returns it too.
+MYMEM_COLD MyResult mymem_fail(const char* fmt, ...) {
+
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(last_error_message, sizeof(last_error_message), fmt, args);
+    va_end(args);
+    const MyResult result = {0, last_error_message, 0};
+    return result;
+}
+
 // "N" followed by `one` or `many` (" byte" / " bytes"), exact for any u64:
 // MSVC's older C runtimes lack %llu, and going through a double would round
 // sizes past 2^53. `buf` must hold at least TEXT_MAX chars. Returns buf, for

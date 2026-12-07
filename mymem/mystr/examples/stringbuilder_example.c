@@ -42,7 +42,9 @@ static void build_report(MyArena* arena) {
 static void build_from_slice(MyArena* arena) {
 
     MyStr* source = mystr_new(arena, "prefix-middle-suffix");
-    const u32 at = (u32)mystr_offset_of(arena, source).value;
+    /* The offset is the string's header; its bytes start after it. */
+    const u32 at = (u32)mystr_offset_of(arena, source).value +
+                   (u32)sizeof(MyStr);
     MySlice* middle = mymem_slice_at(arena, at + 7, 6); /* "middle" */
 
     MyStrBuilder* b = mystr_builder_begin(arena);

@@ -87,6 +87,10 @@ struct MySlice {
 // Size arithmetic (src/common/myarena_bounds.c). Pure functions, so they
 // can be tested with any values. None of them can overflow or truncate.
 
+// Set this thread's failure message (printf-style) and return a failed
+// MyResult pointing at it, as the arena's own failures do. For mystr.
+MyResult mymem_fail(const char* fmt, ...);
+
 // Do `size` bytes at `offset` lie within the first `used` bytes?
 int mymem_range_ok(u32 used, u64 offset, u64 size);
 // Do `size` more bytes fit after `used`, within `capacity`?
