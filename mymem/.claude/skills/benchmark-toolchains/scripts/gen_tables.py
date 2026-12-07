@@ -94,6 +94,30 @@ def cell(value, cut, op):
     return body
 
 
+def stamps(dirs):
+    """The run headers bench.sh writes, so a table carries its own provenance."""
+    seen = []
+    for d in dirs:
+        for f in sorted(glob.glob(f"{d}/*.txt")):
+            with open(f) as fh:
+                head = [next(fh, "").rstrip() for _ in range(2)]
+            line = head[0].lstrip("# ").strip()
+            if line and line not in seen:
+                seen.append(line)
+    return seen
+
+
+def _machine(dirs):
+    for d in dirs:
+        for f in sorted(glob.glob(f"{d}/*.txt")):
+            with open(f) as fh:
+                fh.readline()
+                second = fh.readline().lstrip("# ").strip()
+            if second:
+                return second
+    return "unknown machine"
+
+
 def main(dirs):
     data = {}
     for cut, std in CONFIGS:
@@ -111,6 +135,18 @@ def main(dirs):
                     statistics.median(v[1] for v in vals),
                 )
         data[(cut, std)] = merged
+
+    when = stamps(dirs)
+    if when:
+        # Every bench.sh header is "YYYY-MM-DD HH:MM:SS ZONE  cut  cut C++NN"
+        # on one line and the machine on the next; take the date from the
+        # first and the machine from its own header.
+        dates = sorted(w.split()[0] for w in when)
+        machines = sorted({w[3] for w in when if len(w) > 3})
+        machine = _machine(dirs)
+        print(f"<!-- {len(when)} configurations, {dates[0]} to {dates[-1]} -->")
+        print(f"Generated {dates[-1]} on {machine} ({len(when)} configurations).")
+        print()
 
     for section, label in [
         ("sso", "## 8-byte pieces (SSO)"),
