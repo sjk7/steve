@@ -526,11 +526,6 @@ std::uint64_t hash_hit_std(long n) {
 
 // --- Sort: ordering many strings (the reason cmp exists) --------------------
 
-static int mystr_cmp_qsort(const void* pa, const void* pb) {
-
-    return mystr_cmp(*(const MyStr* const*)pa, *(const MyStr* const*)pb);
-}
-
 std::uint64_t sort_mystr(long n) {
 
     // Build this side's own copies, then sort them: the same two steps std
