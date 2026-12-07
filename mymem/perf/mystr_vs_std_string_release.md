@@ -1,6 +1,6 @@
 # mystr vs std::string — release
 
-**Generated 2026-12-07 on Darwin arm64: 30 runs, median of 5 per configuration.**
+**Generated 2026-12-07 05:31:52 GMT to 2026-12-07 05:33:23 GMT on Darwin arm64: 30 runs, median of 5 per configuration.**
 
 50,000 calls per operation, best of 5 timed runs after 4 warm-ups, in each of
 5 process runs per configuration; the table shows the median. Times in
