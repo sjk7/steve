@@ -2,17 +2,19 @@
 # - Platform code always uses its own build, whatever preset is selected:
 #   src/posix -> build/debug (macOS), src/win32 -> build/msvc-wine-debug (MSVC).
 #   Both presets must have been configured once.
-# - Everything else follows the selected preset: CMake Tools copies its
-#   compile_commands.json to build/ (cmake.copyCompileCommands).
-CompileFlags:
-  CompilationDatabase: build
----
-If:
-  PathMatch: src/posix/.*
+# - Everything else uses the debug preset's database too. The copy CMake
+#   Tools makes to build/ (cmake.copyCompileCommands) goes stale as soon as
+#   a new file or target is added, which shows up as bogus errors in the
+#   editor, so not using it is deliberate.
 CompileFlags:
   CompilationDatabase: build/debug
 ---
 If:
+  PathMatch: src/posix/.*
+CompileFlags:
+  CompilationDatabase: build/debug/debug
+---
+If:
   PathMatch: src/win32/.*
 CompileFlags:
-  CompilationDatabase: build/msvc-wine-debug
+  CompilationDatabase: build/debug/msvc-wine-debug
