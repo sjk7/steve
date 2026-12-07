@@ -99,6 +99,21 @@ int mystr_test_main(void) {
     assert(rbuilt != NULL);
     assert(strcmp(mystr_cstr(rbuilt), "abcdefgh") == 0);
 
+    /* A reservation is a capacity hint, not a limit: adding past it falls
+     * back to the checked write and the builder still builds the string. That
+     * is what makes the unchecked reserve path safe to take. */
+    MyArena* small = mymem_arena_create(256);
+    assert(small != NULL);
+    MyStrBuilder* ob = mystr_builder_begin(small);
+    assert(ob != NULL);
+    assert(mystr_builder_reserve(ob, 4).success);
+    assert(mystr_builder_add(ob, "abcd", 4).success);
+    assert(mystr_builder_add(ob, "ef", 2).success); /* past the reservation */
+    MyStr* obuilt = mystr_builder_end(ob);
+    assert(obuilt != NULL);
+    assert(strcmp(mystr_cstr(obuilt), "abcdef") == 0);
+    mymem_arena_destroy(small);
+
     /* A reservation past the arena's room fails and marks the builder failed;
      * the builder reports that and ends as NULL. */
     MyArena* tiny = mymem_arena_create(256);
