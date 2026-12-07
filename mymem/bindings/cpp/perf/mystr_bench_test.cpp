@@ -1,0 +1,828 @@
+// mystr_bench_test.cpp - Wall-clock timing of mystr against std::string.
+//
+//   mystr_bench_test          time every operation (default: 50,000 calls)
+//   mystr_bench_test 200000   time every operation with 200,000 calls
+//   mystr_bench_test --quick  time every operation with 25,000 calls
+//   mystr_bench_test --checks check that both sides make the same bytes,
+//                             then exit (no timing)
+//
+// Each operation is timed in the same file, the same way, back to back:
+//
+//   mystr - the string function, on a fresh MyArena made and destroyed
+//           between the clock readings, as the std side's container is made
+//           and freed. Work is bump allocation; reserving an arena costs
+//           address space, not memory.
+//   std   - the std::string equivalent, using C++11-sized extras (push_back
+//           and += take a char; no reserve or std::string(n, '\0'), which
+//           newer standards added), so the same source builds under MSVC's
+//           default /std:c++14 and clang's C++11. std::string on its own
+//           does not free in a loop, so each recurrence frees what it just
+//           made, as a program would.
+//
+// This is a test, so it exits non-zero if the two sides disagree (--checks)
+// or if a timed call finished without doing its work. Timing uses
+// QueryPerformanceCounter on Windows (MSVC) and steady_clock elsewhere
+// (clang on macOS). Absolute times, and so the ratios, depend on the
+// machine, the std::string implementation, and the optimiser level: run it
+// in a Release build for figures worth comparing.
+
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+// fopen/fread, as the library itself uses them (see CMakeLists).
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
+#include "mystr.h"
+
+#include <algorithm>
+#if defined(_WIN32)
+#include <io.h>
+#define BENCH_FILENO _fileno
+#define BENCH_SYNC _commit
+#else
+#include <unistd.h>
+#define BENCH_FILENO fileno
+#define BENCH_SYNC fsync
+#endif
+// std::format needs C++20. MSVC keeps __cplusplus at 199711 unless
+// /Zc:__cplusplus, so check _MSVC_LANG too.
+#if defined(_MSVC_LANG)
+#define MYSTR_BENCH_CPLUSPLUS _MSVC_LANG
+#else
+#define MYSTR_BENCH_CPLUSPLUS __cplusplus
+#endif
+#if MYSTR_BENCH_CPLUSPLUS >= 202002L && defined(__has_include)
+#if __has_include(<format>)
+#include <format>
+#define HAVE_STD_FORMAT 1
+#endif
+#endif
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+#if defined(_MSC_VER)
+#include <crtdbg.h>
+#include <windows.h>
+#endif
+
+namespace {
+
+// --- Timing ------------------------------------------------------------------
+
+int64_t now_ns() {
+
+#if defined(_MSC_VER)
+    LARGE_INTEGER t;
+    LARGE_INTEGER f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    const long double ns = (long double)t.QuadPart * 1e9L /
+                           (long double)f.QuadPart;
+    return (int64_t)(ns > 0 ? ns : 0);
+#else
+    return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+#endif
+}
+
+std::uint64_t g_sink =
+    0; // the sum of all the work, so nothing is optimised away
+
+// Time one call of `fn` (which does `n` units of work) and return nanoseconds
+// per unit. Runs it once untimed to warm caches and branch predictors, then
+// takes the best of `tries` timed runs, so a scheduler hiccup or a slow page
+// fault on one run does not skew the figure.
+template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
+
+    const long units = n > 0 ? n : 1;
+    g_sink += fn(); // warm up, result consumed
+    double runs[32];
+    if (tries > 32) {
+        tries = 32;
+    }
+    for (int t = 0; t < tries; ++t) {
+        const int64_t t0 = now_ns();
+        g_sink += fn();
+        const int64_t t1 = now_ns();
+        runs[t] = (double)(t1 - t0);
+    }
+    // Median, not minimum: for I/O a fast run just means the data stayed in
+    // the OS cache, and picking it would understate the real cost.
+    for (int a = 1; a < tries; ++a) {
+        const double v = runs[a];
+        int b = a - 1;
+        while (b >= 0 && runs[b] > v) {
+            runs[b + 1] = runs[b];
+            --b;
+        }
+        runs[b + 1] = v;
+    }
+    const double pick = runs[tries / 2];
+    return pick / (double)units;
+}
+
+// --- The work each side does -------------------------------------------------
+
+// The pieces: short words, at most "item 999;" long, so a std::string grows
+// past its small-string buffer either way. Each timed call makes and frees
+// these on both sides, so only the operation differs.
+
+static const long kPieceMax = 1000;
+
+// How many bytes each piece is. Set per row: a small value (SSO-sized on every
+// stdlib: 15 chars or fewer) and a large value (beyond every stdlib's
+// small-string buffer) let the same operation be compared for strings that
+// std::string keeps in place versus strings it heap-allocates.
+static long g_piece_size = 8;
+
+// The text of piece `i`: a distinct prefix, then filler to exactly
+// g_piece_size bytes. Distinct per i so eq/cmp/sort have real work, and the
+// same length on both sides so the copy cost is comparable.
+void piece_text(long i, char out[], std::string* text) {
+
+    std::snprintf(out, 16, "k%ld:", i % kPieceMax);
+    const std::size_t prefix = std::strlen(out);
+    const std::size_t total = g_piece_size > 0 ? (std::size_t)g_piece_size : 1;
+    text->assign(out);
+    if (total > prefix) {
+        text->append(total - prefix, 'x');
+    } else {
+        text->resize(total);
+    }
+}
+
+// The pieces, made once, before any timing. Every operation below reads these
+// instead of rebuilding text with snprintf inside the timed loop: otherwise
+// both sides pay the same formatting cost and it hides the difference the
+// benchmark is meant to show. (fmt vs to_string is the exception: there the
+// formatting *is* the operation, so it builds its own input.)
+static std::vector<std::string> g_pieces;
+
+MyArena* start_arena(std::size_t bytes); // defined below
+std::size_t bytes_for(long n);           // defined below
+
+// The same pieces as mystr strings, in one arena that lives for the whole
+// run, so the pairs operations (eq, cmp, hash, sort) read prebuilt strings on
+// both sides instead of one side building them in the timed loop.
+static MyArena* g_input_arena = NULL;
+static std::vector<const MyStr*> g_mystrs;
+
+// Arena bytes for `n` strings of the current piece size: a MyStr header, the
+// bytes, a NUL, and alignment slack each.
+std::size_t bytes_for(long n) {
+
+    return (std::size_t)n *
+           ((std::size_t)(g_piece_size > 0 ? g_piece_size : 1) + 40);
+}
+
+void fill_pieces(long n) {
+
+    g_pieces.clear();
+    g_pieces.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        char out[16];
+        std::string text;
+        piece_text(i, out, &text);
+        g_pieces.push_back(text);
+    }
+}
+
+void fill_mystrs(long n) {
+
+    g_input_arena = start_arena(bytes_for(n));
+    g_mystrs.clear();
+    g_mystrs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        const MyStr* s = mystr_new_n(g_input_arena, text.data(), text.size());
+        (void)mystr_hash(s); // fill the cache, so the "cached" row is a hit
+        g_mystrs.push_back(s);
+    }
+}
+
+// Never 0, so a call that ran cannot be mistaken for one that did nothing.
+uint64_t sum_of(const MyStr* s) {
+
+    return s == NULL ? 1 : (std::uint64_t)mystr_len(s) + mystr_hash(s);
+}
+
+// The arena is made between the clock readings, as the std side's container
+// is, so nothing but the operation is timed. For the pairs operations the
+// arena must outlive the strings, which point into it.
+
+// Fresh arena with room for `bytes` (plus a little for alignment). A refused
+// arena would otherwise be dereferenced by the library, so stop clearly.
+MyArena* start_arena(std::size_t bytes) {
+
+    MyArena* a = mymem_arena_create(bytes + 64);
+    if (a == NULL) {
+        std::fprintf(
+            stderr, "mystr_bench_test: %s\n", mymem_last_error().message);
+        std::exit(2);
+    }
+    return a;
+}
+
+// --- Builders: many small pieces in a row, vs += ----------------------------
+
+std::uint64_t appends_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n) +
+                             (std::size_t)n * 4); // builder destination
+    MyStrBuilder* b = mystr_builder_begin(a);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        mystr_builder_add(b, text.data(), text.size());
+    }
+    const uint64_t sum = sum_of(mystr_builder_end(b));
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t appends_std(long n) {
+
+    std::string s;
+    for (long i = 0; i < n; ++i) {
+        s += g_pieces[(std::size_t)i];
+    }
+    return (std::uint64_t)s.size(); // s is freed here
+}
+
+// --- New: from known bytes, vs a constructed std::string ---------------------
+
+std::uint64_t news_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n)); // header + bytes + pad
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        sum += sum_of(mystr_new_n(a, text.data(), text.size()));
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t news_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string s(g_pieces[(std::size_t)i]);
+        // Touch the bytes so the construction cannot be optimised away and
+        // compared against mystr_new_n, whose result is written to memory.
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+
+// --- Fmt: printf-style, vs to_string ----------------------------------------
+
+std::uint64_t fmt_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n));
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_fmt(a, "item %ld;", i % kPieceMax));
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t fmt_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string s = "item " + std::to_string(i % kPieceMax) + ";";
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+
+// The printf-for-printf comparison: mystr_fmt uses vsnprintf, so std must too,
+// not string concatenation (that is the fmt_std row above, an idiomatic-std
+// comparison, not the same operation). Buffers are sized past the longest
+// possible output so snprintf returns the true length.
+std::uint64_t snprintf_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        char buf[32];
+        const int len = std::snprintf(
+            buf, sizeof buf, "item %ld;", (long)(i % kPieceMax));
+        const std::string s(buf, (std::size_t)len);
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+
+// C++20 std::format: the modern replacement for printf-style formatting.
+// Present only when the toolchain ships <format> (all three here do at C++20);
+// the row is skipped otherwise.
+#ifdef HAVE_STD_FORMAT
+std::uint64_t format_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string s = std::format("item {};", i % kPieceMax);
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+#endif
+
+// --- Eq: equality of neighbors, vs == ---------------------------------------
+
+// Neighbors are unequal, so the result is always positive (unlike `==`,
+// whose 0 for "not equal" would look like a call that did nothing).
+std::uint64_t eq_pairs(const MyStr** strs, long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        // No NULL test: the std side does none either (prev is always a
+        // valid string), so neither side is charged for a check the other
+        // skips.
+        sum += 1 + (std::uint64_t)mystr_eq(strs[i - 1], strs[i]);
+    }
+    return sum;
+}
+
+std::uint64_t eq_mystr(long n) { return eq_pairs(g_mystrs.data(), n); }
+
+std::uint64_t eq_std(long n) {
+
+    // Same shape as eq_pairs: start at 1, no per-iteration `if (i > 0)`.
+    std::uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += 1 + (std::uint64_t)(g_pieces[(std::size_t)i - 1] ==
+                                   g_pieces[(std::size_t)i]);
+    }
+    return sum;
+}
+
+// --- Cmp: ordering of neighbors, vs compare ---------------------------------
+
+std::uint64_t cmp_pairs(const MyStr** strs, long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += (std::uint64_t)(mystr_cmp(strs[i - 1], strs[i]) < 0);
+    }
+    return sum;
+}
+
+std::uint64_t cmp_mystr(long n) { return cmp_pairs(g_mystrs.data(), n); }
+
+std::uint64_t cmp_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += (std::uint64_t)(g_pieces[(std::size_t)i - 1].compare(
+                                   g_pieces[(std::size_t)i]) < 0);
+    }
+    return sum;
+}
+
+// --- Hash: the one cached computation, a miss vs std::hash ------------------
+//
+// Both sides make each string and then hash it, so even the miss includes
+// the cost of making what is hashed; the difference is the hash itself.
+
+std::uint64_t hash_mystr(long n) {
+
+    // Make each string fresh, then hash it: hash starts at 0, so this is a
+    // true miss (compute from the bytes), which is what std::hash always
+    // does. Reusing g_mystrs would let the first run's cache make the rest
+    // hits.
+    MyArena* a = start_arena(bytes_for(n));
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        sum += mystr_hash(mystr_new_n(a, text.data(), text.size()));
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t hash_std(long n) {
+
+    std::hash<std::string> hasher;
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string s(g_pieces[(std::size_t)i]); // make, as mystr does
+        sum += (std::uint64_t)hasher(s);
+    }
+    return sum;
+}
+
+// --- Intern: insert each, then look each up (vs std::set) -------------------
+//
+// The fair comparison for interning is std::set: insert every string, then
+// find every string. A linear one-of-each scan would be O(n^2) and a straw
+// man, so it is not measured.
+
+std::uint64_t intern_multi_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n) * 3); // + intern table
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        mystr_intern_n(a, text.data(), text.size());
+    }
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        sum += sum_of(mystr_intern_n(a, text.data(), text.size())); // lookup
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t intern_multi_std(long n) {
+
+    std::set<std::string> seen;
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        seen.insert(g_pieces[(std::size_t)i]);
+    }
+    for (long i = 0; i < n; ++i) {
+        sum += (std::uint64_t)seen.count(g_pieces[(std::size_t)i]);
+    }
+    return sum;
+}
+
+// --- Hash, cache hit: mystr's memoized hash vs std::hash recomputed ---------
+//
+// Both sides hash `n` strings a second time. mystr computes each hash once and
+// keeps it, so the repeat is a load; std::hash has no cache and recomputes.
+// The strings are made before the clock starts, on both sides, so only the
+// repeat hash is timed.
+
+std::uint64_t hash_hit_mystr(long n) {
+
+    // A second hash of the same strings: the repeat is a cached load.
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += mystr_hash(g_mystrs[(std::size_t)i]); // cache filled below
+    }
+    return sum;
+}
+
+std::uint64_t hash_hit_std(long n) {
+
+    // Only the repeat hash is timed: std::hash has no cache, so it recomputes
+    // from the prebuilt strings (as it did on the first pass).
+    std::hash<std::string> hasher;
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += (std::uint64_t)hasher(g_pieces[(std::size_t)i]);
+    }
+    return sum;
+}
+
+// --- Sort: ordering many strings (the reason cmp exists) --------------------
+
+static int mystr_cmp_qsort(const void* pa, const void* pb) {
+
+    return mystr_cmp(*(const MyStr* const*)pa, *(const MyStr* const*)pb);
+}
+
+std::uint64_t sort_mystr(long n) {
+
+    // Build this side's own copies, then sort them: the same two steps std
+    // takes (copy the strings into a vector, then sort). Sorting the shared
+    // g_mystrs pointers instead would skip the copy std pays.
+    MyArena* a = start_arena(bytes_for(n));
+    std::vector<const MyStr*> strs;
+    strs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        strs.push_back(mystr_new_n(a, text.data(), text.size()));
+    }
+    qsort(strs.data(), (std::size_t)n, sizeof(MyStr*), mystr_cmp_qsort);
+    const std::uint64_t sum = mystr_len(strs[0]) + (std::uint64_t)n;
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t sort_std(long n) {
+
+    std::vector<std::string> strs;
+    strs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        strs.push_back(g_pieces[(std::size_t)i]);
+    }
+    std::sort(strs.begin(), strs.end());
+    return (std::uint64_t)strs.front().size() + (std::uint64_t)n;
+}
+
+// --- Push a C string: mystr_new vs std::string(const char*) ------------------
+
+std::uint64_t from_cstr_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n));
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_new(a, g_pieces[(std::size_t)i].c_str()));
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t from_cstr_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string s(g_pieces[(std::size_t)i].c_str());
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+
+// --- Whole-file I/O: read a file into the arena vs into a std::string --------
+//
+// Both sides use the C stdio FILE API on the same file, so the comparison is
+// arena-vs-owning-buffer, not one I/O API vs another. The file is written once
+// (binary, mixed bytes) and each op reads or writes the whole thing.
+static const char* kBigFile = "bench_big_in.bin";
+static const char* kOutFile = "bench_big_out.bin";
+static long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
+static std::string g_big_bytes;
+
+void make_big_file() {
+
+    g_big_bytes.resize((std::size_t)kBigFileBytes);
+    for (long i = 0; i < kBigFileBytes; ++i) {
+        g_big_bytes[(std::size_t)i] = (char)((i * 7 + 3) & 0xFF);
+    }
+    FILE* f = std::fopen(kBigFile, "wb");
+    if (f != NULL) {
+        if (kBigFileBytes != 0) {
+            std::fwrite(g_big_bytes.data(), 1, (std::size_t)kBigFileBytes, f);
+        }
+        std::fclose(f);
+    }
+}
+
+// Read the whole file into a std::string with one allocation and one read:
+// size the file first, resize the string, then a single fread. This is the
+// like-for-like of mymem_arena_read_file (which also sizes then reads once),
+// so the comparison is arena-vs-string, not "many appends" vs "one read".
+bool read_whole_std(const char* path, std::string* out) {
+
+    FILE* f = std::fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    if (std::fseek(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return false;
+    }
+    const long size = std::ftell(f);
+    if (size < 0 || std::fseek(f, 0, SEEK_SET) != 0) {
+        std::fclose(f);
+        return false;
+    }
+    out->resize((std::size_t)size);
+    const std::size_t got = size != 0 ? std::fread(
+                                            &(*out)[0], 1, (std::size_t)size, f)
+                                      : 0;
+    std::fclose(f);
+    return got == (std::size_t)size;
+}
+
+std::uint64_t readfile_mystr(long n) {
+
+    // The arena is made and destroyed per call, as std::string is: reserving
+    // an arena costs address space, not memory, so this is the constructor
+    // the std side pays for, and the read then commits as it fills.
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        MyArena* a = start_arena((std::size_t)kBigFileBytes + 64);
+        u32 at = 0;
+        if (!mymem_arena_read_file(a, kBigFile, &at).success) {
+            return 0;
+        }
+        sum += (std::uint64_t)mymem_arena_get_used(a) +
+               ((const unsigned char*)mymem_arena_at(a, at))[0];
+        mymem_arena_destroy(a);
+    }
+    return sum;
+}
+
+std::uint64_t readfile_std(long n) {
+
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        std::string s;
+        if (!read_whole_std(kBigFile, &s)) {
+            return 0;
+        }
+        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+    }
+    return sum;
+}
+
+std::uint64_t writefile_mystr(long n) {
+
+    MyArena* a = start_arena((std::size_t)kBigFileBytes + 64);
+    u32 at = 0;
+    if (!mymem_arena_read_file(a, kBigFile, &at).success) {
+        return 0;
+    }
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        if (!mymem_arena_write_file(a, kOutFile).success) {
+            return 0;
+        }
+        sum += (std::uint64_t)mymem_arena_get_used(a);
+    }
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t writefile_std(long n) {
+
+    std::string s;
+    if (!read_whole_std(kBigFile, &s)) {
+        return 0;
+    }
+    std::uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        FILE* f = std::fopen(kOutFile, "wb");
+        if (f == NULL) {
+            return 0;
+        }
+        std::fwrite(s.data(), 1, s.size(), f);
+        std::fflush(f);              // both sides flush to disk, so the write
+        BENCH_SYNC(BENCH_FILENO(f)); // cost is real on both, not OS-buffered
+        std::fclose(f);
+        sum += (std::uint64_t)s.size();
+    }
+    return sum;
+}
+
+// --- The table
+// ----------------------------------------------------------------
+
+typedef std::uint64_t (*Fn)(long n);
+
+struct Row {
+    const char* label;
+    Fn mystr;
+    Fn std_;
+    long calls; // 0 = use reps; a small value for expensive (file) rows
+};
+
+// --- Checks: the two sides make the same bytes ------------------------------
+
+int run_checks() {
+
+    MyArena* a = mymem_arena_create(1 << 16);
+    if (a == NULL) {
+        std::fprintf(
+            stderr, "mystr_bench_test: %s\n", mymem_last_error().message);
+        return 2;
+    }
+    int fails = 0;
+
+    // Builders.
+    std::string ref;
+    MyStrBuilder* b = mystr_builder_begin(a);
+    char out[16];
+    std::string text;
+    for (long i = 0; i < 100; ++i) {
+        piece_text(i, out, &text);
+        mystr_builder_add(b, text.data(), text.size());
+        ref += text;
+    }
+    const MyStr* built = mystr_builder_end(b);
+    if (built == NULL || std::strcmp(mystr_cstr(built), ref.c_str()) != 0) {
+        std::fprintf(stderr, "  builders disagree\n");
+        ++fails;
+    }
+    mymem_arena_clear(a);
+
+    // Fmt, against the same expression the std side uses.
+    const long v = 42;
+    const MyStr* made = mystr_fmt(a, "item %ld;", v % kPieceMax);
+    const std::string fmt_ref = "item " + std::to_string(v % kPieceMax) + ";";
+    if (made == NULL || std::strcmp(mystr_cstr(made), fmt_ref.c_str()) != 0) {
+        std::fprintf(stderr, "  fmt disagrees with std::to_string\n");
+        ++fails;
+    }
+    mymem_arena_clear(a);
+    mymem_arena_destroy(a);
+    return fails;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+
+#if defined(_MSC_VER)
+    // No debugger under Wine, so an assert or abort() otherwise shows a
+    // dialog that never answers: send these to stderr and exit instead.
+    _set_error_mode(_OUT_TO_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+
+    bool checks = false;
+    long reps = 50000;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--checks") == 0) {
+            checks = true;
+        } else if (std::strcmp(argv[i], "--quick") == 0) {
+            reps /= 2;
+        } else {
+            reps = std::strtol(argv[i], (char**)NULL, 10);
+            if (reps <= 0) {
+                std::fprintf(
+                    stderr, "usage: %s [--checks] [--quick] [reps]\n", argv[0]);
+                return 2;
+            }
+        }
+    }
+
+    if (checks) {
+        return run_checks();
+    }
+
+    static const Row rows[] = {
+        {"builder vs +=", appends_mystr, appends_std, 0},
+        {"new vs std::string", news_mystr, news_std, 0},
+        {"push_str vs string()", from_cstr_mystr, from_cstr_std, 0},
+        {"fmt (vsnprintf) vs snprintf", fmt_mystr, snprintf_std, 0},
+#ifdef HAVE_STD_FORMAT
+        {"fmt (vsnprintf) vs std::format", fmt_mystr, format_std, 0},
+#endif
+        {"concat vs to_string", fmt_mystr, fmt_std, 0},
+        {"eq vs ==", eq_mystr, eq_std, 0},
+        {"cmp vs compare", cmp_mystr, cmp_std, 0},
+        {"hash vs std::hash", hash_mystr, hash_std, 0},
+        {"hash cached vs std::hash", hash_hit_mystr, hash_hit_std, 0},
+        {"sort vs std::sort", sort_mystr, sort_std, 0},
+        {"intern vs std::set", intern_multi_mystr, intern_multi_std, 0},
+        {"read file vs std::string", readfile_mystr, readfile_std, 20},
+        {"write file vs std::string", writefile_mystr, writefile_std, 20},
+    };
+    const std::size_t nrow = sizeof rows / sizeof rows[0];
+    const int tries = 5;
+
+    // Two runs over the same rows: small pieces that fit every stdlib's
+    // small-string buffer (SSO: no heap allocation) and large pieces past it
+    // (heap). 8 bytes is within SSO everywhere (libc++ 22, libstdc++/MSVC 15);
+    // 64 is past all of them. The input is (re)built for each size.
+    struct Size {
+        long bytes;
+        const char* label;
+    };
+    const Size sizes[] = {{8, "SSO"}, {64, "non-SSO"}};
+
+    int fails = 0;
+    make_big_file(); // the binary file the whole-file rows read and write
+    std::printf("string functions vs std::string, ns per call, %ld calls, "
+                "best of %d\n",
+                reps,
+                tries);
+    for (std::size_t sz = 0; sz < sizeof sizes / sizeof sizes[0]; ++sz) {
+        g_piece_size = sizes[sz].bytes;
+        fill_pieces(reps);
+        fill_mystrs(reps);
+        std::printf("\n--- pieces of %ld bytes (%s) ---\n",
+                    sizes[sz].bytes,
+                    sizes[sz].label);
+        std::printf(
+            "%-24s %12s %12s %10s\n", "operation", "mystr", "std", "speedup");
+        for (std::size_t r = 0; r < nrow; ++r) {
+            const long calls = rows[r].calls != 0 ? rows[r].calls : reps;
+            const std::uint64_t before = g_sink;
+            const double m = ns_per_unit(
+                [&] { return rows[r].mystr(calls); }, calls, tries);
+            const double s = ns_per_unit(
+                [&] { return rows[r].std_(calls); }, calls, tries);
+            std::printf("%-24s %12.1f %12.1f %9.2fx\n",
+                        rows[r].label,
+                        m,
+                        s,
+                        m > 0 ? s / m : 0.0);
+            if (rows[r].mystr(calls) == 0 || rows[r].std_(calls) == 0 ||
+                g_sink == before) {
+                std::fprintf(
+                    stderr, "  %s: a side produced no result\n", rows[r].label);
+                ++fails;
+            }
+        }
+    }
+    std::printf("\n(sink %llu)\n", (unsigned long long)g_sink);
+    std::remove(kBigFile);
+    std::remove(kOutFile);
+    return fails;
+}

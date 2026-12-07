@@ -89,12 +89,12 @@ int mystr_failure_test_main(void) {
     expect_null_saying("new a string too long for the free space",
                        mystr_new_n(a, too_long, sizeof(too_long)),
                        "cannot push",
-                       "free");
+                       "available");
     expect_unchanged(a, &snap);
     expect_null_saying("fmt a string too long for the free space",
                        mystr_fmt(a, "%0300d", 1),
                        "cannot push",
-                       "free");
+                       "available");
     expect_unchanged(a, &snap);
 
     printf("\nmystr: looking up what is not a string\n");
@@ -112,7 +112,7 @@ int mystr_failure_test_main(void) {
     assert(mymem_arena_get_used(a) == before);
 
     printf("\nmystr: an offset from another arena\n");
-    MyStr* hello = mystr_at(a, 0);
+    const MyStr* hello = mystr_at(a, 0);
     assert(hello != NULL);
     MyResult off = mystr_offset_of(a, hello);
     assert(off.success);
@@ -150,7 +150,7 @@ int mystr_failure_test_main(void) {
     expect_failed("add_fmt past the free space",
                   mystr_builder_add_fmt(b, "%0400d", 1),
                   "cannot push",
-                  "free");
+                  "available");
     assert(mystr_builder_end(b) == NULL);
 
     printf("\nmystr: save and load\n");
@@ -166,6 +166,144 @@ int mystr_failure_test_main(void) {
            loaded.message);
     remove("mystr_fail_arena.bin");
     mymem_arena_destroy(too_small);
+
+    /* Interning is per arena. A second arena's state is at the same offset as
+     * the first's (each is an arena's first push), so a lookup that trusted
+     * the offset alone would read this fresh arena's uncommitted memory and
+     * fault. The id must keep them apart: the second arena gets its own state
+     * and strings, and the first arena's are left alone. */
+    printf("\nmystr: interning in two arenas at once\n");
+    MyArena* one = mymem_arena_create(4096);
+    MyArena* two = mymem_arena_create(4096);
+    assert(one != NULL && two != NULL);
+    MyStr* one_key = mystr_intern(one, "key");
+    MyStr* two_key = mystr_intern(two, "key"); /* same bytes, other arena */
+    assert(one_key != NULL && two_key != NULL);
+    assert(one_key != two_key);
+    assert(mystr_len(two_key) == 3 &&
+           memcmp(mystr_cstr(two_key), "key", 3) == 0);
+    /* Each arena still holds only its own string, found and deduplicated. */
+    assert(mystr_intern(one, "key") == one_key);
+    assert(mystr_intern(two, "key") == two_key);
+    printf("  two arenas, each with its own state -> ** AS EXPECTED: no crash "
+           "**\n");
+
+    /* More than two arenas, and keys long enough that every arena's state
+     * and table sit past its first committed page (64 KiB): a lookup that
+     * used a wrong arena's offset would then land on the wrong page, not only
+     * the wrong offset. Long keys matter because the table holds a copy of
+     * each key; 160 of ~200 bytes push it past the first page without needing
+     * enough keys to run the arena out of room (intern copies the table out
+     * on every call, so many small keys grow it far faster than the keys
+     * themselves; that is a separate matter). */
+    enum {
+        ARENAS = 4,
+        PER_ARENA = 160,
+        KEY_BYTES = 200,
+        CAPACITY = 1 << 20,
+        HEAD = 256
+    };
+    MyArena* many[ARENAS];
+    unsigned char head[HEAD];
+    for (int k = 0; k < ARENAS; ++k) {
+        many[k] = mymem_arena_create(CAPACITY);
+        assert(many[k] != NULL);
+    }
+    for (int k = 0; k < ARENAS; ++k) {
+        for (int i = 0; i < PER_ARENA; ++i) {
+            char text[KEY_BYTES + 32];
+            const int len = snprintf(
+                text, sizeof text, "arena %d item %d ", k, i);
+            memset(text + len, 'x', KEY_BYTES);
+            text[len + KEY_BYTES] = '\0';
+            assert(mystr_intern(many[k], text) != NULL);
+        }
+    }
+    /* Snapshot arena 0's first bytes, then intern again in the last arena:
+     * that must neither fault nor disturb arena 0 (whose state and table are
+     * past its first page). */
+    memcpy(head, mymem_arena_get_data(many[0]), HEAD);
+    const u32 head_used = mymem_arena_get_used(many[0]);
+    for (int i = 0; i < PER_ARENA; ++i) {
+        char text[KEY_BYTES + 32];
+        const int len = snprintf(
+            text, sizeof text, "arena %d item %d ", ARENAS - 1, i);
+        memset(text + len, 'x', KEY_BYTES);
+        text[len + KEY_BYTES] = '\0';
+        assert(mystr_intern(many[ARENAS - 1], text) != NULL);
+    }
+    assert(mymem_arena_get_used(many[0]) == head_used);
+    assert(memcmp(mymem_arena_get_data(many[0]), head, HEAD) == 0);
+    for (int k = 0; k < ARENAS; ++k) {
+        assert(mymem_arena_get_committed(many[k]) > 65536); /* past a page */
+        mymem_arena_destroy(many[k]);
+    }
+    printf(
+        "  %d arenas, each interning past a page boundary -> ** AS EXPECTED: "
+        "no crash **\n",
+        (int)ARENAS);
+
+    mymem_arena_destroy(two);
+
+    /* Interning into a small arena that fills: the new string cannot be
+     * pushed, so intern returns NULL with a message saying so, and nothing is
+     * left half-done. (Intern needs room for the string and a copy of the
+     * table, so a small arena runs out quickly.) */
+    printf("\nmystr: interning until the arena is full\n");
+    MyArena* small = mymem_arena_create(512);
+    assert(small != NULL);
+    int interned = 0;
+    char key[16];
+    MyStr* last = NULL;
+    for (; interned < 10000; ++interned) {
+        snprintf(key, sizeof key, "item%d", interned);
+        last = mystr_intern(small, key);
+        if (last == NULL) {
+            break;
+        }
+    }
+    assert(interned > 0 && interned < 10000); /* it did fill */
+    expect_null_saying(
+        "intern with no room left", last, "cannot push", "available");
+    assert(mymem_arena_get_used(small) <= mymem_arena_get_capacity(small));
+    printf("  intern filled the arena after %d strings -> ** AS EXPECTED "
+           "**\n",
+           interned);
+    mymem_arena_destroy(small);
+
+    /* Interning again in a new arena after another is gone must not reuse the
+     * freed arena's state either. */
+    MyArena* three = mymem_arena_create(4096);
+    assert(three != NULL);
+    MyStr* three_key = mystr_intern(three, "key");
+    assert(three_key != NULL && three_key != one_key);
+    printf("  a new arena after one is destroyed -> ** AS EXPECTED: no crash "
+           "**\n");
+    mymem_arena_destroy(three);
+    mymem_arena_destroy(one);
+
+    /* A loaded arena has its own id, but the state it loaded records the id
+     * it was saved under. Interning must still find that state and its table,
+     * so a string saved before the load is the one interned after it. */
+    printf("\nmystr: interning after a load\n");
+    MyArena* source = mymem_arena_create(4096);
+    assert(source != NULL);
+    MyStr* saved = mystr_intern(source, "saved");
+    assert(saved != NULL);
+    const MyResult saved_at = mystr_offset_of(source, saved);
+    assert(saved_at.success);
+    assert(mymem_arena_save(source, "mystr_fail_reload.bin").success);
+    MyArena* target = mymem_arena_create(4096);
+    assert(target != NULL);
+    assert(mymem_arena_load(target, "mystr_fail_reload.bin").success);
+    const MyStr* reloaded = mystr_at(target, (u32)saved_at.value);
+    assert(reloaded != NULL);
+    assert(mystr_intern(target, "saved") == reloaded);
+    printf("  intern after load returns the loaded string -> ** AS EXPECTED "
+           "**\n");
+    remove("mystr_fail_reload.bin");
+    mymem_arena_destroy(target);
+    mymem_arena_destroy(source);
 
     mymem_arena_destroy(other);
     mymem_arena_destroy(a);

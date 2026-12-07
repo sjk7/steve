@@ -405,6 +405,35 @@ int mymem_append_test_main(void) {
     assert(!r.success && strstr(r.message, "Failed to open") != NULL);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
 
+    /* The raw whole-file pair: write_file writes used bytes with no header,
+     * read_file reads them back, so a binary file survives a round trip. */
+    mymem_arena_clear(a);
+    for (size_t i = 0; i < sizeof(big); ++i) {
+        big[i] = (unsigned char)(i * 31 + 7); /* 0x00..0xFF, mixed */
+    }
+    assert(mymem_arena_write(a, big, sizeof(big)).success);
+    assert(mymem_arena_write_file(a, APPEND_OTHER_FILE).success);
+    MyArena* back = mymem_arena_create(sizeof(big));
+    assert(back != NULL);
+    u32 at = 0;
+    assert(mymem_arena_read_file(back, APPEND_OTHER_FILE, &at).success);
+    assert(at == 0);
+    assert(mymem_arena_get_used(back) == sizeof(big));
+    assert(memcmp(mymem_arena_read(back, 0, sizeof(big)), big, sizeof(big)) ==
+           0);
+    mymem_arena_destroy(back);
+
+    /* read_file into an arena too small fails and changes nothing. */
+    MyArena* tiny = mymem_arena_create(8);
+    assert(tiny != NULL);
+    assert(!mymem_arena_read_file(tiny, APPEND_OTHER_FILE, &at).success);
+    assert(mymem_arena_get_used(tiny) == 0);
+    mymem_arena_destroy(tiny);
+
+    /* write_file to a bad path reports the failure. */
+    r = mymem_arena_write_file(a, "no/such/dir/out.bin");
+    assert(!r.success && strstr(r.message, "Failed to open") != NULL);
+
     remove(APPEND_ARENA_FILE);
     remove(APPEND_OTHER_FILE);
     mymem_arena_destroy(a);

@@ -5,9 +5,40 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h> /* _commit */
+#else
+#include <unistd.h> /* fsync */
+#endif
 #ifdef MYMEM_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
+
+// Push buffered file data all the way to disk and close, so a returned success
+// means the bytes are really written, not just queued in the OS cache. Returns
+// 0 on success, else errno from the failing call.
+static int finish_file(FILE* file) {
+
+    if (fflush(file) != 0) {
+        const int err = errno;
+        fclose(file);
+        return err;
+    }
+#ifdef _WIN32
+    if (_commit(_fileno(file)) != 0) {
+        const int err = errno;
+        fclose(file);
+        return err;
+    }
+#else
+    if (fsync(fileno(file)) != 0) {
+        const int err = errno;
+        fclose(file);
+        return err;
+    }
+#endif
+    return fclose(file) != 0 ? errno : 0;
+}
 
 // Memory past used_bytes is "unused": callers must not touch it. In ASan
 // builds it is poisoned, and every change to used_bytes goes through these
@@ -112,6 +143,9 @@ static MyResult fail(int err, const char* fmt, ...) {
 // sizes past 2^53. `buf` must hold at least TEXT_MAX chars. Returns buf, for
 // use as a %s argument.
 #define TEXT_MAX 48
+// push_text() writes "N element(s) of S bytes": two TEXT_MAX strings and
+// " of " between them, plus the terminator.
+#define PUSH_TEXT_MAX (2 * TEXT_MAX + 4)
 static const char* count_text(u64 n, const char* one, const char* many,
                               char* buf) {
 
@@ -454,7 +488,7 @@ static const char* push_text(size_t size, size_t count, char* buf) {
         return bytes_text(count, buf);
     }
     snprintf(buf,
-             TEXT_MAX * 2,
+             PUSH_TEXT_MAX,
              "%s of %s",
              count_text(count, " element", " elements", n),
              bytes_text(size, each));
@@ -482,7 +516,7 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
                          align,
                          &start,
                          bytes)) {
-        char what[TEXT_MAX * 2];
+        char what[PUSH_TEXT_MAX];
         char free_text[TEXT_MAX];
         char pad_text[TEXT_MAX];
         push_text(size, count, what);
@@ -498,23 +532,48 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
             fail(0, "cannot push %s" TOO_LARGE, what);
             return NULL;
         }
+        // What the push needs in total: the elements plus any padding to
+        // reach the alignment. size * count was checked above, so it fits.
         const u32 free_bytes = arena->capacity_bytes - arena->used_bytes;
         const u32 misalign = (u32)(((uintptr_t)arena->data +
                                     arena->used_bytes) &
                                    (uintptr_t)(align - 1));
         const u32 pad = misalign != 0 ? align - misalign : 0;
+        const u64 wanted_bytes = (u64)size * count;
+        const u64 needed = wanted_bytes + pad;
+        char need_text[TEXT_MAX];
+        char wanted_text[TEXT_MAX];
+        // "is" only for exactly one byte; every other count reads "are".
+        const char* avail = free_bytes == 1 ? "is" : "are";
+        // A larger arena helps only if this one is below the u32 limit; at
+        // the limit there is no larger arena, so say what does apply.
+        // (Avoid the phrase "uint32 max": a fit failure must not read as a
+        // size-limit failure, which tests/mymem_bounds_test.c checks.)
+        const char* advice =
+            arena->capacity_bytes >= MYMEM_MAX_SIZE
+                ? "the arena cannot be made any larger (u32 sizes have a "
+                  "ceiling); pop or clear it to reclaim space, or split the "
+                  "data across several arenas"
+                : "create a larger arena";
         if (pad != 0) {
             fail(0,
-                 "cannot push %s after %s of alignment padding: the arena "
-                 "has %s free",
+                 "cannot push %s: aligned, it needs %s (%s plus %s of "
+                 "padding), but only %s %s available; %s",
                  what,
+                 bytes_text(needed, need_text),
+                 bytes_text(wanted_bytes, wanted_text),
                  bytes_text(pad, pad_text),
-                 bytes_text(free_bytes, free_text));
+                 bytes_text(free_bytes, free_text),
+                 avail,
+                 advice);
         } else {
             fail(0,
-                 "cannot push %s: the arena has %s free",
+                 "cannot push %s: wanted %s, but only %s %s available; %s",
                  what,
-                 bytes_text(free_bytes, free_text));
+                 bytes_text(needed, need_text),
+                 bytes_text(free_bytes, free_text),
+                 avail,
+                 advice);
         }
         return NULL;
     }
@@ -956,7 +1015,24 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename) {
     }
     // Replace the contents: from here, a failure leaves the arena empty.
     discard(arena, 0);
-    return append_arena_data(arena, file, filename, length, NULL);
+    const MyResult loaded = append_arena_data(
+        arena, file, filename, length, NULL);
+    if (loaded.success) {
+        // The data now holds ids and pointers-as-offsets written under the
+        // source arena's id (strings, intern tables). Change this arena's id
+        // so nothing recorded under the old id can be mistaken for this
+        // arena's own: `id` is const, so copy a fresh struct over it. This is
+        // the one place it changes after create; mymem_arena_temp marks taken
+        // before the load no longer match, which is right, since the data
+        // they pointed at is gone.
+        MyArena renewed = {arena->data,
+                           arena->used_bytes,
+                           arena->committed_bytes,
+                           arena->capacity_bytes,
+                           new_arena_id()};
+        memcpy((void*)arena, &renewed, sizeof(renewed));
+    }
+    return loaded;
 }
 
 MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
@@ -1043,6 +1119,113 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     }
     if (offset != NULL) {
         *offset = start;
+    }
+    return ok();
+}
+
+// The whole file, read straight in (a raw read of file contents, no arena
+// header): the bytes land at the arena's current top, and *offset (if given)
+// is where they start. A thin, clearly named front for the raw append used on
+// its own, for "pull the whole file into the arena".
+MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
+                               u32* offset) {
+
+    ASSERT_ARENA(arena);
+    assert(filename != NULL);
+
+    errno = 0;
+    FILE* file = fopen(filename, "rb");
+    if (file == NULL) {
+        return fail(errno, "Failed to open '%s' for reading", filename);
+    }
+
+    // Size the file, then take it in one go: one commit, one fread, no
+    // chunk-by-chunk growing. (Seek-to-end is how the size is found; ftell's
+    // long covers the 2 GiB a single arena can hold on 64-bit hosts, and a
+    // larger file fails the fit check below anyway.)
+    if (fseek(file, 0, SEEK_END) != 0) {
+        const int err = errno;
+        fclose(file);
+        return fail(err, "Failed to seek in '%s'", filename);
+    }
+    const long end = ftell(file);
+    if (end < 0 || fseek(file, 0, SEEK_SET) != 0) {
+        const int err = errno;
+        fclose(file);
+        return fail(err, "Failed to seek in '%s'", filename);
+    }
+    const u64 length = (u64)end;
+
+    const u32 start = arena->used_bytes;
+    if (!mymem_room_for(start, arena->capacity_bytes, length)) {
+        char text[TEXT_MAX];
+        fclose(file);
+        return fail(0,
+                    "'%s' does not fit: it holds %s, the arena has %lu free",
+                    filename,
+                    bytes_text(length, text),
+                    (unsigned long)(arena->capacity_bytes - start));
+    }
+    if (!commit_to(arena, start + (u32)length)) {
+        char text[TEXT_MAX];
+        fclose(file);
+        return fail(0, "Out of memory reading '%s'", bytes_text(length, text));
+    }
+    mark_used(arena->data + start, (u32)length);
+    arena->used_bytes = start + (u32)length;
+
+    errno = 0;
+    if (length != 0 &&
+        fread(arena->data + start, 1, (size_t)length, file) != (size_t)length) {
+        const int err = errno;
+        discard(arena, start);
+        fclose(file);
+        return fail(err, "Failed to read '%s'", filename);
+    }
+    // The file must not hold more than was read (it can change under us).
+    if (fgetc(file) != EOF) {
+        discard(arena, start);
+        fclose(file);
+        return fail(0, "'%s' grew while being read", filename);
+    }
+    errno = 0;
+    if (fclose(file) != 0) {
+        const int err = errno;
+        discard(arena, start);
+        return fail(err, "Failed to close '%s'", filename);
+    }
+    if (offset != NULL) {
+        *offset = start;
+    }
+    return ok();
+}
+
+// Write the arena's used bytes to `filename` exactly as they are: no header,
+// the complement of mymem_arena_read_file / append_raw_file. Fails, writing
+// nothing that can be trusted, if the file cannot be opened or written.
+MyResult mymem_arena_write_file(const MyArena* arena, const char* filename) {
+
+    ASSERT_ARENA(arena);
+    assert(filename != NULL);
+
+    errno = 0;
+    FILE* file = fopen(filename, "wb");
+    if (file == NULL) {
+        return fail(errno, "Failed to open '%s' for writing", filename);
+    }
+
+    errno = 0;
+    if (arena->used_bytes != 0 &&
+        fwrite(arena->data, 1, arena->used_bytes, file) != arena->used_bytes) {
+        const int err = errno;
+        fclose(file);
+        return fail(err, "Failed to write '%s'", filename);
+    }
+
+    // Flush to disk, not just the OS cache, so success means written.
+    const int err = finish_file(file);
+    if (err != 0) {
+        return fail(err, "Failed to write '%s'", filename);
     }
     return ok();
 }

@@ -348,9 +348,28 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
                                  u32* offset);
 
 // Append the raw bytes of any file, such as an image or a text file. No
-// header is expected or checked.
+// header is expected or checked. Reads in committed chunks as the bytes
+// arrive, for a file of unknown or unbounded size; mymem_arena_read_file
+// sizes the file first and reads it in one call, and is the one to prefer
+// when the whole file is wanted at once.
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
                                      u32* offset);
+
+// Read the whole of any file into the arena, raw, at its current top (no
+// header); *offset, if given, is where the bytes start. Use this and
+// mymem_arena_write_file to move file contents in and out without a header:
+//   u32 at = 0;
+//   if (!mymem_arena_read_file(arena, "image.png", &at).success) ...
+//   const uchar* bytes = mymem_arena_at(arena, at);
+// Fails, changing nothing, if the file does not fit in the free space.
+MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
+                               u32* offset);
+
+// Write the arena's used bytes to `filename` exactly as they are: no header,
+// the complement of mymem_arena_read_file. (mymem_arena_save is the framed
+// form that mymem_arena_load reads back; this raw form is for handing bytes to
+// something that expects just the bytes.)
+MyResult mymem_arena_write_file(const MyArena* arena, const char* filename);
 
 #ifdef __cplusplus
 }
