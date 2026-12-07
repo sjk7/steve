@@ -70,6 +70,13 @@ third formatting baseline. At C++11 the `std::format` row is simply absent
 MSVC and MinGW binaries are Windows PE under Wine: compare their
 winner/margin, not absolute ns, to clang's native arm64.
 
+**Timer resolution.** On Windows the benchmark calls `timeBeginPeriod(1)`
+before timing and `timeEndPeriod(1)` after. At the default granularity the
+scheduler rounds a sub-millisecond measurement, which is precisely the noise
+this must not have. The counter frequency is read once, not on every reading.
+macOS needs no equivalent: `steady_clock` is `mach_absolute_time`, already
+nanoseconds.
+
 ## Release — 8-byte pieces (SSO)
 
 Winner and margin over the loser; ns in parentheses as clang mystr/std.
@@ -284,6 +291,65 @@ wins at 8 B on all three compilers (5.8 vs 7.1 ns on clang) and wins or ties
 at 64 B on MSVC and MinGW. It still loses at 64 B on clang (20.1 vs 10.5 ns):
 at that size std reallocates but copies with a vectorised block move, and the
 per-append call overhead shows.
+
+## Why every MyStr carries a hash
+
+`MyStr` is `len, hash, arena, bytes[]` — 12 bytes before the text. Most
+strings never need a hash, so the field looks like waste. It is there for two
+reasons, and both are measured:
+
+- **The intern table needs it.** `table_put`/lookup probe by hash; without a
+  stored hash every intern operation would recompute it, and interning is
+  already the slowest row (std 76% ahead).
+- **When it is used, it is the one thing mystr wins outright.** A cached hit
+  is a 1.5 ns load at any size, while `std::hash` recomputes and scales with
+  the bytes (3.4 ns at 8 B, 6.4 ns at 64 B, 66.9 ns at 64 B on MSVC). That is
+  mystr 45-96% ahead, the most robust win in the table, and it grows with
+  string size.
+
+The cost is 4 bytes per string that a hash-free design would not pay. Whether
+that trade is right is a design question, not a benchmark one: it is a good
+deal for a table-backed workload and pure overhead for a workload that only
+builds strings and never hashes them.
+
+`mystr_eq` and `mystr_cmp` do **not** use the hash, so equality and ordering
+work on any string, interned or not.
+
+## Where the per-append time goes
+
+Bisecting one `mystr_builder_add` of an 8-byte piece (clang release, `-O3`):
+
+| what runs | ns per append |
+|---|---|
+| `mymem_arena_write_fast(a, ...)`, arena pointer hoisted | 2.6 |
+| the same through `b->arena` on each iteration | 4.4 |
+| `+ b->len += n` | 4.9 |
+| the whole `mystr_builder_add` | 5.4 |
+| a bare inlined 8-byte copy (the floor) | 0.56 |
+
+Two things stand out and neither is what it looks like:
+
+- **The null checks are not the cost.** Both are in the release build (two
+  `cbz` instructions), and removing them changes nothing measurable.
+- **`MyResult` is not the cost either.** Returning a 24-byte struct did not
+  move the figure; a version with an `int` return measured the same.
+
+The 1.8 ns between rows 1 and 2 is load-after-store aliasing: the compiler
+cannot hoist `b->arena` out of the loop because `write_fast` may write through
+`b`. Hoisting it by hand in the test loop recovers the whole 1.8 ns. A caller
+appending in a tight loop should hoist the arena pointer; that is a caller
+pattern, not something the library can do inside a per-call function.
+
+Two library-level changes measured here were **not** worth making:
+
+- **`MyStr` accessors (`mystr_len`, `mystr_cstr`) cost 1.53 ns as cross-unit
+  calls**, against ~0 inlined. But inlining them means publishing the `MyStr`
+  layout, and "all types are opaque" is a stated invariant of this header
+  (the layout is part of the save/load contract). Left opaque on purpose.
+- **Merging `mystr` and `mymem` into one static library changes nothing** - a
+  static archive's members are compiled independently either way. **LTO is
+  the real lever**: 5.5 -> 5.1 ns per append, about 8%. Worth having, because
+  it is free, but not the fix.
 
 ## Debug
 
