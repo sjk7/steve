@@ -41,12 +41,20 @@ TITLE = {
     "cmp vs compare": "cmp vs `compare`",
     "hash vs std::hash": "hash (miss)",
     "hash cached vs std::hash": "**hash cached (hit)**",
-    "sort vs std::sort": "sort vs `std::sort`",
+    "sort (qsort) vs std::sort": "sort (qsort) vs `std::sort`",
+    "sort (std::sort+cmp) vs std::sort": "sort (std::sort+cmp) vs `std::sort`",
     "intern vs std::set": "intern vs `std::set`",
     "read file vs std::string": "read file vs `std::string`",
     "write file vs std::string": "write file vs `std::string`",
 }
-ORDER = list(TITLE)
+ORDER = [
+    "builder vs +=", "builder (reserved) vs += (reserved)", "new vs std::string",
+    "push_str vs string()", "fmt (vsnprintf) vs snprintf",
+    "fmt (vsnprintf) vs std::format", "concat vs to_string", "eq vs ==",
+    "cmp vs compare", "hash vs std::hash", "hash cached vs std::hash",
+    "sort (qsort) vs std::sort", "sort (std::sort+cmp) vs std::sort",
+    "intern vs std::set", "read file vs std::string", "write file vs std::string",
+]
 
 ROW = re.compile(r"(.+?)\s{2,}([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)x")
 
@@ -72,15 +80,18 @@ def cell(value, cut, op):
     if op in UNSTABLE:
         return "unstable"
     m, s = value
-    diff = abs(m - s) / max(m, s)
-    if diff < 0.03:
+    # Report how many times faster the winner is, not a percentage of the
+    # loser's time. A percentage compresses the top end (60% off is 2.5x,
+    # 96% off is 25x) and reads as "60 times faster" to anyone skimming.
+    if abs(m - s) / max(m, s) < 0.03:
         return "tie"
     ahead = m < s
-    win = "**mystr" if ahead else "std"
-    close = "**" if ahead else ""
+    ratio = max(m, s) / min(m, s)
+    win = "**mystr**" if ahead else "std"
+    body = f"{win} {ratio:.2f}x"
     if cut == "clang":
-        return f"{win} {diff * 100:.0f}%{close} ({num(m)}/{num(s)})"
-    return f"{win} {diff * 100:.0f}%{close}"
+        body += f" ({num(m)}/{num(s)})"
+    return body
 
 
 def main(dirs):

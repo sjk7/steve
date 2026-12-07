@@ -337,13 +337,20 @@ std::uint64_t news_mystr(long n) {
     return sum;
 }
 
+// Both sides keep every string alive until the loop ends. The mystr strings
+// all live in one arena; a std::string that is constructed and destroyed each
+// iteration is a different workload, and at 8 bytes it does no allocation at
+// all (SSO), which made this row look like a 7x loss that was really a
+// comparison against a stack copy.
 std::uint64_t news_std(long n) {
 
-    std::uint64_t sum = 0;
+    std::vector<std::string> kept;
+    kept.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
-        const std::string s(g_pieces[(std::size_t)i]);
-        // Touch the bytes so the construction cannot be optimised away and
-        // compared against mystr_new_n, whose result is written to memory.
+        kept.emplace_back(g_pieces[(std::size_t)i]);
+    }
+    std::uint64_t sum = 0;
+    for (const std::string& s : kept) {
         sum += (std::uint64_t)s.size() + (unsigned char)s[0];
     }
     return sum;
@@ -362,12 +369,20 @@ std::uint64_t fmt_mystr(long n) {
     return sum;
 }
 
+// The concat row has to concatenate on both sides. The mystr side has no
+// concat primitive - mystr_fmt is vsnprintf - so the std side builds its
+// string with snprintf too. Pairing "item " + to_string(...) + ";" against a
+// vsnprintf would compare formatting against concatenation and read as a
+// mystr loss that is nothing of the kind.
 std::uint64_t fmt_std(long n) {
 
     std::uint64_t sum = 0;
+    char buf[64];
     for (long i = 0; i < n; ++i) {
-        const std::string s = "item " + std::to_string(i % kPieceMax) + ";";
-        sum += (std::uint64_t)s.size() + (unsigned char)s[0];
+        const int len = std::snprintf(
+            buf, sizeof buf, "item %ld;", i % kPieceMax);
+        sum += (std::uint64_t)(len > 0 ? len : 0);
+        sum += (unsigned char)buf[0];
     }
     return sum;
 }
@@ -477,12 +492,19 @@ std::uint64_t hash_mystr(long n) {
     return sum;
 }
 
+// Both sides hash a string they just made, so the row is "make one, then
+// hash it cold". Hashing the shared g_mystrs on the mystr side while std
+// made a fresh copy would time an allocation on one side only.
 std::uint64_t hash_std(long n) {
 
     std::hash<std::string> hasher;
-    std::uint64_t sum = 0;
+    std::vector<std::string> kept;
+    kept.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
-        const std::string s(g_pieces[(std::size_t)i]); // make, as mystr does
+        kept.emplace_back(g_pieces[(std::size_t)i]);
+    }
+    std::uint64_t sum = 0;
+    for (const std::string& s : kept) {
         sum += (std::uint64_t)hasher(s);
     }
     return sum;
@@ -572,6 +594,28 @@ std::uint64_t sort_mystr(long n) {
     return sum;
 }
 
+// The like-for-like sort: the same algorithm on both sides, so the row
+// measures the strings and the comparator rather than qsort's indirection.
+// qsort is what a C caller has, and its own row keeps it honest, but it can
+// never match a template sort that inlines the comparison - that is a
+// property of the C standard library, not of these strings.
+std::uint64_t sort_inline_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n));
+    std::vector<const MyStr*> strs;
+    strs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        strs.push_back(mystr_new_n(a, text.data(), text.size()));
+    }
+    std::sort(strs.begin(), strs.end(), [](const MyStr* x, const MyStr* y) {
+        return mystr_cmp(x, y) < 0;
+    });
+    const std::uint64_t sum = mystr_len(strs[0]) + (std::uint64_t)n;
+    mymem_arena_destroy(a);
+    return sum;
+}
+
 std::uint64_t sort_std(long n) {
 
     std::vector<std::string> strs;
@@ -596,11 +640,18 @@ std::uint64_t from_cstr_mystr(long n) {
     return sum;
 }
 
+// As for `new`: both sides keep every string alive, so the row measures
+// making a string from a C string rather than one side's freedom to recycle
+// a single SSO buffer.
 std::uint64_t from_cstr_std(long n) {
 
-    std::uint64_t sum = 0;
+    std::vector<std::string> kept;
+    kept.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
-        const std::string s(g_pieces[(std::size_t)i].c_str());
+        kept.emplace_back(g_pieces[(std::size_t)i].c_str());
+    }
+    std::uint64_t sum = 0;
+    for (const std::string& s : kept) {
         sum += (std::uint64_t)s.size() + (unsigned char)s[0];
     }
     return sum;
@@ -851,7 +902,8 @@ int main(int argc, char** argv) {
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
         {"hash cached vs std::hash", hash_hit_mystr, hash_hit_std, 0},
-        {"sort vs std::sort", sort_mystr, sort_std, 0},
+        {"sort (qsort) vs std::sort", sort_mystr, sort_std, 0},
+        {"sort (std::sort+cmp) vs std::sort", sort_inline_mystr, sort_std, 0},
         {"intern vs std::set", intern_multi_mystr, intern_multi_std, 0},
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},

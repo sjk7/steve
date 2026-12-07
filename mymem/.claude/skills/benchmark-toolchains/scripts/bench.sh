@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Build and run the mystr benchmark for one toolchain, cut, and standard.
 #
-#   bench.sh <clang|msvc|mingw> <release|debug> <11|20> [outfile]
+#   bench.sh [--release|--debug] <clang|msvc|mingw> <11|20> [outfile]
+#
+# Cut defaults to release, which is all the numbers in perf/ use now. Pass
+# --debug only when you specifically want the unoptimised comparison.
 #
 # Prints the benchmark table to stdout (and to `outfile` when given).
 #
@@ -17,10 +20,19 @@
 #  - MSVC needs /Zc:__cplusplus or the std::format rows vanish silently.
 set -euo pipefail
 
-cut=${1:?usage: bench.sh <clang|msvc|mingw> <release|debug> <11|20> [outfile]}
-kind=${2:?usage: bench.sh <clang|msvc|mingw> <release|debug> <11|20> [outfile]}
-std=${3:?usage: bench.sh <clang|msvc|mingw> <release|debug> <11|20> [outfile]}
-out=${4:-}
+kind=release
+case "${1:-}" in
+--release) kind=release; shift ;;
+--debug) kind=debug; shift ;;
+esac
+# CMake wants "Release"/"Debug"; the flag spelling is case-insensitive.
+build_type=Release
+[ "$kind" = debug ] && build_type=Debug
+
+usage="usage: bench.sh [--release|--debug] <clang|msvc|mingw> <11|20> [outfile]"
+cut=${1:?$usage}
+std=${2:?$usage}
+out=${3:-}
 
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 cd "$root"
@@ -39,22 +51,32 @@ run_exe() {
         WINEDEBUG=-all wine "$1"
 }
 
+# Stamp the header with when and where the numbers came from: a results file
+# with no date is the reason the old tables could not be told apart.
+stamp() {
+    printf '# %s  %s  %s C++%s\n' \
+        "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$cut" "$kind" "$std"
+    printf '# %s\n' "$(uname -sm)"
+}
+
 emit() {
     if [ -n "$out" ]; then
-        tee "$out"
+        { stamp; cat; } | tee "$out" >/dev/null
+        stamp >&2
+        cat "$out"
     else
-        cat
+        { stamp; cat; }
     fi
 }
 
 case "$cut" in
 clang)
-    cmake -S . -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE="$kind" "${cpp_flags[@]}" >/dev/null
+    cmake -S . -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" "${cpp_flags[@]}" >/dev/null
     cmake --build "$tree" -j"$(sysctl -n hw.ncpu)" --target mystr_bench_test
     ./"$tree"/bindings/cpp/mystr_bench_test | emit
     ;;
 mingw)
-    cmake -S . -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE="$kind" \
+    cmake -S . -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-x64.cmake \
         "${cpp_flags[@]}" >/dev/null
     cmake --build "$tree" -j"$(sysctl -n hw.ncpu)" --target mystr_bench_test
