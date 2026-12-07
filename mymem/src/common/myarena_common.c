@@ -159,24 +159,43 @@ MyResult mymem_last_error(void) {
     return result;
 }
 
-// One id per arena, unique for the life of the process (see MyArena). Two
-// arenas can share a capacity or an address after one is destroyed; they
-// never share an id, so a stale pointer is caught rather than trusted.
+// One id per arena, unique in practice for the life of the process (see
+// MyArena). Two arenas can share a capacity or an address after one is
+// destroyed; they never share an id, so a stale pointer is caught rather
+// than trusted.
 //
-// Threads: an id comes from a process-wide counter, so it takes a lock.
-// Once the lookups below matter more than the lock, replace the counter
-// with per-thread ranges from an atomic block allocator.
-static u32 next_arena_id = 1;
+// No lock and no pthread: each thread numbers its own arenas. The high 16
+// bits are a per-thread number (0 for the first thread to create one, then
+// 1, 2, ... from an atomic counter shared by all threads); the low 16 bits
+// count that thread's arenas, starting at 1 so 0 is never an id. An id
+// repeats only after one thread makes 65535 arenas, or a 65536th thread
+// appears. The counter is a single atomic add, so no mutex is ever taken.
+static u32 next_thread_number;
+
+static u32 claim_thread_number(void) {
+
+#ifdef _MSC_VER
+    const u32 mine = (u32)_InterlockedIncrement(
+                         (volatile long*)&next_thread_number) -
+                     1u;
+#else
+    const u32 mine = __atomic_fetch_add(
+        &next_thread_number, 1u, __ATOMIC_RELAXED);
+#endif
+    return mine & 0xFFFFu;
+}
 
 static u32 new_arena_id(void) {
 
-    mymem_lock_global();
-    if (next_arena_id == 0) {
-        next_arena_id = 1; // 0 is never an id: skip it on wrap
+    static MYMEM_THREAD_LOCAL u32 base; // this thread's high bits
+    static MYMEM_THREAD_LOCAL u32 count;
+    static MYMEM_THREAD_LOCAL u32 claimed;
+    if (!claimed) {
+        base = claim_thread_number() << 16;
+        claimed = 1;
     }
-    const u32 id = next_arena_id++;
-    mymem_unlock_global();
-    return id;
+    ++count;
+    return base | (count & 0xFFFFu);
 }
 
 MyArena* mymem_arena_create(size_t size) {
@@ -323,12 +342,15 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark) {
 MyArenaTemp mymem_arena_temp_begin(MyArena* arena) {
 
     ASSERT_ARENA(arena);
-    const MyArenaTemp temp = {arena, arena->used_bytes};
+    const MyArenaTemp temp = {arena, arena->used_bytes, arena->id};
     return temp;
 }
 
 void mymem_arena_temp_end(MyArenaTemp temp) {
 
+    // A mark from another arena (or one loaded since) must not roll this
+    // one back to a byte count that means something else there.
+    assert(temp.arena == NULL || temp.id == temp.arena->id);
     // The mark came from temp_begin, so this fails only if scopes were
     // ended out of order (or the arena cleared in between): a bug.
     const MyResult r = mymem_arena_pop_to(temp.arena, temp.mark);

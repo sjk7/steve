@@ -34,7 +34,7 @@ MyArenaTemp mymem_scratch_begin(MyArena* const* conflicts, int count) {
         }
     }
     // Every scratch arena is in `conflicts`, or one could not be created.
-    MyArenaTemp none = {NULL, 0};
+    MyArenaTemp none = {NULL, 0, 0};
     return none;
 }
 

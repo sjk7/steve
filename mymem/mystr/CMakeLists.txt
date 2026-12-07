@@ -34,3 +34,6 @@ endif()
 if(TARGET mymem_format)
     add_dependencies(mystr mymem_format)
 endif()
+
+# Example programs (also run as tests).
+add_subdirectory(examples)

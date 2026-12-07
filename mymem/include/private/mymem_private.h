@@ -77,12 +77,6 @@ int mymem_push_fits(uintptr_t base, u32 used, u32 capacity, u64 size, u64 count,
 // MYMEM_COMMIT_STEPs, but never past `capacity`. Needs end <= capacity.
 u32 mymem_commit_target(u32 end, u32 capacity);
 
-// A process-wide lock, for the few pieces of global state (arena ids, the
-// intern slot table). Implemented once per platform with the OS primitives
-// (src/posix, src/win32); not thread-local.
-void mymem_lock_global(void);
-void mymem_unlock_global(void);
-
 // Implemented once per platform (src/posix, src/win32).
 // Reserve `size` bytes of address space, not yet usable; NULL on failure.
 uchar* mymem_os_reserve(u32 size);

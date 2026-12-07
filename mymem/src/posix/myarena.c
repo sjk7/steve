@@ -28,10 +28,3 @@ void mymem_os_release(uchar* data, u32 size) {
         munmap(data, size);
     }
 }
-
-#include <pthread.h>
-static pthread_mutex_t global_lock = PTHREAD_MUTEX_INITIALIZER;
-
-void mymem_lock_global(void) { pthread_mutex_lock(&global_lock); }
-
-void mymem_unlock_global(void) { pthread_mutex_unlock(&global_lock); }
