@@ -113,6 +113,13 @@ if(MYMEM_SIZE_MISMATCH_WARNINGS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem PUBLIC -Wconversion)
 endif()
 
+# Tell anyone who asks that this library was built with optimisation. The
+# benchmark needs to know: timing a -O0 library and reporting the numbers is
+# worse than not reporting them, so it refuses unless this is defined.
+if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
+    target_compile_definitions(mymem PUBLIC MYMEM_OPTIMISED=1)
+endif()
+
 # Instrument the library code too, not just the tests, so ASan/UBSan catch
 # bugs inside the arena implementation.
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
