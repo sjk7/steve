@@ -137,13 +137,52 @@ static void numbers_match_printf(void) {
     char ref[64];
     for (size_t i = 0; i < sizeof ints / sizeof ints[0]; ++i) {
         snprintf(ref, sizeof ref, "%lld", ints[i]);
-        MyStr* got = mystr_from_int(na, ints[i]);
+        MyStr* got = mystr_from_i64(na, ints[i]);
         assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
         assert(mystr_len(got) == strlen(ref));
         snprintf(ref, sizeof ref, "%llu", (unsigned long long)ints[i]);
-        got = mystr_from_uint(na, (unsigned long long)ints[i]);
+        got = mystr_from_u64(na, (unsigned long long)ints[i]);
         assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
     }
+    const i32 i32s[] = {0,
+                        1,
+                        -1,
+                        9,
+                        10,
+                        -10,
+                        99,
+                        100,
+                        -100,
+                        999999999,
+                        1000000000,
+                        INT32_MAX,
+                        INT32_MIN,
+                        INT32_MIN + 1};
+    for (size_t i = 0; i < sizeof i32s / sizeof i32s[0]; ++i) {
+        snprintf(ref, sizeof ref, "%d", (int)i32s[i]);
+        MyStr* got = mystr_from_i32(na, i32s[i]);
+        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_len(got) == strlen(ref));
+        snprintf(ref, sizeof ref, "%u", (u32)(u32)i32s[i]);
+        got = mystr_from_u32(na, (u32)i32s[i]);
+        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+    }
+    /* Every power of ten and its neighbours, where digit counts change. */
+    for (u32 p10 = 1; p10 <= 1000000000u; p10 *= 10u) {
+        for (u32 k = p10 - 1; k <= p10 + 1; ++k) {
+            snprintf(ref, sizeof ref, "%u", (u32)k);
+            MyStr* got = mystr_from_u32(na, k);
+            assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+            snprintf(ref, sizeof ref, "%d", -(int)k);
+            got = mystr_from_i32(na, -(i32)k);
+            assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        }
+        if (p10 == 1000000000u) {
+            break;
+        }
+    }
+    snprintf(ref, sizeof ref, "%u", 4294967295u);
+    assert(strcmp(mystr_cstr(mystr_from_u32(na, UINT32_MAX)), ref) == 0);
     const double reals[] = {0.0, -0.5, 3.14159265, 1e20, -123.456};
     for (size_t i = 0; i < sizeof reals / sizeof reals[0]; ++i) {
         snprintf(ref, sizeof ref, "%f", reals[i]);
@@ -172,8 +211,72 @@ static void numbers_match_printf(void) {
     mymem_arena_destroy(na);
 }
 
+/* The inline compares agree with memcmp: equal or not, and the same sign,
+ * for every length a word compare covers and either side of it, including
+ * bytes with the high bit set (memcmp compares them u32). */
+static int sign_of(int v) { return (v > 0) - (v < 0); }
+
+static void compares_match_memcmp(void) {
+
+    MyArena* ca = mymem_arena_create(1u << 16);
+    assert(ca != NULL);
+    u32 seed = 12345u;
+    char x[24];
+    char y[24];
+    for (int round = 0; round < 20000; ++round) {
+        const size_t n = (size_t)(round % 21);
+        for (size_t i = 0; i < n; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            x[i] = (char)(seed >> 16);
+            y[i] = x[i];
+        }
+        if (n != 0 && round % 3 != 0) { /* differ in one byte, anywhere */
+            seed = seed * 1103515245u + 12345u;
+            const size_t at = (seed >> 16) % n;
+            y[at] = (char)(y[at] ^ (char)(1 + (seed >> 24) % 255));
+        }
+        const int want = sign_of(n == 0 ? 0 : memcmp(x, y, n));
+        assert(sign_of(mystr_bytes_order(x, y, n)) == want);
+        assert(mystr_bytes_equal(x, y, n) == (want == 0));
+        MyStr* sx = mystr_new_exact(ca, x, n);
+        MyStr* sy = mystr_new_exact(ca, y, n);
+        assert(sign_of(mystr_cmp(sx, sy)) == want);
+        assert(mystr_eq(sx, sy) == (want == 0));
+        mymem_arena_clear(ca);
+    }
+
+    /* mystr_copy_small copies exactly [0, n) for every n, touching nothing
+     * either side of it. */
+    for (size_t n = 0; n <= 80; ++n) {
+        char src[96];
+        char dst[100];
+        for (size_t i = 0; i < sizeof src; ++i) {
+            src[i] = (char)(i * 7 + 1);
+        }
+        memset(dst, 0x5A, sizeof dst);
+        mystr_copy_small(dst + 2, src, n);
+        assert(memcmp(dst + 2, src, n) == 0);
+        assert(dst[0] == 0x5A && dst[1] == 0x5A);
+        for (size_t i = n + 2; i < sizeof dst; ++i) {
+            assert(dst[i] == 0x5A);
+        }
+    }
+
+    /* A builder on the stack makes the same string as one in the arena. */
+    MyStrBuilder sb;
+    assert(mystr_builder_init(&sb, ca) == &sb);
+    mystr_builder_add_cstr(&sb, "item ");
+    mystr_builder_add_int(&sb, 42);
+    mystr_builder_add_char(&sb, ';');
+    MyStr* built = mystr_builder_end(&sb);
+    assert(built != NULL && strcmp(mystr_cstr(built), "item 42;") == 0);
+    assert(mymem_arena_get_used(ca) % 4u == 0); /* end leaves it aligned */
+    mymem_arena_destroy(ca);
+}
+
 int mystr_test_main(void) {
 
+    compares_match_memcmp();
     fmt_matches_printf();
     numbers_match_printf();
     intern_survives_pops();

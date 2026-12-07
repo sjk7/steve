@@ -9,6 +9,7 @@
 // All types are opaque. Strings are addressed by offset (a u32) in anything
 // that is saved; a MyStr* is only ever obtained from the arena being used.
 #include "mymem.h"
+#include <stdlib.h> /* _byteswap_* on MSVC */
 #include <string.h>
 
 #ifdef __cplusplus
@@ -55,7 +56,7 @@ struct MyStr {
 
 // --- Strings -----------------------------------------------------------------
 
-// Copy `n` bytes with fixed-size moves where it can: 4 to 16 bytes as two
+// Copy `n` bytes with fixed-size moves where it can: 4 to 64 bytes as
 // overlapping loads and stores, which compilers inline, instead of a memcpy
 // call whose size is only known at run time. Short strings are most of the
 // strings made, and at 8 bytes the call cost more than the copy. Reads and
@@ -63,8 +64,8 @@ struct MyStr {
 // inline builder adds and by the library.
 static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
 
-    unsigned char* d = (unsigned char*)dst;
-    const unsigned char* s = (const unsigned char*)src;
+    uchar* d = (uchar*)dst;
+    const uchar* s = (const uchar*)src;
     if (n >= 8 && n <= 16) {
         u64 a = 0;
         u64 b = 0;
@@ -79,7 +80,22 @@ static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
         memcpy(&b, s + n - 4, 4);
         memcpy(d, &a, 4);
         memcpy(d + n - 4, &b, 4);
-    } else if (n > 16) {
+    } else if (n > 16 && n <= 64) {
+        // 17 to 64 bytes: 16-byte chunks from the front and the back, which
+        // overlap in the middle, so every byte is copied with no loop and
+        // no call. 64 bytes is a typical identifier or path segment.
+        u64 w[8];
+        memcpy(w, s, 16);
+        memcpy(w + 2, s + n - 16, 16);
+        if (n > 32) {
+            memcpy(w + 4, s + 16, 16);
+            memcpy(w + 6, s + n - 32, 16);
+            memcpy(d + 16, w + 4, 16);
+            memcpy(d + n - 32, w + 6, 16);
+        }
+        memcpy(d, w, 16);
+        memcpy(d + n - 16, w + 2, 16);
+    } else if (n > 64) {
         memcpy(d, s, n);
     } else {
         for (size_t i = 0; i < n; ++i) {
@@ -111,10 +127,13 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
 // A number as a string, the same text std::to_string makes: decimal digits
 // with a leading '-' if negative; the double as "%f" (six decimals).
 // NULL (see mymem_last_error) if it does not fit.
-//   MyStr* id = mystr_from_int(arena, -42);       // "-42"
-MyStr* mystr_from_int(MyArena* arena, long long v);
-MyStr* mystr_from_uint(MyArena* arena, unsigned long long v);
+//   MyStr* id = mystr_from_i64(arena, -42);       // "-42"
+MyStr* mystr_from_i64(MyArena* arena, i64 v);
+MyStr* mystr_from_u64(MyArena* arena, u64 v);
 MyStr* mystr_from_float(MyArena* arena, double v);
+// 32-bit forms: the same text, computed in 32-bit arithmetic.
+MyStr* mystr_from_i32(MyArena* arena, i32 v);
+MyStr* mystr_from_u32(MyArena* arena, u32 v);
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
@@ -132,6 +151,107 @@ static inline u32 mystr_len(const MyStr* s) { return s->len; }
 // sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.
 MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 
+// Byte comparisons for short strings, done as word compares the compiler
+// inlines, instead of a memcmp call whose length is only known at run time.
+// 4 to 16 bytes are two overlapping loads per side; ordering byte-swaps the
+// words so an unsigned compare is memcmp's byte order. Longer strings go to
+// memcmp, whose call is then a small part of the work. Internal.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define MYSTR_BSWAP64(x) _byteswap_uint64(x)
+#define MYSTR_BSWAP32(x) ((u32)_byteswap_ulong(x))
+#define MYSTR_LITTLE_ENDIAN 1
+#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define MYSTR_BSWAP64(x) __builtin_bswap64(x)
+#define MYSTR_BSWAP32(x) __builtin_bswap32(x)
+#define MYSTR_LITTLE_ENDIAN 1
+#endif
+
+static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
+
+    if (n >= 8 && n <= 16) {
+        u64 a0 = 0, b0 = 0, a1 = 0, b1 = 0;
+        memcpy(&a0, a, 8);
+        memcpy(&b0, b, 8);
+        memcpy(&a1, a + n - 8, 8);
+        memcpy(&b1, b + n - 8, 8);
+        return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+    }
+    if (n >= 4 && n < 8) {
+        u32 a0 = 0, b0 = 0, a1 = 0, b1 = 0;
+        memcpy(&a0, a, 4);
+        memcpy(&b0, b, 4);
+        memcpy(&a1, a + n - 4, 4);
+        memcpy(&b1, b + n - 4, 4);
+        return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+    }
+    if (n > 16) {
+        // Unequal strings mostly differ early: settle those on the first
+        // word, and call memcmp only for the ones that may be equal.
+        u64 a0 = 0, b0 = 0;
+        memcpy(&a0, a, 8);
+        memcpy(&b0, b, 8);
+        return a0 == b0 && memcmp(a + 8, b + 8, n - 8) == 0;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i] != b[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Negative, 0 or positive, as memcmp orders the n bytes.
+static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
+
+#ifdef MYSTR_LITTLE_ENDIAN
+    if (n >= 8 && n <= 16) {
+        u64 x = 0, y = 0;
+        memcpy(&x, a, 8);
+        memcpy(&y, b, 8);
+        if (x == y) {
+            // The first 8 agree, so the overlapping last 8 decide it.
+            memcpy(&x, a + n - 8, 8);
+            memcpy(&y, b + n - 8, 8);
+        }
+        x = MYSTR_BSWAP64(x);
+        y = MYSTR_BSWAP64(y);
+        return (x > y) - (x < y);
+    }
+    if (n >= 4 && n < 8) {
+        u32 x = 0, y = 0;
+        memcpy(&x, a, 4);
+        memcpy(&y, b, 4);
+        if (x == y) {
+            memcpy(&x, a + n - 4, 4);
+            memcpy(&y, b + n - 4, 4);
+        }
+        x = MYSTR_BSWAP32(x);
+        y = MYSTR_BSWAP32(y);
+        return (x > y) - (x < y);
+    }
+    if (n > 16) {
+        u64 x = 0, y = 0;
+        memcpy(&x, a, 8);
+        memcpy(&y, b, 8);
+        if (x != y) { // decided in the first word, as most are
+            x = MYSTR_BSWAP64(x);
+            y = MYSTR_BSWAP64(y);
+            return (x > y) - (x < y);
+        }
+        return memcmp(a + 8, b + 8, n - 8);
+    }
+#endif
+    if (n < 4) {
+        for (size_t i = 0; i < n; ++i) {
+            if (a[i] != b[i]) {
+                return (int)(uchar)a[i] - (int)(uchar)b[i];
+            }
+        }
+        return 0;
+    }
+    return memcmp(a, b, n);
+}
+
 // 1 if the strings have the same length and bytes, else 0.
 //
 // Inline, as std::string's == is: as an out-of-line call it lost to == by
@@ -143,8 +263,7 @@ static inline int mystr_eq(const MyStr* a, const MyStr* b) {
     if (a == b) {
         return 1;
     }
-    return a->len == b->len &&
-           (a->len == 0 || memcmp(a->bytes, b->bytes, a->len) == 0);
+    return a->len == b->len && mystr_bytes_equal(a->bytes, b->bytes, a->len);
 }
 
 // Compares by length first, then bytes: negative, 0 or positive as `a` sorts
@@ -164,10 +283,10 @@ static inline int mystr_cmp(const MyStr* a, const MyStr* b) {
     if (a->len != b->len) {
         return a->len < b->len ? -1 : 1;
     }
-    if (a == b || a->len == 0) {
+    if (a == b) {
         return 0;
     }
-    return memcmp(a->bytes, b->bytes, a->len);
+    return mystr_bytes_order(a->bytes, b->bytes, a->len);
 }
 
 // mystr_cmp as qsort wants it: compares two `const MyStr*` taken from an
@@ -239,6 +358,17 @@ struct MyStrBuilder {
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena);
 
+// A builder in storage the caller owns, usually the stack, instead of in the
+// arena: the same as begin, but only the string is pushed, so a short string
+// costs its header, bytes and NUL and nothing else. Returns `b`, or NULL (see
+// mymem_last_error) if the arena cannot hold even the header.
+//   MyStrBuilder sb;
+//   mystr_builder_init(&sb, arena);
+//   mystr_builder_add_cstr(&sb, "id=");
+//   mystr_builder_add_int(&sb, n);
+//   MyStr* s = mystr_builder_end(&sb);
+MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena);
+
 // The out-of-line part of every add: growing the room, and the failures.
 MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 
@@ -276,9 +406,9 @@ static inline MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
 
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 
-// A number's digits, as mystr_from_int / mystr_from_uint write them.
+// A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
 MyResult mystr_builder_add_int(MyStrBuilder* b, long long v);
-MyResult mystr_builder_add_uint(MyStrBuilder* b, unsigned long long v);
+MyResult mystr_builder_add_uint(MyStrBuilder* b, u64 v);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set

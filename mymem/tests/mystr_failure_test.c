@@ -16,7 +16,7 @@
 /* The arena's used bytes, to compare after a failure. */
 typedef struct Snapshot {
     u32 used;
-    unsigned char bytes[256];
+    uchar bytes[256];
 } Snapshot;
 
 static Snapshot take_snapshot(const MyArena* a) {
@@ -211,7 +211,7 @@ int mystr_failure_test_main(void) {
         HEAD = 256
     };
     MyArena* many[ARENAS];
-    unsigned char head[HEAD];
+    uchar head[HEAD];
     for (int k = 0; k < ARENAS; ++k) {
         many[k] = mymem_arena_create(CAPACITY);
         assert(many[k] != NULL);

@@ -156,6 +156,27 @@ void mymem_os_release(uchar* data, u32 size);
 #include <sanitizer/asan_interface.h>
 #endif
 
+// Give back the used bytes from `from` on, exactly as a pop or a clear does:
+// fill them in debug builds, poison them for ASan, and lower the low-water
+// mark. Inline for the library's own hot paths (a builder giving back the
+// rest of its room on every string), which know from <= used_bytes;
+// mymem_arena_pop_to checks that, then does the same.
+static inline void mymem_arena_discard_to(MyArena* arena, u32 from) {
+
+    const u32 n = arena->used_bytes - from;
+#ifdef MYMEM_FILL_DISCARDED
+    memset(arena->data + from, MYMEM_DISCARDED_BYTE, n);
+#endif
+#ifdef MYMEM_ASAN
+    ASAN_POISON_MEMORY_REGION(arena->data + from, n);
+#endif
+    (void)n;
+    arena->used_bytes = from;
+    if (from < arena->low_water) {
+        arena->low_water = from;
+    }
+}
+
 // A fast, inline append for hot loops (mystr's builder). It takes the common
 // case straight through: the bytes fit in already-committed space, so no
 // commit, no error formatting, no cross-unit call. Anything else (needs

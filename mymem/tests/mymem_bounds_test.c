@@ -307,7 +307,7 @@ static u64 random_value(u64 max) {
     if (r & 1) {
         v = edges64[(r >> 1) % edges64_count] + ((r >> 20) % 5) - 2;
     } else {
-        const unsigned bits = (unsigned)((r >> 1) % 65);
+        const u32 bits = (u32)((r >> 1) % 65);
         v = bits == 64 ? next_random() : next_random() & (((u64)1 << bits) - 1);
     }
     return v <= max ? v : v % ((max == ~(u64)0) ? max : max + 1);

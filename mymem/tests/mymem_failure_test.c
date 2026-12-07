@@ -27,7 +27,7 @@
 /* The arena's used bytes, to compare after a failure. */
 typedef struct Snapshot {
     u32 used;
-    unsigned char bytes[256];
+    uchar bytes[256];
 } Snapshot;
 
 static Snapshot take_snapshot(const MyArena* a) {
@@ -108,15 +108,15 @@ static void write_bytes(const char* name, const void* bytes, size_t n) {
 static void write_arena_file(const char* name, u32 magic, u32 version,
                              u64 length, const void* data, size_t n) {
 
-    unsigned char file[64];
+    uchar file[64];
     assert(16 + n <= sizeof(file));
     int i = 0;
     for (i = 0; i < 4; ++i) {
-        file[i] = (unsigned char)(magic >> (8 * i));
-        file[4 + i] = (unsigned char)(version >> (8 * i));
+        file[i] = (uchar)(magic >> (8 * i));
+        file[4 + i] = (uchar)(version >> (8 * i));
     }
     for (i = 0; i < 8; ++i) {
-        file[8 + i] = (unsigned char)(length >> (8 * i));
+        file[8 + i] = (uchar)(length >> (8 * i));
     }
     if (n != 0) {
         memcpy(file + 16, data, n);
@@ -635,7 +635,7 @@ int mymem_overflow_test_main(void) {
                 "NOTE: the OS refused to commit 4 GiB: the top-end checks "
                 "were skipped\n");
     } else {
-        unsigned char* data = mymem_arena_get_data(big);
+        uchar* data = mymem_arena_get_data(big);
         /* Commit rounds up to 64 KiB steps; at the top it must stop at the
          * capacity (2^32 - 1), not wrap past it. */
         assert(mymem_arena_get_used(big) == max);
