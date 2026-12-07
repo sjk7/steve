@@ -176,12 +176,23 @@ int mymem_failure_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("push (NULL, nothing used)\n");
-    expect_null("push 7 bytes, 6 free", mymem_arena_push(a, 1, 7, 1));
+    /* The message names what was wanted and what is available, and says what
+     * to do, not just that it failed. */
+    expect_null_saying("push 7 bytes, 6 free",
+                       mymem_arena_push(a, 1, 7, 1),
+                       "wanted 7 bytes",
+                       "only 6 bytes are available",
+                       "create a larger arena");
     expect_null("push size * count overflowing",
                 mymem_arena_push(a, 0x10000, 0x10000, 1));
     expect_null("push a negative count", MYMEM_PUSH_ARRAY(a, int, -1));
-    expect_null("push aligned past the capacity",
-                mymem_arena_push(a, 1, 1, 4096));
+    /* Aligning to 4096 pads from the 10 used bytes to the next 4096 boundary,
+     * which is past the 16-byte capacity: the message shows the padding. */
+    expect_null_saying("push aligned past the capacity",
+                       mymem_arena_push(a, 1, 1, 4096),
+                       "of padding",
+                       "only 6 bytes are available",
+                       "create a larger arena");
     expect_null_saying("push aligned to 0",
                        mymem_arena_push(a, 1, 1, 0),
                        "cannot push 1 byte",
@@ -573,8 +584,14 @@ int mymem_overflow_test_main(void) {
     assert(mymem_arena_get_committed(big) == 0);
     assert(mymem_arena_write(big, "x", 1).success);
     assert(mymem_arena_get_committed(big) == 64u * 1024u);
-    expect_null("push 2^32 - 1 bytes into 2^32 - 2 free",
-                mymem_arena_push(big, 1, max, 1));
+    /* This arena is already the largest a u32 size allows, so "create a
+     * larger arena" would be useless advice: the message says so and offers
+     * what does apply instead. */
+    expect_null_saying("push 2^32 - 1 bytes into 2^32 - 2 free",
+                       mymem_arena_push(big, 1, max, 1),
+                       "cannot be made any larger",
+                       "pop or clear it",
+                       "split the data across several");
     expect_failure("write 2^32 - 1 bytes into 2^32 - 2 free",
                    mymem_arena_write(big, "x", max),
                    "4294967295 bytes",

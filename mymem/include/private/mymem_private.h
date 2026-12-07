@@ -2,6 +2,7 @@
 // mymem_private.h - Private header for mymem library
 #include "mymem.h"
 #include <stddef.h> /* NULL, size_t */
+#include <string.h> /* memcpy, for the inline append below */
 
 // Defines the opaque type that mymem.h declares as `typedef struct MyArena`.
 // An arena never grows or moves: `data` and `capacity_bytes` are const, set
@@ -113,6 +114,33 @@ void mymem_os_release(uchar* data, u32 size);
 #if defined(__SANITIZE_ADDRESS__) && !defined(MYMEM_ASAN)
 #define MYMEM_ASAN 1
 #endif
+#ifdef MYMEM_ASAN
+#include <sanitizer/asan_interface.h>
+#endif
+
+// A fast, inline append for hot loops (mystr's builder). It takes the common
+// case straight through: the bytes fit in already-committed space, so no
+// commit, no error formatting, no cross-unit call. Anything else (needs
+// committing, does not fit) goes to the real mymem_arena_write, which handles
+// it exactly as before. Returns 1 on success. Internal, not public API.
+static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
+                                         size_t size) {
+
+    if (size == 0) {
+        return 1;
+    }
+    // size <= committed - used, in one comparison (used <= committed always),
+    // so no addition can wrap.
+    if (size > (size_t)(arena->committed_bytes - arena->used_bytes)) {
+        return mymem_arena_write(arena, data, size).success != 0;
+    }
+#ifdef MYMEM_ASAN
+    ASAN_UNPOISON_MEMORY_REGION(arena->data + arena->used_bytes, size);
+#endif
+    memcpy(arena->data + arena->used_bytes, data, size);
+    arena->used_bytes += (u32)size;
+    return 1;
+}
 
 #define MYMEM_ARENA_VERSION 2
 // The bytes "MYAR" at the start of a saved file: 0x5241594D read as a

@@ -13,9 +13,14 @@
 static int in_arena(const MyArena* arena, const MyStr* s) {
 
     // A string's bytes end at the arena's used bytes or before, and its
-    // header plus those bytes must all be inside. `s->bytes` is only
-    // computed after `s` is known to be inside, and the bound is compared
-    // as offsets from the arena's start so no pointer arithmetic can wrap.
+    // header plus those bytes must all be inside. The bound is compared as
+    // offsets from the arena's start so no pointer arithmetic can wrap.
+    //
+    // `s` may point anywhere in the arena, including a byte that is not a
+    // string's start (mystr_at is asked to prove exactly that). The header
+    // is therefore read with memcpy, which has no alignment requirement, not
+    // by dereferencing `s`: a misaligned header must be reported as "not a
+    // string", not read as a MyStr.
     const uintptr_t base = (uintptr_t)mymem_arena_get_data(arena);
     const uintptr_t at = (uintptr_t)s;
     const u32 used = mymem_arena_get_used(arena);
@@ -23,15 +28,21 @@ static int in_arena(const MyArena* arena, const MyStr* s) {
         return 0;
     }
     const u32 off = (u32)(at - base);
-    const u32 len = s->len;
     // Header, bytes and the NUL must all be used bytes of this arena.
-    if (off + sizeof(MyStr) > used) {
+    if (off + sizeof(MyStr) + 1 > used) {
         return 0;
     }
+    // Address each byte through `at`, not through `s`: `s` names a MyStr but
+    // may be misaligned, and even &s->len would be member access through it.
+    u32 len = 0;
+    memcpy(&len, (const void*)at, sizeof len);
     if (len > used - off - (u32)sizeof(MyStr) - 1) {
         return 0;
     }
-    return s->bytes[len] == '\0';
+    const uintptr_t nul_at = at + sizeof(MyStr) + len;
+    char nul = 0;
+    memcpy(&nul, (const void*)nul_at, 1);
+    return nul == '\0';
 }
 
 // Room for the header, `n` bytes, and the NUL, aligned for the header.
@@ -91,12 +102,41 @@ MyStr* mystr_new(MyArena* arena, const char* s) {
     return mystr_new_n(arena, s, strlen(s));
 }
 
+// A formatted string first tries to fit here (on the stack), so the common
+// short case needs one vsnprintf, not two. Output at least this long falls
+// back to measuring, then formatting into the arena.
+#define MYSTR_FMT_STACK 256
+
 MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
 
-    // Measure on a copy of the arguments, then format into the arena.
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
+
+    // Fast path: one vsnprintf into a stack buffer. When the result fits, it
+    // is copied into the arena exactly once, with no measuring pass.
+    char stack_buf[MYSTR_FMT_STACK];
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
+    va_list once;
+    va_copy(once, args);
+    const int short_len = vsnprintf(stack_buf, sizeof stack_buf, fmt, once);
+    va_end(once);
+    if (short_len >= 0 && (size_t)short_len < sizeof stack_buf) {
+        MyStr* out = alloc(arena, (size_t)short_len);
+        if (out != NULL) {
+            memcpy(out->bytes, stack_buf, (size_t)short_len + 1);
+            finish(arena, out, (u32)short_len);
+        }
+        va_end(args);
+        return out;
+    }
+    if (short_len < 0) {
+        va_end(args);
+        return NULL; // malformed format
+    }
+
+    // Long path: it did not fit, so measure with the original args and format
+    // straight into the arena. (Rare: only for output >= MYSTR_FMT_STACK.)
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list measure;
     va_copy(measure, args);
@@ -233,32 +273,32 @@ typedef struct MyInternPage {
 
 static MYMEM_THREAD_LOCAL MyInternPage* intern_pages;
 
-static MyInternState* intern_state(MyArena* arena) {
+// This arena's intern state, if it already has one, else NULL.
+//
+// A slot recorded under this arena's id names this arena's state: an id is
+// unique for its life and mymem_arena_load changes it, so a slot with another
+// id belongs to another arena, or to this one before a load, and is skipped
+// by its id alone. Its offset is never used, which matters because a fresh
+// arena has committed nothing: another arena's offset could point at a page
+// that is PROT_NONE and fault if read.
+static MyInternState* state_at(MyArena* arena, u32 offset) {
+
+    assert(offset + sizeof(MyInternState) <= mymem_arena_get_used(arena));
+    MyInternState* state = (MyInternState*)(uintptr_t)mymem_arena_at(arena,
+                                                                     offset);
+    assert(state != NULL && state->magic == MYSTR_INTERN_MAGIC &&
+           state->offset == offset);
+    return state;
+}
+
+// Record `state` as this arena's intern state, under this arena's id, so
+// later lookups find it by id alone. A state adopted after a load still
+// records the id it was saved under; rewriting it here is what makes the id
+// name this arena from now on.
+static MyInternState* bind_state(MyArena* arena, MyInternState* state) {
 
     const u32 id = mymem_arena_id(arena);
-    // The state lives at a fixed offset in the arena, but the arena may have
-    // been loaded since, so find it by offset rather than by address.
-    // An entry names an offset, not an arena id: after a load the state is
-    // at the same offset in a new arena, whose id is new too. An offset
-    // that starts a valid state in this arena can only be this arena's own
-    // (another arena's offset would not hold MYSTR_INTERN_MAGIC there).
-    for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
-        for (u32 i = 0; i < p->used; ++i) {
-            MyInternState* found = (MyInternState*)(uintptr_t)mymem_arena_at(
-                arena, p->entries[i].offset);
-            if (found != NULL && found->magic == MYSTR_INTERN_MAGIC) {
-                return found;
-            }
-        }
-    }
-    MyInternState* state = (MyInternState*)mymem_arena_push_zero(
-        arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
-    if (state == NULL) {
-        return NULL;
-    }
-    state->magic = MYSTR_INTERN_MAGIC;
     state->arena = id;
-    state->offset = (u32)mymem_arena_offset_of(arena, state).value;
     if (intern_pages == NULL || intern_pages->used == INTERN_PAGE) {
         MyInternPage* page = (MyInternPage*)malloc(sizeof(MyInternPage));
         if (page == NULL) {
@@ -272,6 +312,66 @@ static MyInternState* intern_state(MyArena* arena) {
     intern_pages->entries[intern_pages->used].offset = state->offset;
     ++intern_pages->used;
     return state;
+}
+
+static MyInternState* find_state(MyArena* arena) {
+
+    const u32 id = mymem_arena_id(arena);
+    for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
+        for (u32 i = 0; i < p->used; ++i) {
+            if (p->entries[i].arena_id == id) {
+                return state_at(arena, p->entries[i].offset);
+            }
+        }
+    }
+    return NULL;
+}
+
+// An arena just loaded: mymem_arena_load gave it a new id, and no slot of its
+// own yet, but the bytes it now holds were written by the source arena and
+// include that arena's state, at some offset within these used bytes, still
+// recording the source's id. Find that state, checking it holds together at
+// its offset, and bind it to this arena under the new id. An offset that does
+// not hold a state is simply not it: the bytes are this arena's own and
+// committed, just not all of them a state.
+static MyInternState* adopt_state(MyArena* arena) {
+
+    const u32 used = mymem_arena_get_used(arena);
+    for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
+        for (u32 i = 0; i < p->used; ++i) {
+            const u32 offset = p->entries[i].offset;
+            if (offset + sizeof(MyInternState) > used) {
+                continue;
+            }
+            const MyInternState* state = (const MyInternState*)(uintptr_t)
+                mymem_arena_at(arena, offset);
+            if (state != NULL && state->magic == MYSTR_INTERN_MAGIC &&
+                state->offset == offset) {
+                return bind_state(arena, (MyInternState*)(uintptr_t)state);
+            }
+        }
+    }
+    return NULL;
+}
+
+static MyInternState* intern_state(MyArena* arena) {
+
+    MyInternState* found = find_state(arena);
+    if (found != NULL) {
+        return found;
+    }
+    found = adopt_state(arena);
+    if (found != NULL) {
+        return found;
+    }
+    MyInternState* state = (MyInternState*)mymem_arena_push_zero(
+        arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
+    if (state == NULL) {
+        return NULL;
+    }
+    state->magic = MYSTR_INTERN_MAGIC;
+    state->offset = (u32)mymem_arena_offset_of(arena, state).value;
+    return bind_state(arena, state);
 }
 
 static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
@@ -382,7 +482,10 @@ MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
     if (!b->failed.success) {
         return b->failed;
     }
-    if (n != 0 && !mymem_arena_write(b->arena, data, n).success) {
+    // Hot path: append straight into committed space with one inline copy;
+    // only the rare commit/failure case goes through mymem_arena_write (which
+    // then sets the message this builder reports at end).
+    if (n != 0 && !mymem_arena_write_fast(b->arena, data, n)) {
         b->failed = mymem_last_error();
         return b->failed;
     }
@@ -421,6 +524,28 @@ MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
+    // Fast path: one vsnprintf into a stack buffer, then append those bytes.
+    // The common short case avoids the measure pass and the pop dance below.
+    char stack_buf[MYSTR_FMT_STACK];
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
+    va_list once;
+    va_copy(once, args);
+    const int short_len = vsnprintf(stack_buf, sizeof stack_buf, fmt, once);
+    va_end(once);
+    if (short_len >= 0 && (size_t)short_len < sizeof stack_buf) {
+        va_end(args);
+        return mystr_builder_add(b, stack_buf, (size_t)short_len);
+    }
+    if (short_len < 0) {
+        va_end(args);
+        b->failed.success = 0;
+        return b->failed;
+    }
+
+    // Long path: measure, then format into the arena, then drop the NUL (the
+    // builder's bytes are followed by whatever the next add writes, and end
+    // terminates once). vsnprintf writes the NUL inside the space pushed, so
+    // the push is len + 1 and the pop takes the last byte back.
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list measure;
     va_copy(measure, args);
@@ -431,10 +556,6 @@ MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
         b->failed.success = 0;
         return b->failed;
     }
-    // Format into the arena, then drop the NUL: the builder's bytes are
-    // followed by whatever the next add writes, and end terminates once.
-    // (vsnprintf writes the NUL inside the space pushed, which is why the
-    // push is len + 1 and the pop takes the last byte back.)
     const u32 mark = mymem_arena_get_used(b->arena);
     char* p = (char*)mymem_arena_push(b->arena, (size_t)len + 1, 1, 1);
     if (p == NULL) {

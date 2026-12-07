@@ -27,9 +27,14 @@ struct MyStrBuilder {
 };
 
 // The first intern call in an arena pushes this once, so the index can be
-// found again after a load: the slot table in the library remembers the
-// arena only by its id, and the state names its own offset and the arena
-// it belongs to.
+// found again after a load: the library's per-thread slot table remembers
+// each arena's state by the arena's id and the state's offset, and this
+// state names its own offset and the arena it belongs to. The id is what
+// tells two arenas apart, since every arena's state starts near the top.
+// mymem_arena_load gives the loading arena a new id, so the state it loads
+// still records the id it was saved under; the loading arena's first intern
+// finds that state by its offset, checks it, rewrites its id to the arena's
+// own, and records it under that id, so from then on the id alone names it.
 #define MYSTR_INTERN_MAGIC 0x534E4953u // "SINS" little-endian
 
 typedef struct MyInternState {

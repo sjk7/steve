@@ -9,7 +9,9 @@ add_executable(mymem_test
     myslice_test.c
     mystr_test.c
     mystr_failure_test.c)
-target_link_libraries(mymem_test PRIVATE mymem::mymem mystr::mystr)
+# mystr links mymem PUBLIC, so naming both would link libmymem.a twice (and
+# the linker warns about the duplicate). mystr::mystr brings mymem with it.
+target_link_libraries(mymem_test PRIVATE mystr::mystr)
 # The bounds test checks the library's size arithmetic directly
 # (mymem_private.h), and starts a thread.
 target_include_directories(mymem_test PRIVATE ${PROJECT_SOURCE_DIR}/include/private)

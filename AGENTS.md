@@ -3,6 +3,16 @@
 These rules apply to every AI agent or LLM tool (Claude, Codex, Copilot,
 Cursor, Gemini, DeepSeek, and others). Follow them without being asked.
 
+## Never ignore a compiler error or warning
+
+Treat every compiler error and warning as a failure, from every compiler
+(clang, gcc, MSVC) and every config (debug, release, sanitizer, the
+Windows build). Never move on with one left: not because it is "pre-existing",
+"unrelated", "harmless", only a warning, or only in a test. Fix it at the
+cause (or, if it is a deliberate, documented exception, make the exception
+explicit and visible in the code/build). A clean build is part of "done";
+`AGENTS.md`'s push rule only applies after a clean one.
+
 ## Keep replies short - no visible reasoning
 
 - Do not narrate thinking, plans, or tool choices. No "let me...", no
