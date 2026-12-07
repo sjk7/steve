@@ -10,8 +10,11 @@
 // arena, or one that has been popped and reused, is caught rather than read.
 #include "mystr.h"
 
-// A builder that has not reserved has no header laid down yet.
-#define MYSTR_NO_HEADER ((u32)0xFFFFFFFFu)
+// b->header is the arena offset of the string header that reserve() lays down
+// ahead of the bytes, or this value when the builder never reserved and so
+// has no header in place yet. An arena holds at most MYMEM_MAX_SIZE bytes, so
+// no real offset can equal it.
+#define MYSTR_NO_RESERVED_HEADER ((u32)0xFFFFFFFFu)
 
 // A builder's state: the arena, where its bytes start (its mark), how many
 // bytes are there, and whether an add failed. A builder that reserved holds
@@ -23,7 +26,7 @@ struct MyStrBuilder {
     u32 start; // used_bytes when the builder began
     u32 len;   // bytes added so far
     MyResult failed;
-    u32 header;   // header offset from reserve, or MYSTR_NO_HEADER
+    u32 header;   // reserved header's offset, or MYSTR_NO_RESERVED_HEADER
     u32 reserved; // bytes the reserved header's string has room for
 };
 
