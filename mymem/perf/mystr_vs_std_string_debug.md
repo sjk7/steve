@@ -1,41 +1,16 @@
-# mystr vs std::string — debug numbers
+# mystr vs std::string — debug
 
-Source: `bindings/cpp/perf/mystr_bench_test.cpp`. 50,000 calls per operation,
-best of 5 timed runs after 4 untimed warm-ups. AC power, idle machine.
+50,000 calls per operation, best of 5 after 4 warm-ups. Both sides are
+unoptimised: a Debug library and a harness built to match
+(`-DMYMEM_BENCH_UNOPTIMISED=ON`).
 
-These are **unoptimised** numbers on both sides: the library is a Debug
-(`-O0 -g` / `/Od`) build and the harness is built to match with
-`-DMYMEM_BENCH_UNOPTIMISED=ON`. That switch exists because the harness
-otherwise forces `-O2` even in a Debug tree - timing `-O0` code measures the
-compiler - and refuses to run at all against an unoptimised library unless
-asked. Asking is the only way to get this table honestly.
+`ns` in parentheses for clang (mystr/std). A `tie` is under 3%. MSVC and
+MinGW run under Wine and are not comparable to clang's native arm64.
 
-The comparability rules are the same as the release table (see
-`mystr_vs_std_string_release.md`): both sides build and pay for their own
-destination, `builder` is measured with and without a reservation on **both**
-sides, and the file rows do the same size-then-read on both sides.
-
-**Build.** Three toolchains, two standards each, all Debug, no link-time
-optimisation:
-
-| column | compiler | flags |
-|---|---|---|
-| clang | Apple clang, native arm64 | `-O0 -g` |
-| MSVC | `cl.exe` 14.52 under Wine | `/Od /Z7 /Zc:__cplusplus` |
-| MinGW | `x86_64-w64-mingw32-g++` 14.2 under Wine | `-O0 -g` |
-
-Debug matters because it is where bugs are actually found. The point of these
-numbers is not that mystr is slower unoptimised - everything is - but that it
-does not fall apart: the cached hash and the builder still hold up, so
-stepping through a debugger shows the same shape of program the release build
+`write file` is reported `unstable`, not measured: it varied up to 4x between
 runs.
 
-**Two readings to be careful of:**
-
-- **Wine absolutes.** MSVC and MinGW run under Wine and are not comparable
-  to clang's native arm64. Compare winner and margin down a row.
-- **`write file` is `unstable`, not measured.** It varied up to 4x between
-  runs of the same binary; that is the filesystem, not either library.
+## 8-byte pieces (SSO)
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
@@ -54,8 +29,6 @@ runs.
 | intern vs `std::set` | std 15% (788.0/667.8) | std 17% (791.1/657.8) | std 5% | **mystr 6%** | **mystr 47%** | **mystr 49%** |
 | read file vs `std::string` | std 54% (1.031e+05/4.790e+04) | std 56% (1.110e+05/4.872e+04) | std 4% | std 13% | std 12% | std 10% |
 | write file vs `std::string` | unstable | unstable | unstable | unstable | unstable | unstable |
-
-Winner over the loser; ns in parentheses for clang, mystr/std.
 
 Winner over the loser; ns in parentheses for clang, mystr/std.
 
