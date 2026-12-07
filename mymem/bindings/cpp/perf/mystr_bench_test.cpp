@@ -770,6 +770,19 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
 
+    // Timing a library built without optimisation measures the compiler, not
+    // the library: the same rows differ by 2-4x. Refuse rather than print a
+    // table someone might quote.
+#if !defined(MYMEM_OPTIMISED) && !defined(MYSTR_BENCH_ALLOW_UNOPTIMISED)
+    std::fprintf(stderr,
+                 "mystr_bench_test: the library was built without "
+                 "optimisation (not a Release/RelWithDebInfo build), so these "
+                 "times would not mean anything.\n"
+                 "Build it with the release preset, or define "
+                 "MYSTR_BENCH_ALLOW_UNOPTIMISED to measure anyway.\n");
+    return 2;
+#endif
+
     timers_init();
 
     bool checks = false;

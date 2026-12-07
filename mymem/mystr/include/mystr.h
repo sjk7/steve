@@ -23,11 +23,17 @@ typedef struct MyStrBuilder MyStrBuilder;
 // after len are private - write them only through this API, never directly,
 // and do not depend on their order (it is the save/load format). Reading
 // len and bytes is stable and is what the inline accessors use.
-// MSVC in C++ mode has no flexible array member and warns C4200 at /W4; the
-// declaration is valid C99, and C++ compiles it as the same trailing array.
+// The flexible array member is C99, but this header is also included from
+// C++, where it is a compiler extension: MSVC warns C4200 at /W4, and GCC and
+// Clang warn about a C99 extension under -Wpedantic. The declaration is
+// correct C99 and every supported C++ compiler accepts it as the same
+// trailing array, so the warning is turned off for exactly this struct.
 #if defined(_MSC_VER) && defined(__cplusplus)
 #pragma warning(push)
 #pragma warning(disable : 4200) /* nonstandard extension: zero-sized array */
+#elif defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wc99-extensions"
 #endif
 struct MyStr {
     u32 len;
@@ -37,6 +43,8 @@ struct MyStr {
 };
 #if defined(_MSC_VER) && defined(__cplusplus)
 #pragma warning(pop)
+#elif defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
+#pragma GCC diagnostic pop
 #endif
 
 // --- Strings -----------------------------------------------------------------
