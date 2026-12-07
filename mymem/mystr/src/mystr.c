@@ -474,23 +474,33 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     return b;
 }
 
-MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+// The part of mystr_builder_add that can fail, kept out of line so the
+// success path below needs no stack frame and no 24-byte MyResult return
+// slot. A builder appends many short pieces; the prologue and the struct
+// copy cost more than moving the bytes.
+static MyResult builder_add_slow(MyStrBuilder* b) {
 
     if (b == NULL || b->arena == NULL) {
         return mymem_last_error();
     }
+    // Already failed: report that, exactly as the check at the top of the
+    // old single-function version did.
     if (!b->failed.success) {
         return b->failed;
     }
-    // Hot path: append straight into committed space with one inline copy;
-    // only the rare commit/failure case goes through mymem_arena_write (which
-    // then sets the message this builder reports at end).
-    if (n != 0 && !mymem_arena_write_fast(b->arena, data, n)) {
-        b->failed = mymem_last_error();
-        return b->failed;
-    }
-    b->len += (u32)n;
+    b->failed = mymem_last_error();
     return b->failed;
+}
+
+MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+
+    if (b != NULL && b->arena != NULL && b->failed.success &&
+        (n == 0 || mymem_arena_write_fast(b->arena, data, n))) {
+        b->len += (u32)n;
+        const MyResult good = {1, "", 0};
+        return good;
+    }
+    return builder_add_slow(b);
 }
 
 MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {

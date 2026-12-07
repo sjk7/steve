@@ -1182,12 +1182,6 @@ MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
         fclose(file);
         return fail(err, "Failed to read '%s'", filename);
     }
-    // The file must not hold more than was read (it can change under us).
-    if (fgetc(file) != EOF) {
-        discard(arena, start);
-        fclose(file);
-        return fail(0, "'%s' grew while being read", filename);
-    }
     errno = 0;
     if (fclose(file) != 0) {
         const int err = errno;

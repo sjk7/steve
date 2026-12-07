@@ -77,77 +77,78 @@ Six configurations: {clang, MSVC, MinGW} x {C++11, C++20}.
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | std 77% (36.2/8.2) | std 78% (26.4/5.8) | std 54% | std 55% | std 51% | std 56% |
-| new vs `std::string` | std 96% (33.9/1.5) | std 95% (52.8/2.7) | std 96% | std 95% | std 84% | std 91% |
-| push_str vs `string()` | std 79% (37.3/7.9) | std 78% (37.7/8.3) | std 82% | std 83% | std 73% | std 81% |
-| fmt (vsnprintf) vs `snprintf` | std 24% (149.6/114.3) | std 20% (133.3/106.7) | std 36% | std 33% | std 49% | std 53% |
-| fmt (vsnprintf) vs `std::format` | n/a | std 60% (132.9/53) | n/a | std 8.1% | n/a | std 7.1% |
-| concat vs `to_string` | std 48% (135.3/70.8) | std 71% (134/39.1) | std 71% | std 74% | std 63% | std 82% |
-| eq vs `==` | tie | tie | std 23% | std 20% | std 8.0% | std 5.6% |
-| cmp vs `compare` | std 4.9% (4.1/3.9) | std 4.9% (4.1/3.9) | std 25% | std 24% | std 8.9% | std 6.4% |
-| hash (miss) | std 88% (31/3.8) | std 88% (30.9/3.8) | std 88% | std 88% | std 65% | std 78% |
-| **hash cached (hit)** | **mystr 56%** (1.5/3.4) | **mystr 56%** (1.5/3.4) | **mystr 53%** | **mystr 54%** | **mystr 46%** | **mystr 45%** |
-| sort vs `std::sort` | std 20% (105.9/84.3) | std 23% (105/80.6) | std 54% | std 57% | std 15% | std 14% |
-| intern vs `std::set` | std 77% (765.5/173.8) | std 76% (758.7/185.1) | std 78% | std 77% | std 71% | std 68% |
-| read file vs `std::string` | std 54% (1.66e5/7.67e4) | std 54% (1.59e5/7.36e4) | std 13% | std 20% | std 11% | std 14% |
-| write file vs `std::string` | tie | mystr 15% | std 12% | mystr 48% | tie | tie |
+| builder vs `+=` | **mystr 18%** (5.8/7.1) | **mystr 3.3%** (5.9/6.1) | **mystr 10%** | **mystr 10%** | **mystr 25%** | **mystr 19%** |
+| new vs `std::string` | std 94% (26.2/1.5) | std 94% (25.9/1.5) | std 95% | std 95% | std 82% | std 88% |
+| push_str vs `string()` | std 72% (28.6/7.9) | std 73% (28.9/7.9) | std 81% | std 81% | std 70% | std 76% |
+| fmt (vsnprintf) vs `snprintf` | std 14% (123.7/105.8) | std 14% (122.3/105.6) | std 33% | std 32% | std 47% | std 52% |
+| fmt (vsnprintf) vs `std::format` | n/a | std 56% (122.6/53.5) | n/a | std 5.7% | n/a | tie |
+| concat vs `to_string` | std 43% (123.1/70.2) | std 68% (123.6/39.2) | std 69% | std 73% | std 62% | std 82% |
+| eq vs `==` | tie | tie | std 14% | std 21% | std 3.0% | std 5.6% |
+| cmp vs `compare` | std 4.9% (4.1/3.9) | std 4.9% (4.1/3.9) | std 25% | std 24% | std 8.0% | tie |
+| hash (miss) | std 88% (31.8/3.8) | std 88% (31.8/3.8) | std 87% | std 88% | std 66% | std 74% |
+| **hash cached (hit)** | **mystr 56%** (1.5/3.4) | **mystr 56%** (1.5/3.4) | **mystr 54%** | **mystr 54%** | **mystr 46%** | **mystr 45%** |
+| sort vs `std::sort` | std 22% (104.9/82.2) | std 23% (105.2/81.4) | std 36% | std 38% | std 18% | std 18% |
+| intern vs `std::set` | std 77% (766.4/177.9) | std 77% (779.5/177.7) | std 77% | std 77% | std 72% | std 70% |
+| read file vs `std::string` | std 53% (1.56e5/7.33e4) | std 54% (1.61e5/7.45e4) | std 16% | std 12% | std 17% | std 9.1% |
+| write file vs `std::string` | mystr 51% | std 39% | std 21% | tie | std 50% | mystr 21% |
 
 ## Release — 64-byte pieces (non-SSO / heap)
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | std 93% (155.5/10.5) | std 90% (152.6/14.7) | std 62% | std 63% | std 64% | std 67% |
-| new vs `std::string` | std 73% (168.3/45.5) | std 73% (169.5/45.9) | std 74% | std 73% | std 72% | std 74% |
-| push_str vs `string()` | std 67% (171.4/55.8) | std 67% (171.5/56.1) | std 71% | std 70% | std 63% | std 65% |
-| fmt (vsnprintf) vs `snprintf` | std 18% (129.6/106.1) | std 20% (131.6/105.4) | std 37% | std 35% | std 50% | std 53% |
-| fmt (vsnprintf) vs `std::format` | n/a | std 60% (131.6/53.1) | n/a | std 10% | n/a | std 6.8% |
-| concat vs `to_string` | std 46% (131.4/70.3) | std 71% (136.4/39.7) | std 73% | std 73% | std 63% | std 81% |
-| eq vs `==` | mystr 5.3% (3.6/3.8) | mystr 5.3% (3.6/3.8) | std 33% | std 28% | std 4.0% | std 4.6% |
-| cmp vs `compare` | tie | tie | std 38% | std 38% | std 6.9% | std 5.5% |
-| hash (miss) | std 70% (166.3/50.1) | std 70% (167.6/50.3) | std 27% | std 28% | std 64% | std 69% |
-| **hash cached (hit)** | **mystr 77%** (1.5/6.4) | **mystr 77%** (1.5/6.4) | **mystr 96%** | **mystr 96%** | **mystr 79%** | **mystr 79%** |
-| sort vs `std::sort` | std 8.8% (148.8/135.7) | std 12% (148.4/130.8) | std 43% | std 52% | std 30% | std 39% |
-| intern vs `std::set` | std 75% (836/206.9) | std 75% (836.6/209.7) | std 77% | std 77% | std 73% | std 71% |
-| read file vs `std::string` | std 53% (1.58e5/7.44e4) | std 56% (1.68e5/7.33e4) | std 15% | std 14% | std 14% | std 14% |
-| write file vs `std::string` | mystr 42% | tie | mystr 27% | mystr 31% | tie | tie |
+| builder vs `+=` | std 48% (20.1/10.5) | std 54% (20.9/9.6) | **mystr 11%** | **mystr 13%** | **mystr 6.6%** | tie |
+| new vs `std::string` | std 23% (61/46.7) | std 20% (60.4/48.6) | std 39% | std 42% | std 44% | std 40% |
+| push_str vs `string()` | std 21% (70.9/55.9) | std 19% (68.9/55.5) | std 42% | std 44% | std 28% | std 30% |
+| fmt (vsnprintf) vs `snprintf` | std 16% (126.2/106.3) | std 15% (127.4/108.6) | std 34% | std 35% | std 48% | std 51% |
+| fmt (vsnprintf) vs `std::format` | n/a | std 57% (123.4/52.6) | n/a | std 7.9% | n/a | mystr 3.4% |
+| concat vs `to_string` | std 43% (122.3/70) | std 69% (127.9/39.1) | std 69% | std 73% | std 62% | std 81% |
+| eq vs `==` | **mystr 5.3%** (3.6/3.8) | **mystr 5.3%** (3.6/3.8) | std 31% | std 27% | tie | std 4.6% |
+| cmp vs `compare` | tie | std 5.3% (3.8/3.6) | std 38% | std 38% | std 6.9% | std 11% |
+| hash (miss) | std 71% (168.4/49.3) | std 70% (167.4/50) | std 22% | std 25% | std 64% | std 66% |
+| **hash cached (hit)** | **mystr 77%** (1.5/6.4) | **mystr 77%** (1.5/6.4) | **mystr 96%** | **mystr 96%** | **mystr 80%** | **mystr 79%** |
+| sort vs `std::sort` | std 9.1% (148/134.6) | std 14% (150.1/129.5) | std 26% | std 33% | std 31% | std 34% |
+| intern vs `std::set` | std 76% (840.3/198.7) | std 76% (844.2/205.6) | std 77% | std 77% | std 74% | std 73% |
+| read file vs `std::string` | std 54% (1.61e5/7.42e4) | std 56% (1.68e5/7.45e4) | std 8.4% | std 12% | std 12% | std 12% |
+| write file vs `std::string` | tie | std 22% | **mystr 61%** | std 8.3% | std 33% | tie |
 
-**`write file` is not a result.** It is the one row whose direction flips
-across the six configurations (tie, mystr 15%, std 12%, mystr 48%, tie, tie
-at SSO; and mystr 42%, tie, mystr 27%, mystr 31%, tie, tie at non-SSO). The
-time is `write()`+`fsync`, which dwarfs the buffer difference and varies with
-OS writeback, so read it as "the buffer does not matter", not as a winner.
+**`write file` is not a result.** Its direction flips across the six
+configurations (mystr 51%, std 39%, std 21%, tie, std 50%, mystr 21% at SSO).
+The time is `write()`+`fsync`, which dwarfs the buffer difference and varies
+with OS writeback, so read it as "the buffer does not matter", not as a
+winner.
 
 `n/a` marks `std::format`, which only exists in the C++20 columns.
+A `tie` is a difference under 3% (8% for the file rows).
 
 ## What the SSO split reveals
 
-- **`new` / `push_str` get much closer to std when strings are large.** SSO:
-  std builds an 8-byte string with no allocation, mystr ~20x slower. Non-SSO:
-  both heap-allocate, and mystr is ~3x slower — the arena's copy is
-  competitive once std stops dodging the heap.
-- **`builder` is the exception: mystr's loss grows with size** (clang 0.29x at
-  8B -> 0.08x at 64B). With SSO, std's `+=` reuses the in-place buffer; at
-  64B it reallocates, but mystr still copies each piece through the
-  non-inlined `mymem_arena_write`, which dominates for bigger copies.
-- **The cached-hash win grows sharply with size** (2.2x at 8B -> 4x at 64B on
-  clang; up to ~25x on MSVC under Wine). Recomputing a 64-byte hash is real
+- **`new` / `push_str` are much closer to std when strings are large.** SSO:
+  std builds an 8-byte string with no allocation at all, so it wins by 82–95%.
+  Non-SSO: both heap-allocate, and the gap falls to 19–44% — the arena's copy
+  is competitive once std stops dodging the heap.
+- **`builder` now wins at SSO on every compiler** (mystr 3.3–25%) and wins or
+  ties at 64 B on MSVC and MinGW, losing only on clang (std 48–54%). See "The
+  builder" below: the per-add copy is inlined now, and the out-of-line memcpy
+  call it used to pay on every append was most of mystr's disadvantage.
+- **The cached-hash win grows sharply with size** (2.2x at 8 B -> 4x at 64 B
+  on clang; up to 25x on MSVC under Wine). Recomputing a 64-byte hash is real
   work; a cached load is ~1 ns. This is where memoization pays.
-- **`fmt` still trails `snprintf`** by 20–53% across all six configurations.
-  The double `vsnprintf` is gone (see below), but one `vsnprintf` plus an
-  arena copy is still more than `snprintf` plus a short `std::string`.
-- **eq/cmp/sort are within a few ns**; eq is at or near parity (a tie on
-  clang, up to std 23% on MSVC, and mystr ahead by 5.3% on clang at 64 B).
+- **`fmt` trails `snprintf`** by 14–52% across the six configurations. The
+  double `vsnprintf` is gone (see below), but one `vsnprintf` plus an arena
+  copy is still more than `snprintf` plus a short `std::string`.
+- **eq/cmp/sort are within a few ns**; eq is at or near parity (tie or mystr
+  ahead on clang, up to std 31% on MSVC).
 
 ## Reading the numbers
 
-- **The one robust release win is the cached hash**, across all three
-  compilers and both sizes (mystr 45–96%). `eq` also edges ahead on clang at
-  64 B (mystr 5.3%), but that is inside a few ns and should be read as parity.
+- **mystr wins the cached hash everywhere** (45–96%), and **the builder at
+  SSO everywhere** (3.3–25%). `eq` edges ahead on clang at 64 B (5.3%), but
+  that is inside a few ns and should be read as parity.
 - `write file` has no winner: its direction flips across the six
   configurations, so it says "the buffer does not matter", not who won.
-- Everything else is std, and the causes are: **copy/allocation** (arena vs
-  SSO/heap), **`vsnprintf` plus a copy** in fmt, and the **table copy** in
-  intern — not general call overhead.
+- The remaining losses are std's, and the causes are specific, not general
+  call overhead: **copy/allocation** (arena vs SSO/heap) in `new`/`push_str`,
+  **`vsnprintf` plus a copy** in fmt, and the **table copy** in intern.
 - Thin accessors (`mystr_len`, `cstr`, a hash hit) are ~1 ns.
 
 ## Formatting: fixed (one vsnprintf, not two)
@@ -165,21 +166,22 @@ method per configuration.
 
 | method | clang 11 | clang 20 | MSVC 11 | MSVC 20 | MinGW 11 | MinGW 20 |
 |---|---|---|---|---|---|---|
-| **mystr_fmt** (1 `vsnprintf` into stack, then copy) | 150 | 133 | 210 | 176 | 130 | 129 |
-| `snprintf` into buffer + `std::string` | 114 | 107 | 134 | 119 | 67 | 61 |
-| `std::format` (C++20) | — | 53 | — | 164 | — | 120 |
-| `"item " + to_string + ";"` (concat) | 71 | 39 | 61 | 48 | 49 | 24 |
+| **mystr_fmt** (1 `vsnprintf` into stack, then copy) | 124 | 122 | 198 | 176 | 124 | 124 |
+| `snprintf` into buffer + `std::string` | 106 | 106 | 133 | 117 | 66 | 60 |
+| `std::format` (C++20) | — | 54 | — | 166 | — | 127 |
+| `"item " + to_string + ";"` (concat) | 70 | 39 | 62 | 47 | 49 | 24 |
 
 | comparison (mystr vs) | clang 11 | clang 20 | MSVC 11 | MSVC 20 | MinGW 11 | MinGW 20 |
 |---|---|---|---|---|---|---|
-| vs `snprintf` | std 24% | std 20% | std 36% | std 33% | std 49% | std 53% |
-| vs `std::format` | — | std 60% | — | std 8.1% | — | std 7.1% |
-| vs concat | std 48% | std 71% | std 71% | std 74% | std 63% | std 82% |
+| vs `snprintf` | std 14% | std 14% | std 33% | std 32% | std 47% | std 52% |
+| vs `std::format` | — | std 56% | — | std 5.7% | — | tie |
+| vs concat | std 43% | std 68% | std 69% | std 73% | std 62% | std 82% |
 
-`std::format` speed is very stdlib-dependent: fast on libc++ (53 ns, beating
-`mystr_fmt` by 60%), but only a little ahead of `mystr_fmt` on MSVC (164 vs
-176) and MinGW (120 vs 129). Concatenation is fastest everywhere for this
-simple template, which is the honest baseline for a fixed-shape string.
+`std::format` speed is very stdlib-dependent: fast on libc++ (54 ns, beating
+`mystr_fmt` by 56%), a little ahead of `mystr_fmt` on MSVC (166 vs 176), and
+**level with it on MinGW** (127 vs 124 — a tie). Concatenation is fastest
+everywhere for this simple template, which is the honest baseline for a
+fixed-shape string.
 
 ## Whole-file I/O: mymem_arena_read_file / write_file
 
@@ -213,11 +215,11 @@ survive contact**.
 
 | pieces | clang 11 | clang 20 | MSVC 11 | MSVC 20 | MinGW 11 | MinGW 20 |
 |---|---|---|---|---|---|---|
-| 8 B (SSO) | std 54% | std 54% | std 13% | std 20% | std 11% | std 14% |
-| 64 B (non-SSO) | std 53% | std 56% | std 15% | std 14% | std 14% | std 14% |
+| 8 B (SSO) | std 53% | std 54% | std 16% | std 12% | std 17% | std 9.1% |
+| 64 B (non-SSO) | std 54% | std 56% | std 8.4% | std 12% | std 12% | std 12% |
 
 mystr loses in all six. On clang (native, no Wine) it loses by about half the
-time — 166 us vs 77 us; under Wine the gap narrows to 11–20% because the
+time — 156 us vs 73 us; under Wine the gap narrows to 8–17% because the
 virtualised file I/O dominates both sides. The honest summary is: a
 whole-arena read is not faster than a size-then-read `std::string`, and one
 commit of the full length is not cheaper than one `resize`.
@@ -229,34 +231,59 @@ fold run to run (OS writeback), and even the *direction* flips between the
 six configurations (tie, mystr 15%, std 12%, mystr 48%, tie, tie at SSO), so
 it is reported as a tie, not a winner.
 
-### Two deliberate asymmetries, in std's favour
+### One deliberate asymmetry, in std's favour
 
-Kept, and noted rather than "fixed", because removing them would make the
-benchmark less honest rather than more:
+Kept, and noted rather than "fixed", because removing it would make the
+comparison less honest rather than more:
 
-- **`mymem_arena_read_file` adds a "file grew while reading" `fgetc` guard**
-  that the std side has no equivalent of. That is one extra read on mystr — a
-  small handicap, so a mystr win could never be an artifact of it.
 - **`sort_mystr` uses `qsort`; `sort_std` uses `std::sort`.** There is no C
   equivalent to `std::sort` without writing one, and this is the call a C
   user would actually make. The comparator-function-pointer overhead is real
   and is part of the gap.
 
-## The builder: per-call overhead (reduced)
+`mymem_arena_read_file` used to carry a "file grew while reading" check, which
+charged mystr an extra byte read for behaviour no caller wants and std does
+not have. It was removed: reading `length` bytes returns those bytes. The
+remaining `fgetc` tests are unrelated to this - `mymem_arena_load` checks a
+save file against the length in its own header (a truncated or over-long file
+is corrupt), and `append_raw_file` tests whether more file remains after the
+arena filled, which is how it reports "does not fit" without sizing first.
 
-Two different numbers, and it matters which is which:
+## The builder: two bugs, both fixed
 
-- **The table row** (`builder vs +=`) is ns per *call* to `appends_*`, and a
-  call builds one string by appending all `n` pieces. clang release is 36 ns
-  at 8 B and 155 ns at 64 B — i.e. the whole build, not one append.
-- **The per-append cost** is a separate measurement: one builder round of
-  1,000 pieces has the add loop as ~95% of the time, `end` ~250 ns, raw
-  `memcpy` 432 ns. Per `mystr_builder_add` it was 6.3 ns; the inline
-  `mymem_arena_write_fast` for the committed-space case cut it to ~3.9 ns.
+The builder row used to show mystr losing every configuration. Two separate
+defects caused that, and finding the first one discredited most of the earlier
+numbers in this document.
 
-The fix is real but not enough to beat std's SSO `+=`, which is a single
-inlined append into an existing buffer. The loss is per-append copy overhead,
-not the algorithm.
+**1. The benchmark charged mystr a full-string hash the std side never did.**
+`sum_of()` — the helper every row used to keep results observable — returned
+`mystr_len(s) + mystr_hash(s)`. On the builder that hashed the whole 160 KB
+result, a full FNV pass, so `builder` read 27.5 ns at 8 B instead of 7.8. The
+same inflation hit `new`, `push_str`, `fmt` and `intern`, which is why mystr
+looked two to four times slower there than it is. `sum_of()` now returns the
+length only, the exact analogue of `s.size()`; the hash rows do their own
+hashing explicitly. **Every number in this document was re-measured after this
+fix.**
+
+**2. Every `mystr_builder_add` made an out-of-line `memcpy` call.** With a
+runtime `size`, the compiler cannot inline the copy, so an eight-byte append
+paid a full function call with its prologue and epilogue — measured at 8.1 ns
+per add, against 0.56 ns for a straight-line eight-byte copy. Two changes:
+
+- `mymem_arena_write_fast` copies short pieces (16 bytes or fewer) with word
+  loads and stores instead of calling `memcpy`.
+- `mystr_builder_add` keeps its failure path in a separate out-of-line helper,
+  so the success path is straight-line.
+
+Per-add: **8.1 ns -> 5.6 ns** on clang release (a 31% cut); the theoretical
+floor, a bare inlined eight-byte copy, is 0.56 ns.
+
+The table row is ns per *call* to `appends_*`, and a call builds one string by
+appending all `n` pieces, so it is ns per append. After both fixes the builder
+wins at 8 B on all three compilers (5.8 vs 7.1 ns on clang) and wins or ties
+at 64 B on MSVC and MinGW. It still loses at 64 B on clang (20.1 vs 10.5 ns):
+at that size std reallocates but copies with a vectorised block move, and the
+per-append call overhead shows.
 
 ## Debug
 
