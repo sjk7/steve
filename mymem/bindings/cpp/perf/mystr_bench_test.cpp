@@ -36,6 +36,10 @@
 #include <algorithm>
 #if defined(_WIN32)
 #include <io.h>
+// windows.h must come first: mmsystem.h uses its types without including it.
+#include <windows.h>
+#include <mmsystem.h> // timeBeginPeriod
+#pragma comment(lib, "winmm.lib")
 #define BENCH_FILENO _fileno
 #define BENCH_SYNC _commit
 #else
@@ -74,15 +78,34 @@ namespace {
 
 // --- Timing ------------------------------------------------------------------
 
+#if defined(_MSC_VER)
+// The counter frequency never changes, so ask for it once rather than on
+// every reading. timers_init() also raises the system timer resolution: at
+// the default 15.6 ms granularity a sub-millisecond measurement is rounded by
+// the scheduler, which is exactly the noise this benchmark must not have.
+static LONGLONG qpc_freq = 0;
+
+void timers_init() {
+
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    qpc_freq = f.QuadPart != 0 ? f.QuadPart : 1;
+    timeBeginPeriod(1);
+}
+
+void timers_done() { timeEndPeriod(1); }
+#else
+void timers_init() {}
+void timers_done() {}
+#endif
+
 int64_t now_ns() {
 
 #if defined(_MSC_VER)
     LARGE_INTEGER t;
-    LARGE_INTEGER f;
     QueryPerformanceCounter(&t);
-    QueryPerformanceFrequency(&f);
     const long double ns = (long double)t.QuadPart * 1e9L /
-                           (long double)f.QuadPart;
+                           (long double)qpc_freq;
     return (int64_t)(ns > 0 ? ns : 0);
 #else
     return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -748,6 +771,8 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
 
+    timers_init();
+
     bool checks = false;
     long reps = 50000;
     for (int i = 1; i < argc; ++i) {
@@ -838,5 +863,6 @@ int main(int argc, char** argv) {
     std::printf("\n(sink %llu)\n", (unsigned long long)g_sink);
     std::remove(kBigFile);
     std::remove(kOutFile);
+    timers_done();
     return fails;
 }
