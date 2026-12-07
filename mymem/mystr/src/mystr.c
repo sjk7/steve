@@ -498,7 +498,7 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
         b->arena = arena;
         b->start = mymem_arena_get_used(arena);
         b->failed.success = 1;
-        b->header = MYSTR_NO_HEADER;
+        b->header = MYSTR_NO_RESERVED_HEADER;
         b->reserved = 0;
     }
     return b;
@@ -541,9 +541,10 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
         b->failed = r;
         return r;
     }
-    if (b->header != MYSTR_NO_HEADER || b->len != 0) {
-        // A header can only go first while nothing has been added, and it is
-        // laid down once: a second reserve would have to move the bytes.
+    const int already_has_header = b->header != MYSTR_NO_RESERVED_HEADER;
+    if (already_has_header || b->len != 0) {
+        // The header can only go first while nothing has been added, and it
+        // is laid down once: a second reserve would have to move the bytes.
         return r;
     }
     // Only the header is pushed here. The bytes follow it, and end() pushes
@@ -668,9 +669,10 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         b->failed.success = 0;
         return NULL; // the bytes are no longer contiguous
     }
-    if (b->header != MYSTR_NO_HEADER) {
-        // reserve pushed the header with MyStr's alignment, so this is
-        // aligned; the cast cannot show that.
+    if (b->header != MYSTR_NO_RESERVED_HEADER) {
+        // reserve() laid the header down ahead of the bytes, so the string is
+        // whole and needs no move. It pushed the header with MyStr's
+        // alignment, so this is aligned; the cast cannot show that.
         const uintptr_t at = (uintptr_t)mymem_arena_get_data(arena) +
                              (uintptr_t)b->header;
         MyStr* out = (MyStr*)at;
