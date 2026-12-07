@@ -168,6 +168,51 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
     return 1;
 }
 
+// A fast, inline push for hot paths that are about to write the space
+// themselves (mystr_new_n). It is mymem_arena_push for the common case: the
+// request fits in already-committed space at an address that is already
+// aligned, so there is nothing to commit, pad or report. Anything else goes
+// to the real mymem_arena_push, which handles it exactly as before.
+//
+// Returns the space, or NULL. On NULL the caller must go through
+// mymem_last_error for the message only if `*fast` is 1; a NULL with `*fast`
+// set to 0 came from the slow path and has a message already.
+//
+// `align` must be a power of two. Alignment padding is only skipped when
+// used_bytes already lands on it, which is the case for the strings this
+// library pushes (every push is at least 4-aligned, and MyStr needs 4).
+static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
+                                          u32 align, int* fast) {
+
+    *fast = 0;
+    // Push sizes here are not multiples of the alignment (a MyStr is 12 bytes
+    // of header, its bytes, then a NUL), so the top often needs a few bytes
+    // of padding to reach `align`. Account for it up front: the whole request
+    // must still fit in committed space.
+    const uintptr_t base = (uintptr_t)arena->data;
+    const u32 used = arena->used_bytes;
+    const u32 misalign = (u32)((base + used) & (uintptr_t)(align - 1));
+    const u32 pad = misalign != 0 ? align - misalign : 0;
+    if ((size_t)pad + size < (size_t)(arena->committed_bytes - used)) {
+        if (pad != 0) {
+            // The skipped bytes count as used, so zero them: save() writes
+            // every used byte and ASan must not see them as poisoned.
+#ifdef MYMEM_ASAN
+            ASAN_UNPOISON_MEMORY_REGION(arena->data + used, pad);
+#endif
+            memset(arena->data + used, 0, pad);
+        }
+        uchar* const p = arena->data + used + pad;
+#ifdef MYMEM_ASAN
+        ASAN_UNPOISON_MEMORY_REGION(p, size);
+#endif
+        arena->used_bytes = used + pad + (u32)size;
+        *fast = 1;
+        return p;
+    }
+    return mymem_arena_push(arena, size, 1, align);
+}
+
 #define MYMEM_ARENA_VERSION 2
 // The bytes "MYAR" at the start of a saved file: 0x5241594D read as a
 // little-endian u32. Readable in a hex dump, unlike 0xDEADBEEF, which is a
