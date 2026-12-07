@@ -72,6 +72,10 @@ static MyStr* finish(MyArena* arena, MyStr* s, u32 n) {
 // path of every string made.
 static size_t bounded_len(const char* s, size_t n) {
 
+    // memchr is an out-of-line call whose cost is the call, not the scan: it
+    // measures the same for 8 bytes as for 64. A byte loop for short inputs
+    // was tried and was consistently *slower* (6.9-7.4 ns against 6.2-7.1 for
+    // mystr_new_n at 8 bytes), so memchr stays.
     const char* const nul = (const char*)memchr(s, '\0', n);
     return nul != NULL ? (size_t)(nul - s) : n;
 }
@@ -97,7 +101,18 @@ MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
     if (out == NULL) {
         return NULL; // the slow path set the message
     }
-    if (len != 0) {
+    // Exactly one word moves without a memcpy call. A memcpy with a runtime
+    // size cannot be inlined, and at 8 bytes the call and its prologue cost
+    // more than the copy itself. Only len == 8 qualifies: the load must not
+    // read past what the caller promised, and it may promise as little as len
+    // bytes with no NUL, so reading 8 from a shorter `s` is out of bounds.
+    // Interleaved A/B of the same binary: 6.2-7.1 -> 4.6-5.0 ns per string at
+    // 8 bytes, and no change at 64 (11.2-12.0 either way).
+    if (len == 8) {
+        u64 v = 0;
+        memcpy(&v, s, 8);
+        memcpy(out->bytes, &v, 8);
+    } else if (len != 0) {
         memcpy(out->bytes, s, len);
     }
     out->len = (u32)len;

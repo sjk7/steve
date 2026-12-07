@@ -32,21 +32,21 @@ Rows are like-for-like, which took some fixing:
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | tie | std 1.31x~ (4.7/3.6) | **mystr** 1.12x~ | tie~ | **mystr** 1.32x~ | **mystr** 1.03x~ |
-| builder (reserved) vs `+=` (reserved) | tie | std 1.25x (4.0/3.2) | tie~ | std 1.30x~ | **mystr** 1.12x | **mystr** 1.23x |
-| new vs `std::string` | std 3.45x (6.9/2.0) | std 3.40x (6.8/2.0) | std 1.30x | std 1.65x~ | std 1.29x~ | std 1.50x~ |
-| push_str vs `string()` | std 1.53x (9.0/5.9) | std 1.54x (9.1/5.9) | std 1.23x | std 1.41x~ | std 1.27x | std 1.32x~ |
-| fmt (vsnprintf) vs `snprintf` | std 1.12x (73.9/66.1) | std 1.11x (74.1/66.7) | std 1.54x | std 1.47x | std 1.88x | std 2.08x |
-| fmt (vsnprintf) vs `std::format` | n/a | std 2.30x (74.2/32.2) | n/a | tie | n/a | std 1.11x |
-| concat vs `to_string` | std 1.19x (74.3/62.3) | std 1.21x (74.2/61.2) | std 1.59x | std 1.53x | std 2.27x | std 2.26x |
-| eq vs `==` | **mystr** 1.25x (2.0/2.5) | **mystr** 1.14x (2.2/2.5) | std 1.15x | std 1.29x | std 1.09x | std 1.07x |
-| cmp vs `compare` | **mystr** 1.04x (2.3/2.4) | **mystr** 1.14x (2.2/2.5) | tie | std 1.06x | **mystr** 1.04x | **mystr** 1.05x |
-| hash (miss) | std 2.33x (7.7/3.3) | std 2.27x (7.5/3.3) | std 1.29x | std 1.50x | std 1.37x | std 1.43x |
-| **hash cached (hit)** | **mystr** 5.00x (0.4/2.0) | **mystr** 4.75x (0.4/1.9) | **mystr** 1.67x | **mystr** 8.10x | std 1.07x | std 1.07x~ |
-| sort (qsort) vs `std::sort` | tie | tie | std 1.32x | std 1.19x | std 1.29x~ | tie~ |
-| sort (std::sort+cmp) vs `std::sort` | tie | tie | std 1.14x | tie | **mystr** 1.12x | **mystr** 1.14x |
-| intern vs `std::set` | tie | std 1.05x (109.9/104.5) | std 1.89x | std 1.54x | std 1.37x | std 1.37x |
-| read file vs `std::string` | std 2.40x~ (1.128e+05/4.708e+04) | std 2.37x (1.113e+05/4.695e+04) | std 1.17x | std 1.19x | std 1.20x~ | std 1.20x |
+| builder vs `+=` | tie~ | std 1.24x~ (4.6/3.7) | **mystr** 1.20x~ | tie~ | **mystr** 1.30x | **mystr** 1.26x |
+| builder (reserved) vs `+=` (reserved) | **mystr** 1.05x~ (4.0/4.2) | std 1.34x~ (4.3/3.2) | **mystr** 1.08x~ | std 1.33x~ | **mystr** 1.15x | **mystr** 1.21x |
+| new vs `std::string` | std 2.60x~ (5.2/2.0) | std 2.50x~ (5.0/2.0) | std 1.20x | std 1.39x | tie~ | std 1.17x |
+| push_str vs `string()` | std 1.19x~ (7.0/5.9) | std 1.18x~ (7.1/6.0) | std 1.11x | std 1.22x | std 1.06x~ | std 1.06x |
+| fmt (vsnprintf) vs `snprintf` | std 1.10x~ (74.0/67.0) | std 1.16x (76.3/65.7) | std 1.48x | std 1.45x | std 1.95x~ | std 2.16x |
+| fmt (vsnprintf) vs `std::format` | n/a | std 2.39x (76.1/31.9) | n/a | tie | n/a | std 1.11x |
+| concat vs `to_string` | std 1.22x (74.4/61.0) | std 1.23x (75.4/61.3) | std 1.57x | std 1.51x | std 2.27x~ | std 2.22x |
+| eq vs `==` | **mystr** 1.14x (2.2/2.5) | **mystr** 1.25x (2.0/2.5) | std 1.25x | std 1.29x | std 1.07x | std 1.03x |
+| cmp vs `compare` | **mystr** 1.09x (2.2/2.4) | **mystr** 1.09x (2.2/2.4) | std 1.11x | std 1.09x | std 1.09x | **mystr** 1.05x |
+| hash (miss) | std 2.00x (6.6/3.3) | std 2.00x (6.6/3.3) | std 1.15x~ | std 1.39x | std 1.09x | std 1.17x |
+| **hash cached (hit)** | **mystr** 4.75x (0.4/1.9) | **mystr** 4.75x (0.4/1.9) | **mystr** 1.76x | **mystr** 8.10x | std 1.07x | std 1.07x |
+| sort (qsort) vs `std::sort` | tie | tie | std 1.47x | std 1.16x | std 1.15x~ | std 1.11x~ |
+| sort (std::sort+cmp) vs `std::sort` | **mystr** 1.04x (49.4/51.3) | tie~ | std 1.24x | tie | **mystr** 1.07x~ | **mystr** 1.19x |
+| intern vs `std::set` | tie | std 1.05x (111.4/106.1) | std 1.87x | std 1.55x | std 1.35x | std 1.33x |
+| read file vs `std::string` | std 2.38x~ (1.123e+05/4.712e+04) | std 2.32x (1.093e+05/4.703e+04) | std 1.13x | std 1.18x | std 1.13x | std 1.21x |
 | write file vs `std::string` | unstable | unstable | unstable | unstable | unstable | unstable |
 
 Winner over the loser; ns in parentheses for clang, mystr/std.
@@ -55,21 +55,21 @@ Winner over the loser; ns in parentheses for clang, mystr/std.
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | std 2.00x~ (13.8/6.9) | std 2.28x~ (13.7/6.0) | **mystr** 1.25x~ | **mystr** 1.24x~ | std 1.08x~ | std 1.10x |
-| builder (reserved) vs `+=` (reserved) | std 2.17x~ (10.0/4.6) | std 2.56x (10.0/3.9) | std 1.07x~ | std 1.12x | std 1.17x | std 1.20x~ |
-| new vs `std::string` | **mystr** 1.87x~ (13.5/25.2) | **mystr** 1.95x (12.9/25.1) | **mystr** 1.68x | **mystr** 1.74x~ | std 1.18x | std 1.21x |
-| push_str vs `string()` | **mystr** 1.85x~ (16.4/30.4) | **mystr** 1.83x (16.4/30.0) | **mystr** 1.77x~ | **mystr** 1.63x | std 1.10x | std 1.08x |
-| fmt (vsnprintf) vs `snprintf` | std 1.13x (75.5/66.8) | std 1.13x (74.5/65.8) | std 1.53x | std 1.41x | std 1.86x | std 2.10x~ |
-| fmt (vsnprintf) vs `std::format` | n/a | std 2.29x (73.9/32.3) | n/a | tie | n/a | std 1.07x |
-| concat vs `to_string` | std 1.21x (74.6/61.5) | std 1.18x (73.8/62.6) | std 1.61x | std 1.52x~ | std 2.21x | std 2.32x~ |
-| eq vs `==` | **mystr** 1.20x (2.0/2.4) | **mystr** 1.15x (2.0/2.3) | std 1.45x | std 1.41x | std 1.07x | std 1.07x |
-| cmp vs `compare` | **mystr** 1.20x~ (2.0/2.4) | **mystr** 1.15x~ (2.0/2.3) | std 1.27x | std 1.31x | **mystr** 1.05x~ | **mystr** 1.09x |
-| hash (miss) | std 1.06x~ (29.6/28.0) | tie | **mystr** 1.93x | **mystr** 1.96x~ | std 1.27x~ | std 1.27x |
-| **hash cached (hit)** | **mystr** 4.88x (0.8/3.9) | **mystr** 4.88x (0.8/3.9) | **mystr** 19.00x | **mystr** 61.82x | **mystr** 2.48x~ | **mystr** 2.36x |
-| sort (qsort) vs `std::sort` | **mystr** 1.33x (63.0/84.1) | **mystr** 1.30x (62.8/81.9) | std 1.20x | **mystr** 1.05x | std 1.41x~ | std 1.29x~ |
-| sort (std::sort+cmp) vs `std::sort` | **mystr** 1.30x~ (65.8/85.6) | **mystr** 1.24x (65.8/81.9) | tie | **mystr** 1.21x | std 1.09x | std 1.16x |
-| intern vs `std::set` | std 1.31x (168.5/129.1) | std 1.39x (164.9/118.5) | std 1.82x | std 1.65x | std 1.77x | std 1.87x |
-| read file vs `std::string` | std 2.40x (1.150e+05/4.789e+04) | std 2.42x (1.145e+05/4.730e+04) | std 1.13x~ | std 1.21x | std 1.12x~ | std 1.21x |
+| builder vs `+=` | std 2.03x~ (13.8/6.8) | std 2.27x~ (13.4/5.9) | **mystr** 1.22x~ | **mystr** 1.18x~ | std 1.11x | std 1.10x |
+| builder (reserved) vs `+=` (reserved) | std 2.20x~ (10.1/4.6) | std 2.52x~ (10.1/4.0) | std 1.13x~ | std 1.13x~ | std 1.13x | std 1.19x |
+| new vs `std::string` | **mystr** 2.02x~ (13.0/26.2) | **mystr** 1.87x~ (13.4/25.1) | **mystr** 1.74x | **mystr** 1.68x | std 1.23x | std 1.22x |
+| push_str vs `string()` | **mystr** 1.72x (17.6/30.2) | **mystr** 1.79x (16.8/30.0) | **mystr** 1.73x | **mystr** 1.66x | std 1.10x~ | std 1.13x |
+| fmt (vsnprintf) vs `snprintf` | std 1.13x (76.4/67.4) | std 1.15x (75.9/66.1) | std 1.50x | std 1.43x | std 1.92x | std 2.05x |
+| fmt (vsnprintf) vs `std::format` | n/a | std 2.39x (75.6/31.6) | n/a | std 1.05x | n/a | std 1.11x |
+| concat vs `to_string` | std 1.20x (74.7/62.0) | std 1.24x (75.5/61.0) | std 1.54x~ | std 1.56x | std 2.25x~ | std 2.29x |
+| eq vs `==` | **mystr** 1.15x~ (2.0/2.3) | **mystr** 1.15x (2.0/2.3) | std 1.48x | std 1.35x | std 1.07x | std 1.05x |
+| cmp vs `compare` | **mystr** 1.15x (2.0/2.3) | **mystr** 1.15x (2.0/2.3) | std 1.26x | std 1.31x | std 1.07x | **mystr** 1.04x |
+| hash (miss) | tie~ | tie | **mystr** 1.94x~ | **mystr** 1.96x~ | std 1.24x | std 1.26x~ |
+| **hash cached (hit)** | **mystr** 5.00x (0.8/4.0) | **mystr** 4.75x~ (0.8/3.8) | **mystr** 18.86x | **mystr** 61.91x | **mystr** 2.33x | **mystr** 2.36x |
+| sort (qsort) vs `std::sort` | **mystr** 1.35x~ (64.6/87.2) | **mystr** 1.30x (62.6/81.6) | std 1.22x | tie | std 1.31x~ | std 1.43x~ |
+| sort (std::sort+cmp) vs `std::sort` | **mystr** 1.28x~ (66.8/85.7) | **mystr** 1.23x (66.2/81.3) | tie | **mystr** 1.21x~ | std 1.17x | std 1.15x |
+| intern vs `std::set` | std 1.29x (164.6/127.6) | std 1.29x (164.6/127.2) | std 1.77x | std 1.72x | std 1.79x | std 1.83x |
+| read file vs `std::string` | std 2.34x (1.106e+05/4.730e+04) | std 2.18x (1.032e+05/4.729e+04) | std 1.07x | std 1.12x | std 1.15x~ | std 1.19x |
 | write file vs `std::string` | unstable | unstable | unstable | unstable | unstable | unstable |
 
 Winner over the loser; ns in parentheses for clang, mystr/std.
