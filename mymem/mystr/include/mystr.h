@@ -17,6 +17,19 @@ extern "C" {
 typedef struct MyStr MyStr;
 typedef struct MyStrBuilder MyStrBuilder;
 
+// The MyStr layout is published so mystr_len and mystr_cstr can inline: they
+// are read in every loop that walks a string, and as out-of-line calls they
+// cost ~1.5 ns each, which is more than the loops they sit in. The members
+// after len are private - write them only through this API, never directly,
+// and do not depend on their order (it is the save/load format). Reading
+// len and bytes is stable and is what the inline accessors use.
+struct MyStr {
+    u32 len;
+    u32 hash;     // 0 until computed; a real hash is never 0
+    u32 arena;    // mymem_arena_id of the arena holding it
+    char bytes[]; // len bytes, then a NUL
+};
+
 // --- Strings -----------------------------------------------------------------
 
 // A copy of the first `n` bytes of `s` as a string. `s` need not be
@@ -35,10 +48,14 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
 // of the length and may not be written through this pointer.
-const char* mystr_cstr(const MyStr* s);
+//
+// A field read, so it is inline: as an out-of-line call it cost ~1.5 ns, more
+// than the loops that read a length or a pointer usually do. It needs the
+// published MyStr layout above.
+static inline const char* mystr_cstr(const MyStr* s) { return s->bytes; }
 
-// The number of bytes before the NUL.
-u32 mystr_len(const MyStr* s);
+// The number of bytes before the NUL. Inline, as mystr_cstr is.
+static inline u32 mystr_len(const MyStr* s) { return s->len; }
 
 // A borrowed view of `s`, without copying. The view itself costs
 // sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.

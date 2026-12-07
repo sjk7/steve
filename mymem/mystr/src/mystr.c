@@ -155,10 +155,6 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     return out;
 }
 
-const char* mystr_cstr(const MyStr* s) { return s->bytes; }
-
-u32 mystr_len(const MyStr* s) { return s->len; }
-
 MySlice* mystr_slice(MyArena* arena, const MyStr* s) {
 
     return mymem_slice_view(arena, s->bytes, s->len);
