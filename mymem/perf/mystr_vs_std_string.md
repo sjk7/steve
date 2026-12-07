@@ -348,23 +348,37 @@ arena*, so source and destination legitimately alias, and a self-append is a
 supported operation. `restrict` there is undefined behaviour that would
 corrupt real programs.
 
-**`memmove` is not the way out either, but not because it is slow.** Measured
-on Apple silicon, `memmove` against `memcpy`, same pointers, sizes 8 B to
-64 KiB, including forward-overlapping:
+**`memmove` is not the way out either, but not because it is slow.** It was
+measured on every toolchain this project targets, not just the Mac, because
+the CRT's `memmove` is a different implementation from its `memcpy` on
+Windows and "free on Apple silicon" proves nothing there:
 
-| size | memcpy | memmove | move/copy |
-|---|---|---|---|
-| 8 B | 3.96 | 3.70 | 0.93x |
-| 64 B | 3.19 | 3.19 | 1.00x |
-| 1 KiB | 27.1 | 25.5 | 0.94x |
-| 64 KiB overlapping | 1416 | 1409 | 1.00x |
+| size | Clang/arm64 (macOS) | MinGW/GCC | MSVC | clang-cl |
+|---|---|---|---|---|
+| 8 B | 0.93x | 1.00x | 1.00x | 1.00x |
+| 16 B | — | 1.04x | 0.99x | 1.00x |
+| 64 B | 1.00x | 0.96x | 0.99x | 0.99x |
+| 256 B | — | 1.02x | 1.00x | 1.00x |
+| 1 KiB | 0.94x | 0.87x | 0.97x | 0.99x |
+| 64 KiB | 1.00x | 1.03x | 1.09x | 1.07x |
 
-So `memmove` is free here — within noise at every size. Swapping it into
-`write_fast` was measured too: 7.0 vs 6.8 ns, no change. It buys nothing
-because the code is **already correct**: an arena append always writes *above*
-`used_bytes` while the source is *below* it, so any overlap is a forward
-overlap (`dst > src`), and a forward copy is safe for that case by definition.
-`memcpy` stays, because it states the intended non-overlap in the code.
+`memmove / memcpy`, same pointers, forward-overlap included, and every loop
+keeps its result live so nothing is elided (the first attempt at this
+measured 0.000 ns - clang-cl had hoisted the whole loop out). So `memmove` is
+free on all four: 0.87x to 1.09x, which is run-to-run noise. Windows figures
+are Wine, so the absolute numbers carry Wine's overhead; the *ratio* of two
+CRT functions measured the same way is what matters, and it is 1.0.
+
+This mattered to check rather than assume: MSVC's `memmove` and `memcpy` are
+separate implementations in `ucrtbase`, and clang-cl mixes LLVM's optimiser
+with the MSVC CRT, so "free on Apple silicon" said nothing about either.
+
+Swapping it into `write_fast` was measured too: 7.0 vs 6.8 ns, no change. It
+buys nothing because the code is **already correct**: an arena append always
+writes *above* `used_bytes` while the source is *below* it, so any overlap is
+a forward overlap (`dst > src`), and a forward copy is safe for that case by
+definition. `memcpy` stays, because it states the intended non-overlap in the
+code.
 
 `restrict` is applied where it is provably safe - the whole-file functions,
 where the arena and the file name are separate objects and nothing is written
