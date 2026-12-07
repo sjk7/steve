@@ -185,6 +185,40 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
     return 1;
 }
 
+// The same append for a caller that has already reserved the room, so the
+// bounds check write_fast makes is known to hold: it appends `size` bytes
+// with no comparison at all and no slow path. The caller promises that
+// arena->committed_bytes - arena->used_bytes >= size; mystr's builder makes
+// that promise from its reservation. Internal, not public API.
+static inline void mymem_arena_write_reserved(MyArena* arena, const void* data,
+                                              size_t size) {
+
+#ifdef MYMEM_ASAN
+    ASAN_UNPOISON_MEMORY_REGION(arena->data + arena->used_bytes, size);
+#endif
+    uchar* dst = arena->data + arena->used_bytes;
+    if (size <= 16) {
+        size_t left = size;
+        uchar* to = dst;
+        const uchar* from = (const uchar*)data;
+        while (left >= 8) {
+            u64 v = 0;
+            memcpy(&v, from, 8);
+            memcpy(to, &v, 8);
+            from += 8;
+            to += 8;
+            left -= 8;
+        }
+        while (left != 0) {
+            *to++ = *from++;
+            --left;
+        }
+    } else {
+        memcpy(dst, data, size);
+    }
+    arena->used_bytes += (u32)size;
+}
+
 // A fast, inline push for hot paths that are about to write the space
 // themselves (mystr_new_n). It is mymem_arena_push for the common case: the
 // request fits in already-committed space at an address that is already

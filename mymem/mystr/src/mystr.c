@@ -563,11 +563,25 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
 
 MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
 
-    if (b != NULL && b->arena != NULL && b->failed.success &&
-        (n == 0 || mymem_arena_write_fast(b->arena, data, n))) {
-        b->len += (u32)n;
-        const MyResult good = {1, "", 0};
-        return good;
+    if (b != NULL && b->arena != NULL && (b->failed.success != 0)) {
+        // A reserved builder has committed room for everything up to its
+        // reservation, so an append that fits inside it needs no bounds check
+        // and cannot fail. reserve() also keeps room for the header and the
+        // NUL, so this test alone is what protects the write.
+        if (b->header != MYSTR_NO_RESERVED_HEADER &&
+            n <= (size_t)(b->reserved - b->len)) {
+            if (n != 0) {
+                mymem_arena_write_reserved(b->arena, data, n);
+            }
+            b->len += (u32)n;
+            const MyResult good = {1, "", 0};
+            return good;
+        }
+        if (n == 0 || mymem_arena_write_fast(b->arena, data, n)) {
+            b->len += (u32)n;
+            const MyResult good = {1, "", 0};
+            return good;
+        }
     }
     return builder_add_slow(b);
 }
@@ -676,10 +690,9 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         const uintptr_t at = (uintptr_t)mymem_arena_get_data(arena) +
                              (uintptr_t)b->header;
         MyStr* out = (MyStr*)at;
-        if (b->len > b->reserved) {
-            b->failed.success = 0;
-            return NULL; // more bytes than the reservation promised
-        }
+        // A reservation is a hint, so b->len may exceed it: the adds past it
+        // went through the checked write, which committed the room. The NUL
+        // is pushed rather than assumed reserved, so that still holds.
         // The reservation left room for this NUL; pushing it makes it a used
         // byte right after the last appended one, so finish() stays inside
         // the arena.
