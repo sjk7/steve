@@ -71,6 +71,36 @@ int mymem_test_main(void) {
 
     mymem_arena_destroy(a);
     mymem_arena_destroy(NULL); /* allowed, does nothing */
+
+    /* Identity and offsets: an id is never reused, and an offset survives
+     * an arena that moves. */
+    MyArena* first = mymem_arena_create(64);
+    MyArena* second = mymem_arena_create(64);
+    assert(first != NULL && second != NULL);
+    assert(mymem_arena_id(first) != 0 && mymem_arena_id(second) != 0);
+    assert(mymem_arena_id(first) != mymem_arena_id(second));
+    const u64 first_id = mymem_arena_id(first);
+    mymem_arena_destroy(first);
+    MyArena* third = mymem_arena_create(64); /* may reuse the address */
+    assert(third != NULL && mymem_arena_id(third) != first_id);
+
+    assert(mymem_arena_write(second, "abcdef", 6).success);
+    uchar* data = mymem_arena_get_data(second);
+    MyResult r = mymem_arena_offset_of(second, data + 2);
+    assert(r.success && r.value == 2);
+    assert(mymem_arena_at(second, 2) == data + 2);
+    assert(mymem_arena_at(second, 6) == data + 6); /* the end is allowed */
+    assert(mymem_arena_at(second, 7) == NULL);     /* past it is not */
+
+    /* Past the used bytes, or not in an arena at all: refused. */
+    r = mymem_arena_offset_of(second, data + 7);
+    assert(!r.success && strstr(r.message, "not inside") != NULL);
+    const int not_in_any_arena = 0;
+    r = mymem_arena_offset_of(second, &not_in_any_arena);
+    assert(!r.success && strstr(r.message, "not inside") != NULL);
+
+    mymem_arena_destroy(second);
+    mymem_arena_destroy(third);
     return 0;
 }
 

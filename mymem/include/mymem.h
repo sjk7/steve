@@ -69,6 +69,25 @@ uchar* mymem_arena_get_data(const MyArena* arena);
 // used bytes, at most the capacity.
 u32 mymem_arena_get_committed(const MyArena* arena);
 
+// This arena's identity: unique for the life of the process, never reused
+// (unlike its address, which another arena can get after it is destroyed).
+// A string or object that records it can tell that a pointer or a mark
+// came from a different arena. 0 is never an id.
+u64 mymem_arena_id(const MyArena* arena);
+
+// The offset of `p` from the arena's start, if `p` points inside the used
+// bytes: `r.success` is 1 and `r.value` is the offset. Otherwise 0, with
+// the message. This is how to store a position that outlives the arena's
+// address (save, load, another process): save the offset, not the pointer.
+//   MyResult r = mymem_arena_offset_of(arena, p);
+//   u32 offset = r.success ? (u32)r.value : 0;
+MyResult mymem_arena_offset_of(const MyArena* arena, const void* p);
+
+// The address of `offset` used bytes into the arena, or NULL (see
+// mymem_last_error) if `offset` is past the used bytes. Rebuilds a pointer
+// from an offset, in this arena.
+const void* mymem_arena_at(const MyArena* arena, u32 offset);
+
 // --- Rolling back ------------------------------------------------------------
 //
 // Arenas free in bulk: everything pushed after a point goes at once. The
@@ -95,6 +114,7 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark);
 typedef struct MyArenaTemp {
     MyArena* arena;
     u32 mark;
+    u64 id;
 } MyArenaTemp;
 
 MyArenaTemp mymem_arena_temp_begin(MyArena* arena);
@@ -165,9 +185,16 @@ MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
 // itself. The view points at bytes owned elsewhere; for arena bytes that
 // means until mymem_arena_clear, mymem_arena_destroy, or a pop past them.
 //
-// A slice is a view, not data: do not save one, or keep one in an arena for
-// reload. A saved pointer would still hold the old address after
-// mymem_arena_load. Make a new slice with mymem_slice_at instead.
+// A slice is a view, not data: NEVER save one, and never store one in an
+// arena that is saved. A saved pointer would still hold the old address
+// after mymem_arena_load, and reading it would be undefined. Instead:
+//   - to keep the bytes, copy them: mymem_arena_push_copy (or push_str);
+//   - to keep their position, save the offset and length (u32s), using
+//     mymem_arena_offset_of, and rebuild the view after load with
+//     mymem_slice_at.
+// Each slice function takes sizeof(MySlice) of the arena for the view
+// itself, so a view costs 16 bytes (a pointer and a u32, padded) wherever
+// it is made.
 
 // A view of `len` bytes at `data`. Nothing is copied and the bytes cannot be
 // changed through the slice. Returns NULL, changing nothing (see
