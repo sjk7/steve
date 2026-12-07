@@ -124,7 +124,14 @@ MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
 
 MyStr* mystr_new(MyArena* arena, const char* s) {
 
-    return mystr_new_n(arena, s, strlen(s));
+    // strlen finds the length; new_n would then run bounded_len over the same
+    // bytes and stop at the same NUL, so the bytes are scanned twice. Passing
+    // len + 1 keeps the NUL inside the bound, so new_n finds it immediately
+    // and does no scanning of its own. The saving is under a nanosecond at
+    // 8 bytes, where memchr is all call overhead - it is done because it is
+    // clearly free, not because it measured.
+    const size_t n = strlen(s);
+    return mystr_new_n(arena, s, n + 1);
 }
 
 // A formatted string first tries to fit here (on the stack), so the common
