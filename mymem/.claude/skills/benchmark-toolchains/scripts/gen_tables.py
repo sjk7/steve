@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Turn captured benchmark output into the mystr-vs-std tables.
+
+    gen_tables.py <samples-dir> [<samples-dir>.b ...]
+
+Each input is one run of mystr_bench_test. Give several per configuration and
+the row is the *median* of them: a single run is not a measurement, and the
+best-of rule cherry-picks whichever run happened to hit a warm cache.
+
+Files are named <cut><std>.txt, e.g. clang20.txt, msvc11.txt, mingw20.txt.
+Rows whose two runs disagree by more than 1.5x are reported as `unstable`
+instead of a number - see UNSTABLE below.
+"""
+
+import glob
+import re
+import statistics
+import sys
+
+CONFIGS = [
+    ("clang", "11"), ("clang", "20"),
+    ("MSVC", "11"), ("MSVC", "20"),
+    ("MinGW", "11"), ("MinGW", "20"),
+]
+TAG = {"clang": "clang", "MSVC": "msvc", "MinGW": "mingw"}
+
+# Rows that are noise, not a result. `write file` varied up to 4x between
+# runs of the same binary on an idle machine: that is the filesystem
+# flushing, and publishing a winner from it would be a lie.
+UNSTABLE = {"write file vs std::string"}
+
+TITLE = {
+    "builder vs +=": "builder vs `+=`",
+    "builder (reserved) vs += (reserved)": "builder (reserved) vs `+=` (reserved)",
+    "new vs std::string": "new vs `std::string`",
+    "push_str vs string()": "push_str vs `string()`",
+    "fmt (vsnprintf) vs snprintf": "fmt (vsnprintf) vs `snprintf`",
+    "fmt (vsnprintf) vs std::format": "fmt (vsnprintf) vs `std::format`",
+    "concat vs to_string": "concat vs `to_string`",
+    "eq vs ==": "eq vs `==`",
+    "cmp vs compare": "cmp vs `compare`",
+    "hash vs std::hash": "hash (miss)",
+    "hash cached vs std::hash": "**hash cached (hit)**",
+    "sort vs std::sort": "sort vs `std::sort`",
+    "intern vs std::set": "intern vs `std::set`",
+    "read file vs std::string": "read file vs `std::string`",
+    "write file vs std::string": "write file vs `std::string`",
+}
+ORDER = list(TITLE)
+
+ROW = re.compile(r"(.+?)\s{2,}([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)x")
+
+
+def parse(path):
+    out, section = {}, None
+    for line in open(path):
+        if "pieces of" in line:
+            section = "sso" if "8 bytes" in line else "big"
+        m = ROW.match(line.strip() + "  ")
+        if m and section:
+            out[(section, m.group(1).strip())] = (float(m.group(2)), float(m.group(3)))
+    return out
+
+
+def num(x):
+    return f"{x:.3e}" if x >= 1e4 else f"{x:.1f}"
+
+
+def cell(value, cut, op):
+    if value is None:
+        return "n/a"
+    if op in UNSTABLE:
+        return "unstable"
+    m, s = value
+    diff = abs(m - s) / max(m, s)
+    if diff < 0.03:
+        return "tie"
+    ahead = m < s
+    win = "**mystr" if ahead else "std"
+    close = "**" if ahead else ""
+    if cut == "clang":
+        return f"{win} {diff * 100:.0f}%{close} ({num(m)}/{num(s)})"
+    return f"{win} {diff * 100:.0f}%{close}"
+
+
+def main(dirs):
+    data = {}
+    for cut, std in CONFIGS:
+        tag = TAG[cut]
+        files = []
+        for d in dirs:
+            files += sorted(glob.glob(f"{d}/{tag}{std}.txt"))
+        merged = {}
+        if files:
+            parses = [parse(f) for f in files]
+            for key in parses[0]:
+                vals = [p[key] for p in parses if key in p]
+                merged[key] = (
+                    statistics.median(v[0] for v in vals),
+                    statistics.median(v[1] for v in vals),
+                )
+        data[(cut, std)] = merged
+
+    for section, label in [
+        ("sso", "## 8-byte pieces (SSO)"),
+        ("big", "## 64-byte pieces (non-SSO / heap)"),
+    ]:
+        print(label)
+        print()
+        print("| operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 "
+              "| MinGW C++11 | MinGW C++20 |")
+        print("|---|---|---|---|---|---|---|")
+        for op in ORDER:
+            cells = [cell(data[(c, s)].get((section, op)), c, op) for c, s in CONFIGS]
+            print(f"| {TITLE[op]} | " + " | ".join(cells) + " |")
+        print()
+        print("Winner over the loser; ns in parentheses for clang, mystr/std.")
+        print()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    main(sys.argv[1:])

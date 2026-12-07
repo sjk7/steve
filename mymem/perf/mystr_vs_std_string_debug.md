@@ -1,89 +1,82 @@
 # mystr vs std::string — debug numbers
 
-Source: `bindings/cpp/perf/mystr_bench_test.cpp`. 20,000 calls per operation, best of 5 timed runs after 4 untimed warm-ups. AC power.
+Source: `bindings/cpp/perf/mystr_bench_test.cpp`. 50,000 calls per operation,
+best of 5 timed runs after 4 untimed warm-ups. AC power, idle machine.
 
-How the two sides are kept comparable, since a benchmark that
-cheats is worse than none:
+These are **unoptimised** numbers on both sides: the library is a Debug
+(`-O0 -g` / `/Od`) build and the harness is built to match with
+`-DMYMEM_BENCH_UNOPTIMISED=ON`. That switch exists because the harness
+otherwise forces `-O2` even in a Debug tree - timing `-O0` code measures the
+compiler - and refuses to run at all against an unoptimised library unless
+asked. Asking is the only way to get this table honestly.
 
-- both build their own destination and pay their own copy or allocation
-  (`builder`, `new`, `push_str`, and `sort`, which copies on both sides);
-- both read the same precomputed input; nothing is formatted inside a timed
-  loop unless formatting *is* the operation (`fmt` rows);
-- std results are read (a byte is kept) so constructions are not optimised
-  away, and the mystr side reads only the length - no hidden hashing, which
-  an earlier version of this benchmark did and which inflated every row that
-  used it;
-- `eq`/`cmp` walk the same pairs with the same loop shape on both sides;
-- interning is compared with `std::set` (insert all, then find all), not a
-  linear scan;
-- the file rows size the file first (`fseek`/`ftell`) then take it in one
-  allocation and one `fread`, on both sides, and each side makes and frees its
-  own container per call;
-- the only deliberate asymmetry is `qsort` vs `std::sort` in the sort row:
-  there is no C equivalent to `std::sort` without writing one, and `qsort` is
-  what a C caller would use.
+The comparability rules are the same as the release table (see
+`mystr_vs_std_string_release.md`): both sides build and pay for their own
+destination, `builder` is measured with and without a reservation on **both**
+sides, and the file rows do the same size-then-read on both sides.
 
+**Build.** Three toolchains, two standards each, all Debug, no link-time
+optimisation:
 
-**Winner** = faster side. **Margin** = how much faster than the loser, as a percentage of the loser's time: `(loser - winner) / loser x 100%`. A `tie` is a difference under 3% (8% for the file rows).
-
-**Timer.** As for release: `timeBeginPeriod(1)` and a cached
-QueryPerformanceFrequency on Windows, `steady_clock` on macOS.
-
-**Build.** Debug everywhere: clang `-O0 -g`, MSVC `/Od /Zi /MTd`,
-MinGW `-O0 -g`, all without link-time optimisation (Debug is for stepping
-through code, and an LTO link neither helps that nor keeps `-flto` objects
-around for a later plain link to trip over). MSVC and MinGW run under Wine, so
-absolute nanoseconds are not comparable to clang's native arm64.
+| column | compiler | flags |
+|---|---|---|
+| clang | Apple clang, native arm64 | `-O0 -g` |
+| MSVC | `cl.exe` 14.52 under Wine | `/Od /Z7 /Zc:__cplusplus` |
+| MinGW | `x86_64-w64-mingw32-g++` 14.2 under Wine | `-O0 -g` |
 
 Debug matters because it is where bugs are actually found. The point of these
 numbers is not that mystr is slower unoptimised - everything is - but that it
-does not fall apart: the same rows stay in the same order, and the cached hash
-and the builder still hold up, so stepping through a debugger shows the same
-shape of program the release build runs.
+does not fall apart: the cached hash and the builder still hold up, so
+stepping through a debugger shows the same shape of program the release build
+runs.
 
-**One reading to be careful of:** in the clang `builder` column the *std*
-side differs between standards - about 7.1-8.0 ns at C++11 against 5.5 ns at
-C++20 - while mystr stays at 6.8-7.0. That is libc++'s own `std::string`
-growing differently between the two standards, not noise: it is stable across
-repeated runs. It is why the clang `builder` row can read mystr-ahead at
-C++11 and std-ahead at C++20 for the same code.
+**Two readings to be careful of:**
 
-## 8-byte pieces (SSO)
-
-Winner over the loser; ns in parentheses for clang, mystr/std.
+- **Wine absolutes.** MSVC and MinGW run under Wine and are not comparable
+  to clang's native arm64. Compare winner and margin down a row.
+- **`write file` is `unstable`, not measured.** It varied up to 4x between
+  runs of the same binary; that is the filesystem, not either library.
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | std 47% (89.4/47.7) | std 34% (35/23) | std 49% | std 44% | **mystr 65%** | **mystr 64%** |
-| new vs `std::string` | std 81% (249/47.6) | std 81% (106.8/19.9) | **mystr 45%** | **mystr 43%** | tie | **mystr 4.6%** |
-| push_str vs `string()` | std 70% (287.7/86) | std 63% (119.3/43.7) | **mystr 46%** | **mystr 46%** | **mystr 11%** | **mystr 20%** |
-| fmt (vsnprintf) vs `snprintf` | std 41% (263.8/155.9) | std 25% (181.4/135.9) | **mystr 15%** | **mystr 16%** | std 9.6% | std 3.0% |
-| fmt (vsnprintf) vs `std::format` | n/a | **mystr 86%** (176.4/1264) | n/a | **mystr 55%** | n/a | **mystr 75%** |
-| concat vs `to_string` | **mystr 20%** (202.1/251.8) | **mystr 26%** (184.2/247.6) | **mystr 28%** | **mystr 30%** | **mystr 76%** | **mystr 73%** |
-| eq vs `==` | **mystr 77%** (7.2/31.8) | **mystr 77%** (7.2/31.7) | **mystr 64%** | **mystr 63%** | **mystr 82%** | **mystr 80%** |
-| cmp vs `compare` | **mystr 83%** (8.2/48.2) | **mystr 83%** (8.2/48.4) | **mystr 61%** | **mystr 61%** | **mystr 79%** | **mystr 77%** |
-| hash (miss) | std 62% (131.4/50) | std 59% (132.2/53.8) | **mystr 45%** | **mystr 44%** | std 11% | std 17% |
-| **hash cached (hit)** | **mystr 91%** (4.4/49.8) | **mystr 91%** (4.4/50.6) | **mystr 83%** | **mystr 83%** | **mystr 70%** | **mystr 68%** |
-| sort vs `std::sort` | **mystr 73%** (281.4/1034) | **mystr 77%** (282.7/1230) | **mystr 69%** | **mystr 71%** | **mystr 75%** | **mystr 75%** |
-| intern vs `std::set` | std 32% (1728/1183) | std 28% (1719/1231) | std 74% | std 72% | std 22% | **mystr 5.8%** |
-| read file vs `std::string` | std 57% (1.718e+05/7.397e+04) | std 53% (1.848e+05/8.658e+04) | tie | tie | std 12% | std 14% |
-| write file vs `std::string` | std 29% (2.384e+06/1.682e+06) | **mystr 25%** (8.967e+05/1.196e+06) | **mystr 31%** | tie | tie | std 8.3% |
+| builder vs `+=` | std 28% (19.8/14.3) | std 31% (19.7/13.5) | std 45% | std 91% | **mystr 65%** | **mystr 64%** |
+| builder (reserved) vs `+=` (reserved) | std 31% (19.4/13.3) | std 28% (18.6/13.3) | std 48% | std 46% | **mystr 70%** | **mystr 67%** |
+| new vs `std::string` | std 53% (23.4/10.9) | std 53% (22.4/10.5) | **mystr 89%** | **mystr 89%** | **mystr 38%** | **mystr 36%** |
+| push_str vs `string()` | tie | tie | **mystr 88%** | **mystr 89%** | **mystr 49%** | **mystr 44%** |
+| fmt (vsnprintf) vs `snprintf` | std 22% (106.3/83.3) | std 24% (108.8/82.4) | **mystr 23%** | **mystr 23%** | **mystr 4%** | std 9% |
+| fmt (vsnprintf) vs `std::format` | n/a | **mystr 86%** (103.9/742.7) | n/a | **mystr 68%** | n/a | **mystr 74%** |
+| concat vs `to_string` | **mystr 30%** (108.0/154.8) | **mystr 35%** (104.3/159.6) | **mystr 40%** | **mystr 44%** | **mystr 76%** | **mystr 73%** |
+| eq vs `==` | **mystr 68%** (5.6/17.5) | **mystr 72%** (4.9/17.3) | **mystr 64%** | **mystr 64%** | **mystr 82%** | **mystr 80%** |
+| cmp vs `compare` | **mystr 81%** (5.3/28.0) | **mystr 81%** (4.8/25.8) | **mystr 63%** | **mystr 63%** | **mystr 78%** | **mystr 76%** |
+| hash (miss) | std 49% (56.6/28.9) | std 44% (50.9/28.7) | **mystr 86%** | **mystr 85%** | **mystr 20%** | **mystr 17%** |
+| **hash cached (hit)** | **mystr 89%** (3.1/28.3) | **mystr 89%** (3.1/27.4) | **mystr 84%** | **mystr 84%** | **mystr 70%** | **mystr 68%** |
+| sort vs `std::sort` | **mystr 77%** (132.3/564.0) | **mystr 82%** (125.1/681.4) | **mystr 81%** | **mystr 83%** | **mystr 75%** | **mystr 79%** |
+| intern vs `std::set` | std 15% (788.0/667.8) | std 17% (791.1/657.8) | std 5% | **mystr 6%** | **mystr 47%** | **mystr 49%** |
+| read file vs `std::string` | std 54% (1.031e+05/4.790e+04) | std 56% (1.110e+05/4.872e+04) | std 4% | std 13% | std 12% | std 10% |
+| write file vs `std::string` | unstable | unstable | unstable | unstable | unstable | unstable |
+
+Winner over the loser; ns in parentheses for clang, mystr/std.
+
+Winner over the loser; ns in parentheses for clang, mystr/std.
 
 ## 64-byte pieces (non-SSO / heap)
 
 | operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
 |---|---|---|---|---|---|---|
-| builder vs `+=` | std 40% (42.8/25.8) | std 45% (48.4/26.5) | tie | std 5.3% | **mystr 44%** | **mystr 45%** |
-| new vs `std::string` | std 63% (222.1/82.2) | std 64% (235.8/85.8) | **mystr 57%** | **mystr 58%** | **mystr 10%** | **mystr 7.0%** |
-| push_str vs `string()` | std 56% (231.6/101.8) | std 56% (241.4/105.5) | **mystr 59%** | **mystr 58%** | **mystr 18%** | **mystr 12%** |
-| fmt (vsnprintf) vs `snprintf` | std 25% (178.4/133.6) | std 24% (178.1/136) | **mystr 15%** | std 11% | **mystr 4.2%** | std 3.5% |
-| fmt (vsnprintf) vs `std::format` | n/a | **mystr 86%** (179.7/1263) | n/a | **mystr 57%** | n/a | **mystr 74%** |
-| concat vs `to_string` | **mystr 29%** (176/248.2) | **mystr 29%** (176.9/248.4) | **mystr 28%** | **mystr 20%** | **mystr 76%** | **mystr 73%** |
-| eq vs `==` | **mystr 73%** (7.8/29.4) | **mystr 72%** (8.4/29.5) | **mystr 68%** | **mystr 68%** | **mystr 82%** | **mystr 80%** |
-| cmp vs `compare` | **mystr 81%** (9.2/47.7) | **mystr 80%** (9.3/47.6) | **mystr 64%** | **mystr 64%** | **mystr 79%** | **mystr 77%** |
-| hash (miss) | std 73% (530.3/145.7) | std 72% (533.4/148.3) | **mystr 45%** | **mystr 45%** | std 55% | std 57% |
-| **hash cached (hit)** | **mystr 95%** (4.6/84.1) | **mystr 94%** (4.6/83.1) | **mystr 97%** | **mystr 97%** | **mystr 77%** | **mystr 76%** |
-| sort vs `std::sort` | **mystr 53%** (409.3/871.7) | **mystr 62%** (412.8/1078) | **mystr 67%** | **mystr 69%** | **mystr 65%** | **mystr 67%** |
-| intern vs `std::set` | std 55% (2708/1225) | std 54% (2669/1230) | std 63% | std 59% | std 26% | std 25% |
-| read file vs `std::string` | std 55% (1.665e+05/7.452e+04) | std 53% (1.584e+05/7.372e+04) | tie | tie | std 11% | std 12% |
-| write file vs `std::string` | std 15% (1.072e+06/9.137e+05) | std 40% (1.08e+06/6.498e+05) | **mystr 9.6%** | std 37% | **mystr 20%** | std 46% |
+| builder vs `+=` | std 40% (25.0/14.9) | std 43% (26.1/14.8) | std 7% | tie | **mystr 45%** | **mystr 44%** |
+| builder (reserved) vs `+=` (reserved) | std 35% (19.7/12.8) | std 36% (20.3/13.0) | std 23% | std 18% | **mystr 59%** | **mystr 52%** |
+| new vs `std::string` | **mystr 32%** (33.7/49.7) | **mystr 37%** (31.3/49.8) | **mystr 90%** | **mystr 90%** | **mystr 25%** | **mystr 18%** |
+| push_str vs `string()` | **mystr 42%** (35.7/61.9) | **mystr 40%** (36.5/61.3) | **mystr 89%** | **mystr 89%** | **mystr 23%** | **mystr 31%** |
+| fmt (vsnprintf) vs `snprintf` | std 22% (104.9/81.4) | std 38% (134.2/83.8) | **mystr 23%** | **mystr 23%** | tie | std 4% |
+| fmt (vsnprintf) vs `std::format` | n/a | **mystr 86%** (105.2/741.9) | n/a | **mystr 64%** | n/a | **mystr 72%** |
+| concat vs `to_string` | **mystr 31%** (104.3/151.4) | **mystr 31%** (107.1/154.2) | **mystr 36%** | **mystr 42%** | **mystr 75%** | **mystr 71%** |
+| eq vs `==` | **mystr 65%** (5.6/15.8) | **mystr 64%** (5.7/15.7) | **mystr 69%** | **mystr 69%** | **mystr 82%** | **mystr 79%** |
+| cmp vs `compare` | **mystr 78%** (5.6/25.2) | **mystr 75%** (6.3/25.2) | **mystr 69%** | **mystr 68%** | **mystr 78%** | **mystr 76%** |
+| hash (miss) | std 72% (338.2/94.9) | std 72% (339.7/93.5) | **mystr 71%** | **mystr 71%** | std 47% | std 52% |
+| **hash cached (hit)** | **mystr 94%** (3.2/51.3) | **mystr 94%** (3.2/50.3) | **mystr 97%** | **mystr 97%** | **mystr 77%** | **mystr 75%** |
+| sort vs `std::sort` | **mystr 72%** (143.3/504.3) | **mystr 79%** (131.9/617.8) | **mystr 80%** | **mystr 83%** | **mystr 66%** | **mystr 71%** |
+| intern vs `std::set` | std 51% (1410.8/691.3) | std 52% (1435.8/689.3) | std 18% | std 7% | **mystr 15%** | **mystr 13%** |
+| read file vs `std::string` | std 52% (1.032e+05/4.932e+04) | std 52% (1.104e+05/5.278e+04) | std 5% | std 21% | std 16% | std 21% |
+| write file vs `std::string` | unstable | unstable | unstable | unstable | unstable | unstable |
+
+Winner over the loser; ns in parentheses for clang, mystr/std.

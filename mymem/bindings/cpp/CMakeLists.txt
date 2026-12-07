@@ -38,21 +38,48 @@ endif()
 add_executable(mystr_bench_test perf/mystr_bench_test.cpp)
 target_link_libraries(mystr_bench_test PRIVATE mystr::mystr)
 target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-set_target_properties(mystr_bench_test PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-if(NOT MSVC)
-    # C++20 unlocks the std::format row; C++11 is the floor. The link happens
-    # at the standard the file asks for, so build it as C++20 when the
-    # compiler has it, and it degrades to C++11 rows otherwise.
-    set_target_properties(mystr_bench_test PROPERTIES CXX_STANDARD 20)
+# Which standard the benchmark is built at. C++20 unlocks the std::format row;
+# C++11 is the floor, and a build at 11 simply omits those rows. The results
+# are reported per standard, so this is a knob: -DMYMEM_BENCH_CXX_STANDARD=11
+# in a separate build tree produces the C++11 column. MSVC needs
+# /Zc:__cplusplus or __cplusplus stays 199711 and the C++20 rows vanish
+# silently, so that is set below for the whole target.
+set(MYMEM_BENCH_CXX_STANDARD "20" CACHE STRING
+    "C++ standard to build the mystr benchmark at (11 or 20)")
+set_target_properties(mystr_bench_test PROPERTIES
+    CXX_STANDARD ${MYMEM_BENCH_CXX_STANDARD}
+    CXX_STANDARD_REQUIRED ON)
+# The harness is normally optimised even in a Debug tree, because timing -O0
+# code measures the compiler. The debug results table is the deliberate
+# exception: it wants the harness and the library both at -O0, so that what is
+# timed is the unoptimised code a debugger would step through. That has to be
+# asked for explicitly, and MYSTR_BENCH_ALLOW_UNOPTIMISED then waives the
+# harness's own refusal to time an unoptimised library.
+option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debug library" OFF)
+if(MYMEM_BENCH_UNOPTIMISED)
+    target_compile_definitions(mystr_bench_test PRIVATE MYSTR_BENCH_ALLOW_UNOPTIMISED)
 endif()
 if(MSVC)
-    target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /O2 /DNDEBUG)
+    if(MYMEM_BENCH_UNOPTIMISED)
+        # No /Od: the Debug configuration's own flags (notably /RTC1, which
+        # conflicts with any /O switch) already give an unoptimised build. No
+        # debug-info switch either: the toolchain sets /Z7 on purpose (see
+        # msvc-wine-x64.cmake), and /Zi here would override it and start the
+        # mspdbsrv helper that hangs under Wine.
+        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /Zc:__cplusplus)
+    else()
+        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /O2 /DNDEBUG /Zc:__cplusplus)
+    endif()
     if(MYMEM_LTO_ACTIVE)
         target_compile_options(mystr_bench_test PRIVATE /GL)
         target_link_options(mystr_bench_test PRIVATE /LTCG)
     endif()
 else()
-    target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra -Wpedantic -O2 -DNDEBUG)
+    if(MYMEM_BENCH_UNOPTIMISED)
+        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra -Wpedantic -O0 -g)
+    else()
+        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra -Wpedantic -O2 -DNDEBUG)
+    endif()
     if(MYMEM_LTO_ACTIVE)
         target_compile_options(mystr_bench_test PRIVATE -flto)
         target_link_options(mystr_bench_test PRIVATE -flto)

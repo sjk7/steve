@@ -31,13 +31,15 @@ set(CMAKE_C_EXTENSIONS ON) # __extension__ is used by the pointer-rejection chec
 # .clang-tidy holds the naming rules (snake_case functions and variables,
 # PascalCase types, mymem_/My prefixes). With this on, clang-tidy checks
 # every C file as it is compiled, and a broken rule fails the build.
-# Clang/GCC builds only: clang-tidy cannot read cl.exe's flags under Wine.
-# Must come before the targets are created.
+# Clang/GCC builds only: clang-tidy cannot read cl.exe's flags under Wine,
+# and a cross build targets another system, so its headers are not the ones
+# clang-tidy would see. Must come before the targets are created.
 find_program(MYMEM_CLANG_TIDY_EXE NAMES clang-tidy
              HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
 option(MYMEM_ENFORCE_NAMING "Fail the build on naming-convention violations"
        ON)
-if(MYMEM_ENFORCE_NAMING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if(MYMEM_ENFORCE_NAMING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
+   AND NOT CMAKE_CROSSCOMPILING)
     if(MYMEM_CLANG_TIDY_EXE)
         # The pipe is clang-tidy's regex alternation; CMake would take it
         # for shell, so keep the whole filter in one quoted argument.
@@ -139,8 +141,12 @@ option(MYMEM_LTO "Enable link-time optimisation" ON)
 if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(MYMEM_LTO_ACTIVE ON)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        # The library's objects are LTO IR, so every link that consumes them
+        # must run the LTO plugin: a plain ld sees no code in the archive and
+        # reports every symbol undefined. PUBLIC so the tests and examples
+        # that link mymem inherit it.
         target_compile_options(mymem PUBLIC -flto)
-        set(MYMEM_LTO_FLAGS -flto)
+        target_link_options(mymem PUBLIC -flto)
     endif()
 endif()
 
