@@ -1,0 +1,86 @@
+<html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;line-height:1.5}table{border-collapse:collapse;width:100%;font-size:13px;margin:1em 0}td{border:1px solid #ccc;padding:4px 6px}tr:first-child td{background:#eee;font-weight:600}h1{border-bottom:2px solid #333;padding-bottom:.3em}</style></head><body><h1>mystr vs std::string — debug numbers</h1>
+
+<p>Source: bindings/cpp/perf/mystr_bench_test.cpp. 50,000 calls per operation,</p>
+<p>best of 5 timed runs after 4 untimed warm-ups. AC power, idle machine.</p>
+
+<p>These are **unoptimised** numbers on both sides: the library is a Debug</p>
+<p>(-O0 -g / /Od) build and the harness is built to match with</p>
+<p>-DMYMEM_BENCH_UNOPTIMISED=ON. That switch exists because the harness</p>
+<p>otherwise forces -O2 even in a Debug tree - timing -O0 code measures the</p>
+<p>compiler - and refuses to run at all against an unoptimised library unless</p>
+<p>asked. Asking is the only way to get this table honestly.</p>
+
+<p>The comparability rules are the same as the release table (see</p>
+<p>mystr_vs_std_string_release.md): both sides build and pay for their own</p>
+<p>destination, builder is measured with and without a reservation on **both**</p>
+<p>sides, and the file rows do the same size-then-read on both sides.</p>
+
+<p>**Build.** Three toolchains, two standards each, all Debug, no link-time</p>
+<p>optimisation:</p>
+
+<table>
+<tr><td>column</td><td>compiler</td><td>flags</td></tr>
+<tr><td>clang</td><td>Apple clang, native arm64</td><td>-O0 -g</td></tr>
+<tr><td>MSVC</td><td>cl.exe 14.52 under Wine</td><td>/Od /Z7 /Zc:__cplusplus</td></tr>
+<tr><td>MinGW</td><td>x86_64-w64-mingw32-g++ 14.2 under Wine</td><td>-O0 -g</td></tr>
+</table>
+
+<p>Debug matters because it is where bugs are actually found. The point of these</p>
+<p>numbers is not that mystr is slower unoptimised - everything is - but that it</p>
+<p>does not fall apart: the cached hash and the builder still hold up, so</p>
+<p>stepping through a debugger shows the same shape of program the release build</p>
+<p>runs.</p>
+
+<p>**Two readings to be careful of:**</p>
+
+<li>**Wine absolutes.** MSVC and MinGW run under Wine and are not comparable</li>
+<p>  to clang's native arm64. Compare winner and margin down a row.</p>
+<li>**write file is unstable, not measured.** It varied up to 4x between</li>
+<p>  runs of the same binary; that is the filesystem, not either library.</p>
+
+<table>
+<tr><td>operation</td><td>clang C++11</td><td>clang C++20</td><td>MSVC C++11</td><td>MSVC C++20</td><td>MinGW C++11</td><td>MinGW C++20</td></tr>
+<tr><td>builder vs +=</td><td>std 28% (19.8/14.3)</td><td>std 31% (19.7/13.5)</td><td>std 45%</td><td>std 91%</td><td>**mystr 65%**</td><td>**mystr 64%**</td></tr>
+<tr><td>builder (reserved) vs += (reserved)</td><td>std 31% (19.4/13.3)</td><td>std 28% (18.6/13.3)</td><td>std 48%</td><td>std 46%</td><td>**mystr 70%**</td><td>**mystr 67%**</td></tr>
+<tr><td>new vs std::string</td><td>std 53% (23.4/10.9)</td><td>std 53% (22.4/10.5)</td><td>**mystr 89%**</td><td>**mystr 89%**</td><td>**mystr 38%**</td><td>**mystr 36%**</td></tr>
+<tr><td>push_str vs string()</td><td>tie</td><td>tie</td><td>**mystr 88%**</td><td>**mystr 89%**</td><td>**mystr 49%**</td><td>**mystr 44%**</td></tr>
+<tr><td>fmt (vsnprintf) vs snprintf</td><td>std 22% (106.3/83.3)</td><td>std 24% (108.8/82.4)</td><td>**mystr 23%**</td><td>**mystr 23%**</td><td>**mystr 4%**</td><td>std 9%</td></tr>
+<tr><td>fmt (vsnprintf) vs std::format</td><td>n/a</td><td>**mystr 86%** (103.9/742.7)</td><td>n/a</td><td>**mystr 68%**</td><td>n/a</td><td>**mystr 74%**</td></tr>
+<tr><td>concat vs to_string</td><td>**mystr 30%** (108.0/154.8)</td><td>**mystr 35%** (104.3/159.6)</td><td>**mystr 40%**</td><td>**mystr 44%**</td><td>**mystr 76%**</td><td>**mystr 73%**</td></tr>
+<tr><td>eq vs ==</td><td>**mystr 68%** (5.6/17.5)</td><td>**mystr 72%** (4.9/17.3)</td><td>**mystr 64%**</td><td>**mystr 64%**</td><td>**mystr 82%**</td><td>**mystr 80%**</td></tr>
+<tr><td>cmp vs compare</td><td>**mystr 81%** (5.3/28.0)</td><td>**mystr 81%** (4.8/25.8)</td><td>**mystr 63%**</td><td>**mystr 63%**</td><td>**mystr 78%**</td><td>**mystr 76%**</td></tr>
+<tr><td>hash (miss)</td><td>std 49% (56.6/28.9)</td><td>std 44% (50.9/28.7)</td><td>**mystr 86%**</td><td>**mystr 85%**</td><td>**mystr 20%**</td><td>**mystr 17%**</td></tr>
+<tr><td>**hash cached (hit)**</td><td>**mystr 89%** (3.1/28.3)</td><td>**mystr 89%** (3.1/27.4)</td><td>**mystr 84%**</td><td>**mystr 84%**</td><td>**mystr 70%**</td><td>**mystr 68%**</td></tr>
+<tr><td>sort vs std::sort</td><td>**mystr 77%** (132.3/564.0)</td><td>**mystr 82%** (125.1/681.4)</td><td>**mystr 81%**</td><td>**mystr 83%**</td><td>**mystr 75%**</td><td>**mystr 79%**</td></tr>
+<tr><td>intern vs std::set</td><td>std 15% (788.0/667.8)</td><td>std 17% (791.1/657.8)</td><td>std 5%</td><td>**mystr 6%**</td><td>**mystr 47%**</td><td>**mystr 49%**</td></tr>
+<tr><td>read file vs std::string</td><td>std 54% (1.031e+05/4.790e+04)</td><td>std 56% (1.110e+05/4.872e+04)</td><td>std 4%</td><td>std 13%</td><td>std 12%</td><td>std 10%</td></tr>
+<tr><td>write file vs std::string</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
+</table>
+
+<p>Winner over the loser; ns in parentheses for clang, mystr/std.</p>
+
+<p>Winner over the loser; ns in parentheses for clang, mystr/std.</p>
+
+<h2>64-byte pieces (non-SSO / heap)</h2>
+
+<table>
+<tr><td>operation</td><td>clang C++11</td><td>clang C++20</td><td>MSVC C++11</td><td>MSVC C++20</td><td>MinGW C++11</td><td>MinGW C++20</td></tr>
+<tr><td>builder vs +=</td><td>std 40% (25.0/14.9)</td><td>std 43% (26.1/14.8)</td><td>std 7%</td><td>tie</td><td>**mystr 45%**</td><td>**mystr 44%**</td></tr>
+<tr><td>builder (reserved) vs += (reserved)</td><td>std 35% (19.7/12.8)</td><td>std 36% (20.3/13.0)</td><td>std 23%</td><td>std 18%</td><td>**mystr 59%**</td><td>**mystr 52%**</td></tr>
+<tr><td>new vs std::string</td><td>**mystr 32%** (33.7/49.7)</td><td>**mystr 37%** (31.3/49.8)</td><td>**mystr 90%**</td><td>**mystr 90%**</td><td>**mystr 25%**</td><td>**mystr 18%**</td></tr>
+<tr><td>push_str vs string()</td><td>**mystr 42%** (35.7/61.9)</td><td>**mystr 40%** (36.5/61.3)</td><td>**mystr 89%**</td><td>**mystr 89%**</td><td>**mystr 23%**</td><td>**mystr 31%**</td></tr>
+<tr><td>fmt (vsnprintf) vs snprintf</td><td>std 22% (104.9/81.4)</td><td>std 38% (134.2/83.8)</td><td>**mystr 23%**</td><td>**mystr 23%**</td><td>tie</td><td>std 4%</td></tr>
+<tr><td>fmt (vsnprintf) vs std::format</td><td>n/a</td><td>**mystr 86%** (105.2/741.9)</td><td>n/a</td><td>**mystr 64%**</td><td>n/a</td><td>**mystr 72%**</td></tr>
+<tr><td>concat vs to_string</td><td>**mystr 31%** (104.3/151.4)</td><td>**mystr 31%** (107.1/154.2)</td><td>**mystr 36%**</td><td>**mystr 42%**</td><td>**mystr 75%**</td><td>**mystr 71%**</td></tr>
+<tr><td>eq vs ==</td><td>**mystr 65%** (5.6/15.8)</td><td>**mystr 64%** (5.7/15.7)</td><td>**mystr 69%**</td><td>**mystr 69%**</td><td>**mystr 82%**</td><td>**mystr 79%**</td></tr>
+<tr><td>cmp vs compare</td><td>**mystr 78%** (5.6/25.2)</td><td>**mystr 75%** (6.3/25.2)</td><td>**mystr 69%**</td><td>**mystr 68%**</td><td>**mystr 78%**</td><td>**mystr 76%**</td></tr>
+<tr><td>hash (miss)</td><td>std 72% (338.2/94.9)</td><td>std 72% (339.7/93.5)</td><td>**mystr 71%**</td><td>**mystr 71%**</td><td>std 47%</td><td>std 52%</td></tr>
+<tr><td>**hash cached (hit)**</td><td>**mystr 94%** (3.2/51.3)</td><td>**mystr 94%** (3.2/50.3)</td><td>**mystr 97%**</td><td>**mystr 97%**</td><td>**mystr 77%**</td><td>**mystr 75%**</td></tr>
+<tr><td>sort vs std::sort</td><td>**mystr 72%** (143.3/504.3)</td><td>**mystr 79%** (131.9/617.8)</td><td>**mystr 80%**</td><td>**mystr 83%**</td><td>**mystr 66%**</td><td>**mystr 71%**</td></tr>
+<tr><td>intern vs std::set</td><td>std 51% (1410.8/691.3)</td><td>std 52% (1435.8/689.3)</td><td>std 18%</td><td>std 7%</td><td>**mystr 15%**</td><td>**mystr 13%**</td></tr>
+<tr><td>read file vs std::string</td><td>std 52% (1.032e+05/4.932e+04)</td><td>std 52% (1.104e+05/5.278e+04)</td><td>std 5%</td><td>std 21%</td><td>std 16%</td><td>std 21%</td></tr>
+<tr><td>write file vs std::string</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td><td>unstable</td></tr>
+</table>
+
+<p>Winner over the loser; ns in parentheses for clang, mystr/std.</p>
+</body></html>
