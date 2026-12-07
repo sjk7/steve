@@ -270,19 +270,38 @@ MyArena* start_arena(std::size_t bytes) {
     return a;
 }
 
+// One arena per row, kept across calls and cleared each time: the pattern an
+// arena exists for, and the like-for-like match for std's side, whose malloc
+// recycles blocks that are already faulted in (see readfile_mystr). A fresh
+// arena per call pays a page fault on every 4 KiB of its first use, which
+// measured ~6 ns per append on the builder rows. Grown (remade) only if a
+// call needs more room than the last one.
+MyArena* reuse_arena(MyArena** kept, std::size_t bytes) {
+
+    if (*kept != NULL && mymem_arena_get_capacity(*kept) >= bytes + 64) {
+        mymem_arena_clear(*kept);
+        return *kept;
+    }
+    if (*kept != NULL) {
+        mymem_arena_destroy(*kept);
+    }
+    *kept = start_arena(bytes);
+    return *kept;
+}
+
 // --- Builders: many small pieces in a row, vs += ----------------------------
 
 std::uint64_t appends_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n) +
-                             (std::size_t)n * 4); // builder destination
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(
+        &kept, bytes_for(n) + (std::size_t)n * 4); // builder destination
     MyStrBuilder* b = mystr_builder_begin(a);
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
         mystr_builder_add(b, text.data(), text.size());
     }
     const uint64_t sum = sum_of(mystr_builder_end(b));
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -301,7 +320,8 @@ std::uint64_t appends_std(long n) {
 
 std::uint64_t appends_reserved_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n) + (std::size_t)n * 4);
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n) + (std::size_t)n * 4);
     MyStrBuilder* b = mystr_builder_begin(a);
     mystr_builder_reserve(b, (std::size_t)n * (std::size_t)g_piece_size);
     for (long i = 0; i < n; ++i) {
@@ -309,7 +329,6 @@ std::uint64_t appends_reserved_mystr(long n) {
         mystr_builder_add(b, text.data(), text.size());
     }
     const uint64_t sum = sum_of(mystr_builder_end(b));
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -327,13 +346,13 @@ std::uint64_t appends_reserved_std(long n) {
 
 std::uint64_t news_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n)); // header + bytes + pad
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n)); // header + bytes + pad
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
         sum += sum_of(mystr_new_exact(a, text.data(), text.size()));
     }
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -360,12 +379,12 @@ std::uint64_t news_std(long n) {
 
 std::uint64_t fmt_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n));
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_fmt(a, "item %ld;", i % kPieceMax));
     }
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -482,13 +501,13 @@ std::uint64_t hash_mystr(long n) {
     // true miss (compute from the bytes), which is what std::hash always
     // does. Reusing g_mystrs would let the first run's cache make the rest
     // hits.
-    MyArena* a = start_arena(bytes_for(n));
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
         sum += mystr_hash(mystr_new_exact(a, text.data(), text.size()));
     }
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -581,7 +600,8 @@ std::uint64_t sort_mystr(long n) {
     // Build this side's own copies, then sort them: the same two steps std
     // takes (copy the strings into a vector, then sort). Sorting the shared
     // g_mystrs pointers instead would skip the copy std pays.
-    MyArena* a = start_arena(bytes_for(n));
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
     std::vector<const MyStr*> strs;
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
@@ -590,7 +610,6 @@ std::uint64_t sort_mystr(long n) {
     }
     qsort(strs.data(), (std::size_t)n, sizeof(MyStr*), mystr_cmp_qsort);
     const std::uint64_t sum = mystr_len(strs[0]) + (std::uint64_t)n;
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -601,7 +620,8 @@ std::uint64_t sort_mystr(long n) {
 // property of the C standard library, not of these strings.
 std::uint64_t sort_inline_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n));
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
     std::vector<const MyStr*> strs;
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
@@ -612,7 +632,6 @@ std::uint64_t sort_inline_mystr(long n) {
         return mystr_cmp(x, y) < 0;
     });
     const std::uint64_t sum = mystr_len(strs[0]) + (std::uint64_t)n;
-    mymem_arena_destroy(a);
     return sum;
 }
 
@@ -631,12 +650,12 @@ std::uint64_t sort_std(long n) {
 
 std::uint64_t from_cstr_mystr(long n) {
 
-    MyArena* a = start_arena(bytes_for(n));
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_new(a, g_pieces[(std::size_t)i].c_str()));
     }
-    mymem_arena_destroy(a);
     return sum;
 }
 
