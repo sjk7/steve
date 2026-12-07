@@ -1,16 +1,34 @@
-<html><head><meta charset="utf-8"><title>mystr vs std::string — release</title><style>body{font-family:-apple-system,sans-serif;max-width:1150px;margin:1.5em auto;padding:0 1em;line-height:1.45;font-size:14px}table{border-collapse:collapse;width:100%;font-size:13px;margin:.8em 0}td,th{border:1px solid #ccc;padding:4px 7px;text-align:left}th{background:#eee;font-weight:600}code{background:#f2f2f2;padding:1px 3px;border-radius:3px;font-size:12px}h1{font-size:22px;border-bottom:2px solid #333;padding-bottom:.25em;margin-bottom:.4em}h2{font-size:16px;margin-top:1.3em}li{margin:.25em 0}ul{margin:.3em 0 .8em 1.2em;padding:0}.when{background:#eef4ff;border-left:4px solid #3b6fd4;padding:.5em .8em;margin:.6em 0 1em}</style></head><body><h1>mystr vs std::string — release</h1>
+<!doctype html><html><head><meta charset="utf-8"><title>mystr vs std::string — release</title><style>
+:root{color-scheme:dark}
+body{background:#14161a;color:#e6e6e6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+     max-width:1150px;margin:1.5em auto;padding:0 1em;line-height:1.5;font-size:14px}
+h1{font-size:22px;font-weight:600;border-bottom:2px solid #3a3f47;padding-bottom:.3em;margin-bottom:.5em}
+h2{font-size:16px;font-weight:600;margin-top:1.6em;color:#c8ccd4;text-transform:uppercase;
+   letter-spacing:.04em;font-size:13px}
+p{margin:.7em 0}
+strong{color:#fff}
+code{background:#22262c;color:#9ad1ff;padding:1px 4px;border-radius:3px;font-size:12px;
+     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:.9em 0;
+      font-variant-numeric:tabular-nums}
+td,th{border:1px solid #30353c;padding:4px 8px;text-align:left}
+th{background:#1e2228;color:#cfd4dc;font-weight:600;position:sticky;top:0}
+tbody tr:nth-child(even),tr:nth-child(even){background:#191c21}
+tr:hover{background:#232830}
+ul{margin:.4em 0 .9em 1.2em;padding:0}
+li{margin:.3em 0}
+.when{background:#1b2430;border-left:4px solid #4a86e8;color:#bcd4f5;
+      padding:.55em .85em;margin:.6em 0 1.1em;border-radius:0 4px 4px 0}
+</style></head><body><h1>mystr vs std::string — release</h1>
 <p class="when"><strong>Generated 2026-12-07 on Darwin arm64: 30 runs, median of 5 per configuration.</strong></p>
 <p>50,000 calls per operation, best of 5 timed runs after 4 warm-ups, in each of 5 process runs per configuration; the table shows the median. Times in parentheses for clang, mystr/std.</p>
 <p><strong>The number is the speedup ratio.</strong> <code>2.00x</code> means the winner took half the time. <code>tie</code> is under 3%. A <code>~</code> marks a ratio whose two sides moved more than 15% between runs, so treat the direction as indicative and the size as not. MSVC and MinGW run under Wine: compare the ratio down a column, never raw ns across columns.</p>
 <p><code>write file</code> is reported <code>unstable</code>, not measured: the same binary varied up to 4x between runs. That is the filesystem, not either library.</p>
 <p>Rows are like-for-like, which took some fixing:</p>
 <ul>
-<li><code>new</code> and <code>push_str</code> keep every string alive on <strong>both</strong> sides. A</li>
-<p><code>std::string</code> made and destroyed per iteration allocates nothing at all at 8 bytes, so comparing it against an arena retaining 20,000 strings read as a 7x loss that was not one.</p>
-<li><code>concat</code> formats on both sides. The mystr side has no concat primitive -</li>
-<p><code>mystr_fmt</code> is <code>vsnprintf</code> - so pairing it with <code>"item " + to_string(...)</code> compared formatting against concatenation.</p>
-<li><code>sort</code> has two rows: <code>qsort</code>, which is what a C caller has, and</li>
-<p><code>std::sort</code> with <code>mystr_cmp</code> on both sides, which isolates the strings from qsort's function-pointer indirection.</p>
+<li><code>new</code> and <code>push_str</code> keep every string alive on <strong>both</strong> sides. A <code>std::string</code> made and destroyed per iteration allocates nothing at all at 8 bytes, so comparing it against an arena retaining 20,000 strings read as a 7x loss that was not one.</li>
+<li><code>concat</code> formats on both sides. The mystr side has no concat primitive - <code>mystr_fmt</code> is <code>vsnprintf</code> - so pairing it with <code>&quot;item &quot; + to_string(...)</code> compared formatting against concatenation.</li>
+<li><code>sort</code> has two rows: <code>qsort</code>, which is what a C caller has, and <code>std::sort</code> with <code>mystr_cmp</code> on both sides, which isolates the strings from qsort&#x27;s function-pointer indirection.</li>
 </ul>
 <h2>8-byte pieces (SSO)</h2>
 <table>
