@@ -11,6 +11,15 @@ Cursor, Gemini, DeepSeek, and others). Follow them without being asked.
 - This matters most for DeepSeek models, which otherwise stream their
   whole reasoning into the chat.
 
+## No dependencies outside this repo
+
+mymem and mystr use nothing but the C standard library, the OS APIs they
+must (mmap/VirtualAlloc), and each other. Never add a third-party library,
+and never add pthreads or any other thread library: no locks, no mutexes.
+Global state is guarded with a single atomic (compare-and-swap), or kept
+per thread, or ordered by thread instead. If something seems to need a
+lock, change the design.
+
 ## Push after every successful compile
 
 After every build that compiles without errors, commit the changes and push
