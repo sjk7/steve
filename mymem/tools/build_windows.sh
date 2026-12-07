@@ -127,7 +127,19 @@ do_check() {
     local count
     count=$(pgrep -f 'wine|\.exe' | wc -l | tr -d ' ')
     say "  Wine processes running: $count"
-    [ "$count" -le 30 ] || fail "$count Wine processes running: stop them first (wineserver -k)"
+    # Never `wineserver -k` here: killing the server orphans the prefix and
+    # the next wine cannot connect to it, which then looks like a broken
+    # compiler. Too many processes means a build from an earlier run is stuck;
+    # stop that run, not the server.
+    [ "$count" -le 30 ] ||
+        fail "$count Wine processes running: a previous build is stuck; stop its processes (do not kill wineserver)"
+    # A server must already be up, or parallel cl.exe deadlock racing to start
+    # one. The LaunchAgent keeps it running (tools/wineserver-persistent.sh).
+    if ! pgrep -qx wineserver; then
+        say "  wineserver: NOT running"
+        fail "no wineserver: run tools/wineserver-persistent.sh start, then retry"
+    fi
+    say "  wineserver: running (pid $(pgrep -x wineserver | head -1))"
 }
 
 do_configure() {

@@ -15,6 +15,29 @@ timestamped line for every step.
 tools/build_windows.sh [debug|release] [all|check|configure|build|test] [--clean]
 ```
 
+## The wineserver must already be running
+
+When no wineserver is up, several Wine programs starting at once (ninja
+running cl.exe in parallel, or ctest -j) deadlock while racing to start one.
+That deadlock is the "build hangs at [0/2]" failure.
+
+A persistent server runs as the LaunchAgent `com.mymem.wineserver`, started at
+login and restarted if it dies. Check it before building:
+
+```
+tools/wineserver-persistent.sh status    # is the server up, is the agent loaded
+tools/wineserver-persistent.sh start     # load the agent (idempotent)
+tools/wineserver-persistent.sh stop      # unload it
+```
+
+A warm server answers `cmake/toolchains/msvc-wine/cl` in ~0.45 s; a cold one
+takes ~2.4 s and is when the race happens. If `status` says NOT running,
+`start` it and confirm `pgrep -x wineserver` before building.
+
+NEVER run two MSVC builds at once, and NEVER `wineserver -k`: killing it
+orphans the prefix (the next wine says "a wine server seems to be running, but
+I cannot connect to it") and CMake then cannot even identify the compiler.
+
 ## The user must see progress
 
 The user does not see tool output. So run ONE phase per command, and send a
