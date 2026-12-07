@@ -137,7 +137,33 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
 #ifdef MYMEM_ASAN
     ASAN_UNPOISON_MEMORY_REGION(arena->data + arena->used_bytes, size);
 #endif
-    memcpy(arena->data + arena->used_bytes, data, size);
+    uchar* dst = arena->data + arena->used_bytes;
+    // Copy short pieces with fixed-size word moves rather than a call to
+    // memcpy. A builder appends many short pieces, and a memcpy with a
+    // runtime size cannot be inlined: every add paid a full call, with its
+    // prologue and epilogue, to move a handful of bytes. Word copies use
+    // memcpy internally so they stay alignment-safe.
+    if (size <= 16) {
+        size_t left = size;
+        uchar* to = dst;
+        const uchar* from = (const uchar*)data;
+        while (left >= 8) {
+            u64 v = 0;
+            memcpy(&v, from, 8);
+            memcpy(to, &v, 8);
+            from += 8;
+            to += 8;
+            left -= 8;
+        }
+        while (left != 0) {
+            // 1..7 bytes left: one at a time, which is still a handful of
+            // instructions and never reads past the caller's buffer.
+            *to++ = *from++;
+            --left;
+        }
+    } else {
+        memcpy(dst, data, size);
+    }
     arena->used_bytes += (u32)size;
     return 1;
 }

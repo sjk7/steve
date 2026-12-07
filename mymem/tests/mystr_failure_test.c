@@ -153,6 +153,16 @@ int mystr_failure_test_main(void) {
                   "available");
     assert(mystr_builder_end(b) == NULL);
 
+    /* A failed builder stays failed: later adds report failure rather than
+     * appending. (The message text is a pointer into the thread's shared
+     * buffer, so a later failure elsewhere can change what it reads; only
+     * success/failure is stable, which is what this checks.) */
+    b = mystr_builder_begin(a);
+    assert(b != NULL);
+    assert(!mystr_builder_add(b, "x", 4096).success);
+    assert(!mystr_builder_add(b, "y", 4096).success);
+    assert(mystr_builder_end(b) == NULL);
+
     printf("\nmystr: save and load\n");
 
     /* Load into too small an arena: fails, and leaves it unchanged. */

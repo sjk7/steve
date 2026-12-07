@@ -101,7 +101,15 @@ std::uint64_t g_sink =
 template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
 
     const long units = n > 0 ? n : 1;
-    g_sink += fn(); // warm up, result consumed
+    // Warm up with several runs, not one. Between rows the harness touches
+    // other data (it builds the mystr input arena, allocates, frees), which
+    // evicts this row's pages and input from cache; a single warm-up leaves
+    // that cold-start cost to land on the first timed run, and the median
+    // then reports it. Several warm-ups make the timed runs measure the
+    // operation, not the state the previous row left behind.
+    for (int w = 0; w < 4; ++w) {
+        g_sink += fn();
+    }
     double runs[32];
     if (tries > 32) {
         tries = 32;
@@ -207,9 +215,15 @@ void fill_mystrs(long n) {
 }
 
 // Never 0, so a call that ran cannot be mistaken for one that did nothing.
+// This is the mystr analogue of `s.size()` and nothing more: reading the
+// length keeps the construction from being elided without also charging a
+// full-string hash that the std side never does. It used to add
+// mystr_hash(s) as well, which hashed every result byte (a full FNV pass over
+// a 160 KB builder result) and made mystr look several times slower on every
+// row that used it. Hash work belongs only in the hash rows.
 uint64_t sum_of(const MyStr* s) {
 
-    return s == NULL ? 1 : (std::uint64_t)mystr_len(s) + mystr_hash(s);
+    return s == NULL ? 1 : (std::uint64_t)mystr_len(s);
 }
 
 // The arena is made between the clock readings, as the std side's container
