@@ -28,29 +28,29 @@
 
 /* A small header in front of the array: how many particles follow. */
 typedef struct SaveHeader {
-    u32 magic;
-    u32 count;
+    uint32_t magic;
+    uint32_t count;
 } SaveHeader;
 
 /* What we save: plain values only, no pointers (see 3 above). */
 typedef struct Particle {
     float x;
     float y;
-    u32 id;
+    uint32_t id;
 } Particle;
 
 /* Where the array starts: just after the header, rounded up to Particle's
  * alignment. MYMEM_PUSH_ARRAY does the same rounding when saving, and
  * loading puts every byte back at the same offset, so both sides agree. */
-static u32 particles_offset(void) {
+static uint32_t particles_offset(void) {
 
-    u32 align = (u32)MYMEM_ALIGNOF(Particle);
-    return ((u32)sizeof(SaveHeader) + align - 1) / align * align;
+    uint32_t align = (uint32_t)MYMEM_ALIGNOF(Particle);
+    return ((uint32_t)sizeof(SaveHeader) + align - 1) / align * align;
 }
 
 /* (2) Checked, not assumed: the address must be a multiple of the type's
  * alignment. */
-static int is_aligned(const void* p, u32 align) {
+static int is_aligned(const void* p, uint32_t align) {
 
     return (uintptr_t)p % align == 0;
 }
@@ -71,7 +71,7 @@ static int save_particles(const char* filename) {
     }
     header->magic = SAVE_MAGIC;
     header->count = 5;
-    for (u32 i = 0; i < 5; ++i) {
+    for (uint32_t i = 0; i < 5; ++i) {
         ps[i].x = (float)i * 1.5f;
         ps[i].y = (float)i * -2.0f;
         ps[i].id = 100 + i;
@@ -93,7 +93,7 @@ int main(void) {
 
     MyResult r;
     Particle first;
-    u32 offset = particles_offset();
+    uint32_t offset = particles_offset();
 
     if (!save_particles(SAVE_FILE)) {
         return 1;
@@ -112,7 +112,7 @@ int main(void) {
         return 1;
     }
     uchar* data = mymem_arena_get_data(arena);
-    u32 used = mymem_arena_get_used(arena);
+    uint32_t used = mymem_arena_get_used(arena);
 
     /* (1) Is the header there, and is it ours? */
     if (used < sizeof(SaveHeader)) {
@@ -123,7 +123,7 @@ int main(void) {
     /* (2) Offset 0 is page-aligned, but check rather than assume. The
      * cast goes through void*: that tells the compiler (-Wcast-align) the
      * alignment has been taken care of, as it just has. */
-    if (!is_aligned(data, (u32)MYMEM_ALIGNOF(SaveHeader))) {
+    if (!is_aligned(data, (uint32_t)MYMEM_ALIGNOF(SaveHeader))) {
         mymem_arena_destroy(arena);
         return 1;
     }
@@ -144,7 +144,7 @@ int main(void) {
 
     /* (2) The cast: the array's offset is a multiple of its alignment, and
      * the data starts page-aligned. Checked all the same. */
-    if (!is_aligned(data + offset, (u32)MYMEM_ALIGNOF(Particle))) {
+    if (!is_aligned(data + offset, (uint32_t)MYMEM_ALIGNOF(Particle))) {
         printf("particle array is misaligned\n");
         mymem_arena_destroy(arena);
         return 1;
@@ -152,7 +152,7 @@ int main(void) {
     Particle* ps = (Particle*)(void*)(data + offset);
     printf("loaded %lu particles, used in place:\n",
            (unsigned long)header->count);
-    u32 i = 0;
+    uint32_t i = 0;
     for (i = 0; i < header->count; ++i) {
         printf("  id %lu at (%4.1f, %4.1f)\n",
                (unsigned long)ps[i].id,

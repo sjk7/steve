@@ -1,4 +1,4 @@
-/* mymem_bounds_test.c - Exhaustive tests of the u32 size limit.
+/* mymem_bounds_test.c - Exhaustive tests of the uint32_t size limit.
  *
  * Every size and offset in mymem is at most MYMEM_MAX_SIZE (0xFFFFFFFF).
  * The only way that limit may show is a failure whose message ends
@@ -11,7 +11,7 @@
  *    exhaustive small world, and on millions of random edge-biased cases.
  * 2. Every public function that takes a size or offset, on a real arena,
  *    at every edge value: it does exactly what the model says, and on
- *    failure leaves the arena as it was, with the u32 message exactly when
+ *    failure leaves the arena as it was, with the uint32_t message exactly when
  *    the value is over the limit and never otherwise.
  * 3. Messages are per thread: another thread's failure does not touch this
  *    thread's mymem_last_error.
@@ -32,8 +32,8 @@
 static const char too_large_text[] =
     ": uint32 max is the maximum size: 4294967295 bytes";
 
-static u64 case_count = 0;
-static u64 mismatch_count = 0;
+static uint64_t case_count = 0;
+static uint64_t mismatch_count = 0;
 
 /* Report a mismatch (the first few in full), and count it. On stderr:
  * unexpected, so shown even with --quiet, and unbuffered, so seen even if a
@@ -50,43 +50,44 @@ static u64 mismatch_count = 0;
 /* --- Reference model ------------------------------------------------------ */
 
 /* a * b, exact: the high and low 64 bits, from 32-bit halves. */
-static void mul_128(u64 a, u64 b, u64* hi, u64* lo) {
+static void mul_128(uint64_t a, uint64_t b, uint64_t* hi, uint64_t* lo) {
 
-    const u64 a_lo = a & MAX32;
-    const u64 a_hi = a >> 32;
-    const u64 b_lo = b & MAX32;
-    const u64 b_hi = b >> 32;
-    const u64 p0 = a_lo * b_lo;
-    const u64 p1 = a_lo * b_hi;
-    const u64 p2 = a_hi * b_lo;
-    const u64 p3 = a_hi * b_hi;
+    const uint64_t a_lo = a & MAX32;
+    const uint64_t a_hi = a >> 32;
+    const uint64_t b_lo = b & MAX32;
+    const uint64_t b_hi = b >> 32;
+    const uint64_t p0 = a_lo * b_lo;
+    const uint64_t p1 = a_lo * b_hi;
+    const uint64_t p2 = a_hi * b_lo;
+    const uint64_t p3 = a_hi * b_hi;
     /* At most 3 * (2^32 - 1): cannot overflow. */
-    const u64 middle = (p0 >> 32) + (p1 & MAX32) + (p2 & MAX32);
+    const uint64_t middle = (p0 >> 32) + (p1 & MAX32) + (p2 & MAX32);
     *lo = (middle << 32) | (p0 & MAX32);
     *hi = p3 + (p1 >> 32) + (p2 >> 32) + (middle >> 32);
 }
 
 /* Is size * count over the limit? */
-static int model_too_large(u64 size, u64 count) {
+static int model_too_large(uint64_t size, uint64_t count) {
 
-    u64 hi = 0;
-    u64 lo = 0;
+    uint64_t hi = 0;
+    uint64_t lo = 0;
     mul_128(size, count, &hi, &lo);
     return hi != 0 || lo > MAX32;
 }
 
 /* Every value below is at most 2^32 - 1 by then, so sums of three fit. */
-static int model_push(u64 base, u64 used, u64 capacity, u64 size, u64 count,
-                      u64 align, u64* start, u64* bytes) {
+static int model_push(uint64_t base, uint64_t used, uint64_t capacity,
+                      uint64_t size, uint64_t count, uint64_t align,
+                      uint64_t* start, uint64_t* bytes) {
 
-    u64 hi = 0;
-    u64 lo = 0;
+    uint64_t hi = 0;
+    uint64_t lo = 0;
     mul_128(size, count, &hi, &lo);
     if (hi != 0 || lo > MAX32) {
         return 0;
     }
-    const u64 misalign = (base % align + used % align) % align;
-    const u64 pad = (align - misalign) % align;
+    const uint64_t misalign = (base % align + used % align) % align;
+    const uint64_t pad = (align - misalign) % align;
     if (used + pad + lo > capacity) {
         return 0;
     }
@@ -95,20 +96,20 @@ static int model_push(u64 base, u64 used, u64 capacity, u64 size, u64 count,
     return 1;
 }
 
-static int model_range(u64 used, u64 offset, u64 size) {
+static int model_range(uint64_t used, uint64_t offset, uint64_t size) {
 
     return offset <= used && size <= used && offset + size <= used;
 }
 
-static int model_room(u64 used, u64 capacity, u64 size) {
+static int model_room(uint64_t used, uint64_t capacity, uint64_t size) {
 
     return size <= capacity && used + size <= capacity;
 }
 
-static u64 model_commit(u64 end, u64 capacity) {
+static uint64_t model_commit(uint64_t end, uint64_t capacity) {
 
-    const u64 steps = (end + MYMEM_COMMIT_STEP - 1) / MYMEM_COMMIT_STEP;
-    const u64 target = steps * MYMEM_COMMIT_STEP;
+    const uint64_t steps = (end + MYMEM_COMMIT_STEP - 1) / MYMEM_COMMIT_STEP;
+    const uint64_t target = steps * MYMEM_COMMIT_STEP;
     return target < capacity ? target : capacity;
 }
 
@@ -117,7 +118,7 @@ static u64 model_commit(u64 end, u64 capacity) {
 /* Around every power of two that matters, and the factors of 2^32 - 1
  * (3 * 5 * 17 * 257 * 65537), so that size * count lands exactly on the
  * limit as well as one either side of it. */
-static const u64 edges32[] = {
+static const uint64_t edges32[] = {
     0,          1,          2,          3,          5,          7,
     8,          9,          15,         16,         17,         255,
     257,        0x7FFF,     0x8000,     0x8001,     0xFFFF,     0x10000,
@@ -127,7 +128,7 @@ static const u64 edges32[] = {
 #define EDGES32_COUNT (sizeof(edges32) / sizeof(edges32[0]))
 
 /* The 32-bit edges, then values only a 64-bit size_t can hold. */
-static u64 edges64[EDGES32_COUNT + 9];
+static uint64_t edges64[EDGES32_COUNT + 9];
 static size_t edges64_count = 0;
 
 static void make_edges64(void) {
@@ -135,43 +136,43 @@ static void make_edges64(void) {
     for (size_t i = 0; i < EDGES32_COUNT; ++i) {
         edges64[edges64_count++] = edges32[i];
     }
-    const u64 two_32 = (u64)1 << 32;
-    const u64 two_63 = (u64)1 << 63;
-    const u64 more[] = {two_32,
-                        two_32 + 1,
-                        two_32 + 3,
-                        2 * two_32 - 1,
-                        two_32 * 3,
-                        two_63 - 1,
-                        two_63,
-                        ~(u64)0 - 1,
-                        ~(u64)0};
+    const uint64_t two_32 = (uint64_t)1 << 32;
+    const uint64_t two_63 = (uint64_t)1 << 63;
+    const uint64_t more[] = {two_32,
+                             two_32 + 1,
+                             two_32 + 3,
+                             2 * two_32 - 1,
+                             two_32 * 3,
+                             two_63 - 1,
+                             two_63,
+                             ~(uint64_t)0 - 1,
+                             ~(uint64_t)0};
     for (size_t i = 0; i < sizeof(more) / sizeof(more[0]); ++i) {
         edges64[edges64_count++] = more[i];
     }
 }
 
-static const u64 aligns[] = {1, 2, 4, 8, 16, 4096, 65536, 0x80000000};
+static const uint64_t aligns[] = {1, 2, 4, 8, 16, 4096, 65536, 0x80000000};
 #define ALIGN_COUNT (sizeof(aligns) / sizeof(aligns[0]))
 
 /* --- 1. Arithmetic against the model ------------------------------------- */
 
-static void check_push(uintptr_t base, u64 used, u64 capacity, u64 size,
-                       u64 count, u64 align) {
+static void check_push(uintptr_t base, uint64_t used, uint64_t capacity,
+                       uint64_t size, uint64_t count, uint64_t align) {
 
-    u32 start = 0xA5A5A5A5u;
-    u32 bytes = 0xA5A5A5A5u;
+    uint32_t start = 0xA5A5A5A5u;
+    uint32_t bytes = 0xA5A5A5A5u;
     const int got = mymem_push_fits(base,
-                                    (u32)used,
-                                    (u32)capacity,
+                                    (uint32_t)used,
+                                    (uint32_t)capacity,
                                     size,
                                     count,
-                                    (u32)align,
+                                    (uint32_t)align,
                                     &start,
                                     &bytes);
-    u64 want_start = 0;
-    u64 want_bytes = 0;
-    const int want = model_push((u64)base,
+    uint64_t want_start = 0;
+    uint64_t want_bytes = 0;
+    const int want = model_push((uint64_t)base,
                                 used,
                                 capacity,
                                 size,
@@ -194,9 +195,9 @@ static void check_push(uintptr_t base, u64 used, u64 capacity, u64 size,
     }
 }
 
-static void check_range(u64 used, u64 offset, u64 size) {
+static void check_range(uint64_t used, uint64_t offset, uint64_t size) {
 
-    const int got = mymem_range_ok((u32)used, offset, size);
+    const int got = mymem_range_ok((uint32_t)used, offset, size);
     ++case_count;
     if (got != model_range(used, offset, size)) {
         MISMATCH("range_ok(used %llu, offset %llu, size %llu) = %d",
@@ -207,9 +208,9 @@ static void check_range(u64 used, u64 offset, u64 size) {
     }
 }
 
-static void check_room(u64 used, u64 capacity, u64 size) {
+static void check_room(uint64_t used, uint64_t capacity, uint64_t size) {
 
-    const int got = mymem_room_for((u32)used, (u32)capacity, size);
+    const int got = mymem_room_for((uint32_t)used, (uint32_t)capacity, size);
     ++case_count;
     if (got != model_room(used, capacity, size)) {
         MISMATCH("room_for(used %llu, cap %llu, size %llu) = %d",
@@ -220,9 +221,9 @@ static void check_room(u64 used, u64 capacity, u64 size) {
     }
 }
 
-static void check_commit(u64 end, u64 capacity) {
+static void check_commit(uint64_t end, uint64_t capacity) {
 
-    const u32 got = mymem_commit_target((u32)end, (u32)capacity);
+    const uint32_t got = mymem_commit_target((uint32_t)end, (uint32_t)capacity);
     ++case_count;
     if (got != model_commit(end, capacity)) {
         MISMATCH("commit_target(end %llu, cap %llu) = %lu",
@@ -238,8 +239,8 @@ static void edge_grid(void) {
         0, 1, 0xFFF, 0x1000, UINTPTR_MAX, UINTPTR_MAX - 0xFFF};
     for (size_t u = 0; u < EDGES32_COUNT; ++u) {
         for (size_t c = u; c < EDGES32_COUNT; ++c) {
-            const u64 used = edges32[u];
-            const u64 capacity = edges32[c]; /* edges32 is sorted */
+            const uint64_t used = edges32[u];
+            const uint64_t capacity = edges32[c]; /* edges32 is sorted */
             check_commit(used, capacity);
             for (size_t s = 0; s < edges64_count; ++s) {
                 check_room(used, capacity, edges64[s]);
@@ -269,13 +270,13 @@ static void edge_grid(void) {
 /* Every combination of small values: no edge can hide between them. */
 static void small_world(void) {
 
-    for (u64 capacity = 0; capacity <= 24; ++capacity) {
-        for (u64 used = 0; used <= capacity; ++used) {
+    for (uint64_t capacity = 0; capacity <= 24; ++capacity) {
+        for (uint64_t used = 0; used <= capacity; ++used) {
             check_commit(used, capacity);
-            for (u64 size = 0; size <= 30; ++size) {
+            for (uint64_t size = 0; size <= 30; ++size) {
                 check_room(used, capacity, size);
                 check_range(used, size / 2, size % 16);
-                for (u64 count = 0; count <= 12; ++count) {
+                for (uint64_t count = 0; count <= 12; ++count) {
                     for (size_t a = 0; a < 5; ++a) { /* 1 .. 16 */
                         for (uintptr_t base = 0; base < 16; ++base) {
                             check_push(
@@ -289,8 +290,8 @@ static void small_world(void) {
 }
 
 /* xorshift64: reproducible, and good enough to pick test values. */
-static u64 rng_state = 0x9E3779B97F4A7C15u;
-static u64 next_random(void) {
+static uint64_t rng_state = 0x9E3779B97F4A7C15u;
+static uint64_t next_random(void) {
 
     rng_state ^= rng_state << 13;
     rng_state ^= rng_state >> 7;
@@ -299,36 +300,37 @@ static u64 next_random(void) {
 }
 
 /* Half the time an edge value nudged by -2..+2, else a random value of a
- * random bit width. `max` caps it (for u32 values). */
-static u64 random_value(u64 max) {
+ * random bit width. `max` caps it (for uint32_t values). */
+static uint64_t random_value(uint64_t max) {
 
-    const u64 r = next_random();
-    u64 v = 0;
+    const uint64_t r = next_random();
+    uint64_t v = 0;
     if (r & 1) {
         v = edges64[(r >> 1) % edges64_count] + ((r >> 20) % 5) - 2;
     } else {
-        const u32 bits = (u32)((r >> 1) % 65);
-        v = bits == 64 ? next_random() : next_random() & (((u64)1 << bits) - 1);
+        const uint32_t bits = (uint32_t)((r >> 1) % 65);
+        v = bits == 64 ? next_random()
+                       : next_random() & (((uint64_t)1 << bits) - 1);
     }
-    return v <= max ? v : v % ((max == ~(u64)0) ? max : max + 1);
+    return v <= max ? v : v % ((max == ~(uint64_t)0) ? max : max + 1);
 }
 
-static void random_cases(u64 n) {
+static void random_cases(uint64_t n) {
 
-    for (u64 i = 0; i < n; ++i) {
-        u64 used = random_value(MAX32);
-        u64 capacity = random_value(MAX32);
+    for (uint64_t i = 0; i < n; ++i) {
+        uint64_t used = random_value(MAX32);
+        uint64_t capacity = random_value(MAX32);
         if (used > capacity) {
-            const u64 t = used;
+            const uint64_t t = used;
             used = capacity;
             capacity = t;
         }
-        const u64 size = random_value(~(u64)0);
-        const u64 count = random_value(~(u64)0);
-        const u64 align = aligns[next_random() % ALIGN_COUNT];
+        const uint64_t size = random_value(~(uint64_t)0);
+        const uint64_t count = random_value(~(uint64_t)0);
+        const uint64_t align = aligns[next_random() % ALIGN_COUNT];
         check_push(
             (uintptr_t)next_random(), used, capacity, size, count, align);
-        check_range(used, random_value(~(u64)0), size);
+        check_range(used, random_value(~(uint64_t)0), size);
         check_room(used, capacity, size);
         check_commit(used, capacity);
     }
@@ -337,13 +339,13 @@ static void random_cases(u64 n) {
 /* Every end value in the last three commit steps below 2^32. */
 static void commit_sweep(void) {
 
-    const u64 capacities[] = {MAX32,
-                              MAX32 - 1,
-                              MAX32 - MYMEM_COMMIT_STEP,
-                              (u64)MAX32 + 1 - MYMEM_COMMIT_STEP};
+    const uint64_t capacities[] = {MAX32,
+                                   MAX32 - 1,
+                                   MAX32 - MYMEM_COMMIT_STEP,
+                                   (uint64_t)MAX32 + 1 - MYMEM_COMMIT_STEP};
     for (size_t c = 0; c < sizeof(capacities) / sizeof(capacities[0]); ++c) {
-        const u64 capacity = capacities[c];
-        for (u64 end = capacity - 3 * MYMEM_COMMIT_STEP; end <= capacity;
+        const uint64_t capacity = capacities[c];
+        for (uint64_t end = capacity - 3 * MYMEM_COMMIT_STEP; end <= capacity;
              ++end) {
             check_commit(end, capacity);
         }
@@ -358,8 +360,8 @@ static const char contents[USED + 1] = "0123456789";
 #define BOUNDS_FILE "mymem_bounds.bin"
 
 typedef struct Snapshot {
-    u32 used;
-    u32 committed;
+    uint32_t used;
+    uint32_t committed;
     uchar bytes[CAPACITY];
 } Snapshot;
 
@@ -396,7 +398,7 @@ static int ends_with(const char* s, const char* end) {
     return n >= m && strcmp(s + n - m, end) == 0;
 }
 
-/* A failure: the arena is unchanged, and the message is the u32 one
+/* A failure: the arena is unchanged, and the message is the uint32_t one
  * exactly when the value was over the limit. */
 static void expect_failure(const char* what, MyResult r, int too_large,
                            const MyArena* a, const Snapshot* before) {
@@ -410,10 +412,10 @@ static void expect_failure(const char* what, MyResult r, int too_large,
         MISMATCH("%s: failed but changed the arena", what);
     }
     if (too_large && !ends_with(r.message, too_large_text)) {
-        MISMATCH("%s: message '%s' lacks the u32 limit", what, r.message);
+        MISMATCH("%s: message '%s' lacks the uint32_t limit", what, r.message);
     }
     if (!too_large && strstr(r.message, "uint32 max") != NULL) {
-        MISMATCH("%s: message '%s' blames the u32 limit", what, r.message);
+        MISMATCH("%s: message '%s' blames the uint32_t limit", what, r.message);
     }
 }
 
@@ -429,16 +431,16 @@ static void expect_null(const char* what, const void* p, int too_large,
     expect_failure(what, mymem_last_error(), too_large, a, before);
 }
 
-/* A size_t can hold it (always on 64-bit; on 32-bit, only u32 values). */
-static int fits_size_t(u64 v) { return v <= (u64)SIZE_MAX; }
+/* A size_t can hold it (always on 64-bit; on 32-bit, only uint32_t values). */
+static int fits_size_t(uint64_t v) { return v <= (uint64_t)SIZE_MAX; }
 
-static void write_file(u64 length, size_t data_bytes) {
+static void write_file(uint64_t length, size_t data_bytes) {
 
     uchar file[16 + CAPACITY];
     memset(file, 'x', sizeof(file));
     for (int i = 0; i < 4; ++i) {
-        file[i] = (uchar)((u32)MYMEM_ARENA_MAGIC >> (8 * i));
-        file[4 + i] = (uchar)((u32)MYMEM_ARENA_VERSION >> (8 * i));
+        file[i] = (uchar)((uint32_t)MYMEM_ARENA_MAGIC >> (8 * i));
+        file[4 + i] = (uchar)((uint32_t)MYMEM_ARENA_VERSION >> (8 * i));
     }
     for (int i = 0; i < 8; ++i) {
         file[8 + i] = (uchar)(length >> (8 * i));
@@ -454,10 +456,10 @@ static void api_sizes(MyArena* a) {
     uchar src[CAPACITY];
     uchar dst[CAPACITY];
     memset(src, 'S', sizeof(src));
-    const u64 free_bytes = CAPACITY - USED;
+    const uint64_t free_bytes = CAPACITY - USED;
 
     for (size_t i = 0; i < edges64_count; ++i) {
-        const u64 v = edges64[i];
+        const uint64_t v = edges64[i];
         if (!fits_size_t(v)) {
             continue;
         }
@@ -513,7 +515,7 @@ static void api_sizes(MyArena* a) {
         } else {
             expect_failure("load", r, over, a, &before);
         }
-        u32 at = 0;
+        uint32_t at = 0;
         r = mymem_arena_append_file(a, BOUNDS_FILE, &at);
         if (v <= free_bytes) {
             ++case_count;
@@ -536,7 +538,7 @@ static void api_sizes(MyArena* a) {
 
         /* read and get, at every offset */
         for (size_t j = 0; j < edges64_count; ++j) {
-            const u64 off = edges64[j];
+            const uint64_t off = edges64[j];
             if (!fits_size_t(off)) {
                 continue;
             }
@@ -573,21 +575,21 @@ static void api_pushes(MyArena* a) {
     uchar src[CAPACITY];
     memset(src, 'S', sizeof(src));
     /* Valid alignments, ones that are not a power of two, and ones over
-     * the limit (a u32 would cut 2^32 to 0 and 2^32 + 8 to 8). */
-    const u64 two_32 = (u64)1 << 32;
-    const u64 test_aligns[] = {
+     * the limit (a uint32_t would cut 2^32 to 0 and 2^32 + 8 to 8). */
+    const uint64_t two_32 = (uint64_t)1 << 32;
+    const uint64_t test_aligns[] = {
         1, 8, 4096, 0x80000000, 0, 3, 12, MAX32, two_32, two_32 + 8};
     const size_t align_count = sizeof(test_aligns) / sizeof(test_aligns[0]);
 
     for (size_t i = 0; i < edges64_count; ++i) {
         for (size_t j = 0; j < edges64_count; ++j) {
-            const u64 size = edges64[i];
-            const u64 count = edges64[j];
+            const uint64_t size = edges64[i];
+            const uint64_t count = edges64[j];
             if (!fits_size_t(size) || !fits_size_t(count)) {
                 continue;
             }
             for (size_t k = 0; k < align_count; ++k) {
-                const u64 align = test_aligns[k];
+                const uint64_t align = test_aligns[k];
                 if (!fits_size_t(align)) {
                     continue;
                 }
@@ -597,18 +599,18 @@ static void api_pushes(MyArena* a) {
                 const int align_ok = align != 0 && (align & (align - 1)) == 0;
                 reset(a);
                 const Snapshot before = take(a);
-                u64 start = 0;
-                u64 bytes = 0;
+                uint64_t start = 0;
+                uint64_t bytes = 0;
                 const int fits = !align_over && align_ok &&
-                                 model_push(
-                                     (u64)(uintptr_t)mymem_arena_get_data(a),
-                                     USED,
-                                     CAPACITY,
-                                     size,
-                                     count,
-                                     align,
-                                     &start,
-                                     &bytes);
+                                 model_push((uint64_t)(uintptr_t)
+                                                mymem_arena_get_data(a),
+                                            USED,
+                                            CAPACITY,
+                                            size,
+                                            count,
+                                            align,
+                                            &start,
+                                            &bytes);
                 const int over = align_over ||
                                  (align_ok && model_too_large(size, count));
                 for (int fn = 0; fn < 3; ++fn) {
@@ -647,7 +649,7 @@ static void api_pushes(MyArena* a) {
 static void api_create(void) {
 
     for (size_t i = 0; i < edges64_count; ++i) {
-        const u64 v = edges64[i];
+        const uint64_t v = edges64[i];
         if (v <= MAX32 || !fits_size_t(v)) {
             continue;
         }
@@ -675,8 +677,8 @@ static void api_create(void) {
                 0,
                 big,
                 &after_one);
-    if (fits_size_t((u64)MAX32 + 1)) {
-        const size_t over = (size_t)((u64)MAX32 + 1);
+    if (fits_size_t((uint64_t)MAX32 + 1)) {
+        const size_t over = (size_t)((uint64_t)MAX32 + 1);
         expect_failure("write 2^32",
                        mymem_arena_write(big, &one, over),
                        1,
@@ -757,7 +759,7 @@ static void per_thread_messages(void) {
     pthread_join(t, NULL);
 #endif
     ++case_count;
-    const u64 mismatches_before = mismatch_count;
+    const uint64_t mismatches_before = mismatch_count;
     if (!thread_saw_clean_start) {
         MISMATCH("a new thread started with an old failure");
     }
@@ -782,7 +784,7 @@ int mymem_bounds_test_main(void) {
     make_edges64();
 
     printf("1. arithmetic against the model\n");
-    u64 before = case_count;
+    uint64_t before = case_count;
     edge_grid();
     printf("  edge grid:     %llu cases\n",
            (unsigned long long)(case_count - before));

@@ -79,7 +79,7 @@ int mymem_test_main(void) {
     assert(first != NULL && second != NULL);
     assert(mymem_arena_id(first) != 0 && mymem_arena_id(second) != 0);
     assert(mymem_arena_id(first) != mymem_arena_id(second));
-    const u32 first_id = mymem_arena_id(first);
+    const uint32_t first_id = mymem_arena_id(first);
     mymem_arena_destroy(first);
     MyArena* third = mymem_arena_create(64); /* may reuse the address */
     assert(third != NULL && mymem_arena_id(third) != first_id);
@@ -129,7 +129,7 @@ int mymem_write_read_test_main(void) {
     assert(mymem_arena_read(a, 8, 0) != NULL); /* empty range at the end */
     assert(mymem_arena_read(a, 6, 3) == NULL); /* runs past used bytes */
     assert(mymem_arena_read(a, 0, 9) == NULL);
-    /* offset + size wraps around in u32: must still be rejected. */
+    /* offset + size wraps around in uint32_t: must still be rejected. */
     assert(mymem_arena_read(a, 0xFFFFFFFFu, 2) == NULL);
 
     /* The arena never grows or moves: same memory, same capacity, through
@@ -157,7 +157,8 @@ int mymem_write_read_test_main(void) {
 #define ARENA_FILE "mymem_test_arena.bin"
 #define OTHER_FILE "mymem_test_other.bin"
 
-/* MYMEM_ARENA_MAGIC from the private header: "MYAR" as a little-endian u32. */
+/* MYMEM_ARENA_MAGIC from the private header: "MYAR" as a little-endian
+ * uint32_t. */
 #define ARENA_MAGIC 0x5241594Du
 
 static void write_file(const char* name, const void* bytes, size_t n) {
@@ -180,7 +181,8 @@ static size_t read_file(const char* name, uchar* out, size_t max) {
 
 /* A format-2 file header, built byte by byte in little-endian order so the
  * tests do not depend on this machine's byte order. */
-static void make_header(uchar out[16], u32 magic, u32 version, u64 length) {
+static void make_header(uchar out[16], uint32_t magic, uint32_t version,
+                        uint64_t length) {
 
     int i = 0;
     for (i = 0; i < 4; ++i) {
@@ -285,7 +287,7 @@ int mymem_save_load_test_main(void) {
     assert(!r.success && strstr(r.message, "more data than") != NULL);
 
     /* A length that is valid in the format but too big for an arena. */
-    make_header(file, ARENA_MAGIC, 2, (u64)1 << 40);
+    make_header(file, ARENA_MAGIC, 2, (uint64_t)1 << 40);
     write_file(OTHER_FILE, file, 16);
     r = mymem_arena_load(b, OTHER_FILE);
     assert(!r.success &&
@@ -315,7 +317,7 @@ int mymem_append_test_main(void) {
     MyArena* a = mymem_arena_create(64);
     MyArena* src = mymem_arena_create(16);
     MyResult r;
-    u32 offset = 12345;
+    uint32_t offset = 12345;
     assert(a != NULL && src != NULL);
 
     assert(mymem_arena_write(a, "abc", 3).success);
@@ -414,7 +416,7 @@ int mymem_append_test_main(void) {
     assert(mymem_arena_write_file(a, APPEND_OTHER_FILE).success);
     MyArena* back = mymem_arena_create(sizeof(big));
     assert(back != NULL);
-    u32 at = 0;
+    uint32_t at = 0;
     assert(mymem_arena_read_file(back, APPEND_OTHER_FILE, &at).success);
     assert(at == 0);
     assert(mymem_arena_get_used(back) == sizeof(big));
@@ -502,11 +504,11 @@ int mymem_push_test_main(void) {
     assert(xs[3] == 4.5);
 
     /* Too big, or size * count overflowing: NULL, nothing changes. */
-    u32 used = mymem_arena_get_used(a);
+    uint32_t used = mymem_arena_get_used(a);
     assert(MYMEM_PUSH_ARRAY(a, double, 1000) == NULL);
     assert(mymem_arena_push(a, 0x10000, 0x10000, 1) == NULL);
-    /* A negative count, or one too big for a u32, is refused, not cut
-     * short: (u32)0x100000002 would have been 2. */
+    /* A negative count, or one too big for a uint32_t, is refused, not cut
+     * short: (uint32_t)0x100000002 would have been 2. */
     assert(MYMEM_PUSH_ARRAY(a, char, -1) == NULL);
     if ((size_t)-1 > 0xFFFFFFFFu) {
         assert(MYMEM_PUSH_ARRAY(a, char, (size_t)0xFFFFFFFFu + 3) == NULL);
@@ -563,7 +565,7 @@ int mymem_get_test_main(void) {
 
     assert(MYMEM_GET(a, 3, d_out).success);
     assert(d_out == 1.25);
-    assert(MYMEM_GET(a, 3 + (u32)sizeof(double), out).success);
+    assert(MYMEM_GET(a, 3 + (uint32_t)sizeof(double), out).success);
     assert(out.a == 7 && out.b == 2.5);
     assert(MYMEM_GET(a, 0, name).success); /* an array: all 3 bytes */
     assert(memcmp(name, "abc", 3) == 0);
@@ -595,7 +597,7 @@ int mymem_pop_test_main(void) {
     keep[0] = 42;
 
     /* pop_to a mark drops exactly what came after it, padding included. */
-    u32 mark = mymem_arena_get_used(a);
+    uint32_t mark = mymem_arena_get_used(a);
     assert(mymem_arena_write(a, "x", 1).success);
     int* tmp = MYMEM_PUSH_ARRAY(a, int, 100);
     assert(tmp != NULL);
@@ -638,8 +640,8 @@ int mymem_pop_test_main(void) {
 /* Address space is reserved at create; memory is committed as used. */
 int mymem_commit_test_main(void) {
 
-    const u32 step = 64u * 1024u;
-    const u32 big = 1024u * 1024u * 1024u; /* 1 GiB: reserved, not used */
+    const uint32_t step = 64u * 1024u;
+    const uint32_t big = 1024u * 1024u * 1024u; /* 1 GiB: reserved, not used */
     MyArena* a = mymem_arena_create(big);
     MyArena* small = mymem_arena_create(1000);
     assert(a != NULL && small != NULL);
@@ -702,7 +704,7 @@ int mymem_string_test_main(void) {
     assert(s != NULL && strcmp(s, "item-007") == 0);
 
     /* Does not fit (23 of 64 bytes used, 41 free): NULL, nothing used. */
-    u32 used = mymem_arena_get_used(a);
+    uint32_t used = mymem_arena_get_used(a);
     assert(used == 23);
     assert(mymem_arena_push_fmt(a, "%060d", 1) == NULL);
     assert(mymem_arena_push_str(

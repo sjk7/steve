@@ -67,7 +67,7 @@ static const struct TestEntry tests[] = {
 
 int main(int argc, char** argv) {
 
-    u32 failures = 0;
+    uint32_t failures = 0;
 
 #ifdef _MSC_VER
     /* A failed assert or abort() in an MSVC build shows a dialog by default.
@@ -115,11 +115,13 @@ int main(int argc, char** argv) {
             }
         }
         printf("%u of %u tests passed\n",
-               (u32)TEST_COUNT - failures,
-               (u32)TEST_COUNT);
+               (uint32_t)TEST_COUNT - failures,
+               (uint32_t)TEST_COUNT);
         if (failures != 0) {
-            fprintf(
-                stderr, "%u of %u tests FAILED\n", failures, (u32)TEST_COUNT);
+            fprintf(stderr,
+                    "%u of %u tests FAILED\n",
+                    failures,
+                    (uint32_t)TEST_COUNT);
         }
         return failures ? 1 : 0;
     }

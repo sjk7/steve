@@ -11,12 +11,12 @@ struct Vec2 {
 };
 
 struct PackedVec2 {
-    u32 raw_x;
-    u32 raw_y;
+    uint32_t raw_x;
+    uint32_t raw_y;
 };
 
 union OverlapTest {
-    u32 large_val;
+    uint32_t large_val;
     unsigned short small_val;
 };
 
@@ -62,7 +62,7 @@ int mypun_test_main(void) {
     /* 1. Same-size scalar punning (Zero warnings) */
     {
         float f = 3.14159265f;
-        u32 bits = 0;
+        uint32_t bits = 0;
         float f_back = 0.0f;
 
         PUN(bits, f);
@@ -82,7 +82,7 @@ int mypun_test_main(void) {
 
     /* 3. Self-punning / identical variable (Zero warnings, overlap-safe) */
     {
-        u32 x = 0xDEADBEEFU;
+        uint32_t x = 0xDEADBEEFU;
         PUN(x, x);
         assert(x == 0xDEADBEEFU);
     }
@@ -102,7 +102,7 @@ int mypun_test_main(void) {
     /* 5. Mismatched sizes: dst > src (1 warning, zero-fills trailing bytes) */
     {
         unsigned short src16 = 0xABCDU;
-        u32 dst32 = 0xFFFFFFFFU;
+        uint32_t dst32 = 0xFFFFFFFFU;
 
         PUN_MISMATCH_EXPECTED(PUN(dst32, src16));
         assert((dst32 & 0xFFFFU) == 0xABCDU);
@@ -111,7 +111,7 @@ int mypun_test_main(void) {
 
     /* 6. Mismatched sizes: dst < src (1 warning, truncates safely) */
     {
-        u32 src32 = 0x12345678U;
+        uint32_t src32 = 0x12345678U;
         uchar dst8 = 0xFFU;
 
         PUN_MISMATCH_EXPECTED(PUN(dst8, src32));
@@ -121,7 +121,7 @@ int mypun_test_main(void) {
     /* 7. Intentional mismatch with PUN_UNCHECKED (Zero warnings) */
     {
         unsigned short src16 = 0x5678U;
-        u32 dst32 = 0xFFFFFFFFU;
+        uint32_t dst32 = 0xFFFFFFFFU;
 
         PUN_UNCHECKED(dst32, src16); /* Silent */
         assert((dst32 & 0xFFFFU) == 0x5678U);

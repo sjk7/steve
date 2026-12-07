@@ -26,7 +26,7 @@
 
 /* The arena's used bytes, to compare after a failure. */
 typedef struct Snapshot {
-    u32 used;
+    uint32_t used;
     uchar bytes[256];
 } Snapshot;
 
@@ -105,8 +105,8 @@ static void write_bytes(const char* name, const void* bytes, size_t n) {
 }
 
 /* A saved-arena file: 16-byte little-endian header, then `n` data bytes. */
-static void write_arena_file(const char* name, u32 magic, u32 version,
-                             u64 length, const void* data, size_t n) {
+static void write_arena_file(const char* name, uint32_t magic, uint32_t version,
+                             uint64_t length, const void* data, size_t n) {
 
     uchar file[64];
     assert(16 + n <= sizeof(file));
@@ -160,7 +160,7 @@ int mymem_failure_test_main(void) {
     expect_null("read past the used bytes", mymem_arena_read(a, 8, 5));
     expect_null("read with offset + size wrapping",
                 mymem_arena_read(a, 0xFFFFFFFFu, 2));
-    u32 value = UNTOUCHED;
+    uint32_t value = UNTOUCHED;
     expect_failure("get 4 bytes at offset 8",
                    MYMEM_GET(a, 8, value),
                    "4 bytes",
@@ -309,7 +309,7 @@ int mymem_failure_test_main(void) {
                    "capacity is 16");
     expect_unchanged(a, &snap);
 
-    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, ~(u64)0, NULL, 0);
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, ~(uint64_t)0, NULL, 0);
     expect_failure("load a header claiming 2^64 - 1",
                    mymem_arena_load(a, FILE_ARENA),
                    "uint32 max is the maximum size: 4294967295 bytes",
@@ -344,7 +344,7 @@ int mymem_failure_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("append_file (unchanged, offset not written)\n");
-    u32 offset = UNTOUCHED;
+    uint32_t offset = UNTOUCHED;
     expect_failure("append a missing file",
                    mymem_arena_append_file(a, FILE_MISSING, &offset),
                    "Failed to open",
@@ -463,21 +463,21 @@ int mymem_failure_test_main(void) {
     return 0;
 }
 
-/* --- u32 limits
+/* --- uint32_t limits
  * ---------------------------------------------------------------
  *
- * Sizes and offsets are u32. Each case below is chosen so that careless
+ * Sizes and offsets are uint32_t. Each case below is chosen so that careless
  * arithmetic would wrap around to a small number that looks fine (and the
  * call would wrongly succeed): it must fail, report the real number, and
  * change nothing. */
 int mymem_overflow_test_main(void) {
 
-    const u32 max = 0xFFFFFFFFu;         /* 2^32 - 1: the largest u32 */
-    const int wide = sizeof(size_t) > 4; /* size_t can exceed a u32 */
+    const uint32_t max = 0xFFFFFFFFu;    /* 2^32 - 1: the largest uint32_t */
+    const int wide = sizeof(size_t) > 4; /* size_t can exceed a uint32_t */
     MyArena* a = mymem_arena_create(16);
     Snapshot snap;
-    u32 value = UNTOUCHED;
-    u32 offset = UNTOUCHED;
+    uint32_t value = UNTOUCHED;
+    uint32_t offset = UNTOUCHED;
     assert(a != NULL);
     explain_expected_failures("mymem_overflow_test_main");
     assert(mymem_arena_write(a, "0123456789", 10).success); /* 6 free */
@@ -508,8 +508,8 @@ int mymem_overflow_test_main(void) {
                    NULL,
                    NULL);
     if (wide) {
-        /* A size_t size of 2^32 + 4 must not be cut to a u32 4. */
-        expect_failure("get 2^32 + 4 bytes (u32 would be 4)",
+        /* A size_t size of 2^32 + 4 must not be cut to a uint32_t 4. */
+        expect_failure("get 2^32 + 4 bytes (uint32_t would be 4)",
                        mymem_arena_get(a, 0, &value, (size_t)max + 5),
                        "4294967300 bytes",
                        NULL,
@@ -521,33 +521,33 @@ int mymem_overflow_test_main(void) {
     printf("push: used + bytes, size * count, truncation\n");
     expect_null("push 2^32 - 6 bytes (sum wraps to 4)",
                 mymem_arena_push(a, 1, (size_t)max - 5, 1));
-    expect_null("push 2 * 2^31 (product is 2^32: u32 0)",
+    expect_null("push 2 * 2^31 (product is 2^32: uint32_t 0)",
                 mymem_arena_push(a, 2, 0x80000000u, 1));
-    expect_null("push (2^31 + 1) * 2 (u32 product 2)",
+    expect_null("push (2^31 + 1) * 2 (uint32_t product 2)",
                 mymem_arena_push(a, 0x80000001u, 2, 1));
     expect_null("push SIZE_MAX * 2 (size_t wraps)",
                 mymem_arena_push(a, (size_t)-1, 2, 1));
     expect_null("push 2 * SIZE_MAX (size_t wraps)",
                 mymem_arena_push(a, 2, (size_t)-1, 1));
     if (wide) {
-        expect_null("push count 2^32 + 2 (u32 would be 2)",
+        expect_null("push count 2^32 + 2 (uint32_t would be 2)",
                     mymem_arena_push(a, 1, (size_t)max + 3, 1));
-        expect_null("push size 2^32 + 2 (u32 would be 2)",
+        expect_null("push size 2^32 + 2 (uint32_t would be 2)",
                     mymem_arena_push(a, (size_t)max + 3, 1, 1));
         expect_null("MYMEM_PUSH_ARRAY count 2^32 + 2",
                     MYMEM_PUSH_ARRAY(a, char, (size_t)max + 3));
     }
     expect_null("push aligned to 2^31", mymem_arena_push(a, 1, 1, 0x80000000u));
     if (wide) {
-        /* Alignments a u32 cannot hold. Cut to a u32, 2^32 would be 0 and
-         * 2^32 + 8 a perfectly good 8: both must fail, naming the limit. */
+        /* Alignments a uint32_t cannot hold. Cut to a uint32_t, 2^32 would be 0
+         * and 2^32 + 8 a perfectly good 8: both must fail, naming the limit. */
         const size_t two_32 = (size_t)max + 1;
-        expect_null_saying("push aligned to 2^32 (u32 would be 0)",
+        expect_null_saying("push aligned to 2^32 (uint32_t would be 0)",
                            mymem_arena_push(a, 1, 1, two_32),
                            "alignment 4294967296",
                            "uint32 max is the maximum size: 4294967295 bytes",
                            NULL);
-        expect_null_saying("push aligned to 2^32 + 8 (u32 would be 8)",
+        expect_null_saying("push aligned to 2^32 + 8 (uint32_t would be 8)",
                            mymem_arena_push(a, 1, 1, two_32 + 8),
                            "alignment 4294967304",
                            "uint32 max is the maximum size: 4294967295 bytes",
@@ -571,18 +571,18 @@ int mymem_overflow_test_main(void) {
     mymem_arena_pop(a, 4);
     expect_unchanged(a, &snap);
 
-    printf("files: 64-bit lengths that do not fit a u32\n");
-    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 1, NULL, 0);
-    expect_failure("load a header of 2^32 (u32 would be 0)",
+    printf("files: 64-bit lengths that do not fit a uint32_t\n");
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (uint64_t)max + 1, NULL, 0);
+    expect_failure("load a header of 2^32 (uint32_t would be 0)",
                    mymem_arena_load(a, FILE_ARENA),
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967296 bytes",
                    NULL);
     expect_unchanged(a, &snap);
-    /* The header claims 2^32 + 3 and 3 bytes follow: cut to a u32, that
+    /* The header claims 2^32 + 3 and 3 bytes follow: cut to a uint32_t, that
      * would be a perfectly good 3-byte file. */
-    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (u64)max + 4, "abc", 3);
-    expect_failure("load a header of 2^32 + 3 (u32 would be 3)",
+    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (uint64_t)max + 4, "abc", 3);
+    expect_failure("load a header of 2^32 + 3 (uint32_t would be 3)",
                    mymem_arena_load(a, FILE_ARENA),
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
@@ -610,7 +610,7 @@ int mymem_overflow_test_main(void) {
     assert(mymem_arena_get_committed(big) == 0);
     assert(mymem_arena_write(big, "x", 1).success);
     assert(mymem_arena_get_committed(big) == 64u * 1024u);
-    /* This arena is already the largest a u32 size allows, so "create a
+    /* This arena is already the largest a uint32_t size allows, so "create a
      * larger arena" would be useless advice: the message says so and offers
      * what does apply instead. */
     expect_null_saying("push 2^32 - 1 bytes into 2^32 - 2 free",

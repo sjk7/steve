@@ -22,8 +22,8 @@
 #define MYSTR_INTERN_MAGIC 0x534E4953u // "SINS" little-endian
 
 typedef struct MyInternState {
-    u32 magic;        // MYSTR_INTERN_MAGIC
-    u32 arena;        // mymem_arena_id of the arena it was made in
-    u32 offset;       // its own offset in the arena
-    u32 table_offset; // 0 until the first table is pushed
+    uint32_t magic;        // MYSTR_INTERN_MAGIC
+    uint32_t arena;        // mymem_arena_id of the arena it was made in
+    uint32_t offset;       // its own offset in the arena
+    uint32_t table_offset; // 0 until the first table is pushed
 } MyInternState;

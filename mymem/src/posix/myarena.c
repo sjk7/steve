@@ -3,7 +3,7 @@
 
 // Reserve: address space only. PROT_NONE pages cost no memory and fault if
 // touched; mymem_os_commit makes them usable as the arena fills.
-uchar* mymem_os_reserve(u32 size) {
+uchar* mymem_os_reserve(uint32_t size) {
 
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
 #ifdef MAP_NORESERVE
@@ -17,12 +17,12 @@ uchar* mymem_os_reserve(u32 size) {
 
 // `p` is page-aligned: it is the arena's start plus a multiple of
 // MYMEM_COMMIT_STEP. Newly committed anonymous pages read as zero.
-int mymem_os_commit(uchar* p, u32 size) {
+int mymem_os_commit(uchar* p, uint32_t size) {
 
     return mprotect(p, size, PROT_READ | PROT_WRITE) == 0;
 }
 
-void mymem_os_release(uchar* data, u32 size) {
+void mymem_os_release(uchar* data, uint32_t size) {
 
     if (data != NULL) {
         munmap(data, size);

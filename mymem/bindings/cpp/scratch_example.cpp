@@ -78,9 +78,9 @@ int run_scratch_example() {
         CHECK(primes.valid());
         const int* p = reinterpret_cast<const int*>(
             mymem_arena_get_data(primes.get()));
-        const u32 count = mymem_arena_get_used(primes.get()) / sizeof(int);
+        const uint32_t count = mymem_arena_get_used(primes.get()) / sizeof(int);
         std::printf("1. %u primes below 30:", count);
-        for (u32 i = 0; i < count; ++i) {
+        for (uint32_t i = 0; i < count; ++i) {
             std::printf(" %d", p[i]);
         }
         std::printf("\n");
@@ -105,8 +105,8 @@ int run_scratch_example() {
 
     // 3. An exception leaves the scope early; the destructor still runs.
     MyArena* arena = nullptr;
-    u32 used_before = 0;
-    u32 used_inside = 0;
+    uint32_t used_before = 0;
+    uint32_t used_inside = 0;
     try {
         Scratch scratch;
         CHECK(scratch.valid());
