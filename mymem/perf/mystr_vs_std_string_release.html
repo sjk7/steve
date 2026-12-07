@@ -20,7 +20,7 @@ li{margin:.3em 0}
 .when{background:#1b2430;border-left:4px solid #4a86e8;color:#bcd4f5;
       padding:.55em .85em;margin:.6em 0 1.1em;border-radius:0 4px 4px 0}
 </style></head><body><h1>mystr vs std::string — release</h1>
-<p class="when"><strong>Generated 2026-12-07 on Darwin arm64: 30 runs, median of 5 per configuration.</strong></p>
+<p class="when"><strong>Generated 2026-12-07 05:31:52 GMT to 2026-12-07 05:33:23 GMT on Darwin arm64: 30 runs, median of 5 per configuration.</strong></p>
 <p>50,000 calls per operation, best of 5 timed runs after 4 warm-ups, in each of 5 process runs per configuration; the table shows the median. Times in parentheses for clang, mystr/std.</p>
 <p><strong>The number is the speedup ratio.</strong> <code>2.00x</code> means the winner took half the time. <code>tie</code> is under 3%. A <code>~</code> marks a ratio whose two sides moved more than 15% between runs, so treat the direction as indicative and the size as not. MSVC and MinGW run under Wine: compare the ratio down a column, never raw ns across columns.</p>
 <p><code>write file</code> is reported <code>unstable</code>, not measured: the same binary varied up to 4x between runs. That is the filesystem, not either library.</p>

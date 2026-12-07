@@ -156,12 +156,15 @@ def main(dirs):
         # Every bench.sh header is "YYYY-MM-DD HH:MM:SS ZONE  cut  cut C++NN"
         # on one line and the machine on the next; take the date from the
         # first and the machine from its own header.
-        dates = sorted(w.split()[0] for w in when)
-        machines = sorted({w[3] for w in when if len(w) > 3})
+        # Each header is "YYYY-MM-DD HH:MM:SS ZONE  cut  cut C++NN": keep the
+        # whole stamp, not just the date, so a table says when it was measured.
+        stamps_all = sorted(" ".join(w.split()[:3]) for w in when)
         machine = _machine(dirs)
         per = len(when) // 6 if len(when) >= 6 else len(when)
-        print(f"<!-- {len(when)} runs, {dates[0]} to {dates[-1]} -->")
-        print(f"Generated {dates[-1]} on {machine}: {len(when)} runs, "
+        first, last = stamps_all[0], stamps_all[-1]
+        print(f"<!-- {len(when)} runs, {first} to {last} -->")
+        span = first if first == last else f"{first} to {last}"
+        print(f"Generated {span} on {machine}: {len(when)} runs, "
               f"median of {per} per configuration.")
         print()
 
