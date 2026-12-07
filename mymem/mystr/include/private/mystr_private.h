@@ -10,13 +10,6 @@
 // arena, or one that has been popped and reused, is caught rather than read.
 #include "mystr.h"
 
-struct MyStr {
-    u32 len;
-    u32 hash;     // 0 until computed; a real hash is never 0
-    u32 arena;    // mymem_arena_id of the arena holding it
-    char bytes[]; // len bytes, then a NUL
-};
-
 // A builder's state: the arena, where its bytes start (its mark), how many
 // bytes are there, and whether an add failed.
 struct MyStrBuilder {

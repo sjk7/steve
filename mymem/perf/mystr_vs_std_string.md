@@ -340,6 +340,36 @@ cannot hoist `b->arena` out of the loop because `write_fast` may write through
 appending in a tight loop should hoist the arena pointer; that is a caller
 pattern, not something the library can do inside a per-call function.
 
+### Why there is no `restrict` on the write path
+
+`restrict` on `write_fast`'s `data` would be a lie, and a dangerous one:
+`mystr_builder_add_str` appends a string's bytes *that are already in the same
+arena*, so source and destination legitimately alias, and a self-append is a
+supported operation. `restrict` there is undefined behaviour that would
+corrupt real programs.
+
+**`memmove` is not the way out either, but not because it is slow.** Measured
+on Apple silicon, `memmove` against `memcpy`, same pointers, sizes 8 B to
+64 KiB, including forward-overlapping:
+
+| size | memcpy | memmove | move/copy |
+|---|---|---|---|
+| 8 B | 3.96 | 3.70 | 0.93x |
+| 64 B | 3.19 | 3.19 | 1.00x |
+| 1 KiB | 27.1 | 25.5 | 0.94x |
+| 64 KiB overlapping | 1416 | 1409 | 1.00x |
+
+So `memmove` is free here — within noise at every size. Swapping it into
+`write_fast` was measured too: 7.0 vs 6.8 ns, no change. It buys nothing
+because the code is **already correct**: an arena append always writes *above*
+`used_bytes` while the source is *below* it, so any overlap is a forward
+overlap (`dst > src`), and a forward copy is safe for that case by definition.
+`memcpy` stays, because it states the intended non-overlap in the code.
+
+`restrict` is applied where it is provably safe - the whole-file functions,
+where the arena and the file name are separate objects and nothing is written
+through the name.
+
 Two library-level changes measured here were **not** worth making:
 
 - **`MyStr` accessors (`mystr_len`, `mystr_cstr`) cost 1.53 ns as cross-unit

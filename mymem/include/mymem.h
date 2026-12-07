@@ -278,6 +278,18 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 #define MYMEM_ALIGNOF(T) __alignof__(T)
 #endif
 
+// `restrict` (C99) is `__restrict` on MSVC. Use it only where the two
+// pointers provably cannot alias: an arena's own bytes and arena data DO
+// alias legitimately (a builder can append a string that is already in the
+// same arena), so the write paths are not restricted.
+#if defined(_MSC_VER)
+#define MYMEM_RESTRICT __restrict
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#define MYMEM_RESTRICT restrict
+#else
+#define MYMEM_RESTRICT __restrict__
+#endif
+
 // Push an array of `n` elements of type T; evaluates to a T* (NULL if it
 // does not fit). T must be a type name that can be followed by `*`: for an
 // array or function-pointer type, use a typedef.

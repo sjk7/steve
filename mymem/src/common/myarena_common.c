@@ -840,7 +840,8 @@ static u64 get_le(const uchar* in, int n_bytes) {
     return value;
 }
 
-MyResult mymem_arena_save(const MyArena* arena, const char* filename) {
+MyResult mymem_arena_save(const MyArena* arena,
+                          const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -990,7 +991,8 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
     return ok();
 }
 
-MyResult mymem_arena_load(MyArena* arena, const char* filename) {
+MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
+                          const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1127,8 +1129,9 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
 // header): the bytes land at the arena's current top, and *offset (if given)
 // is where they start. A thin, clearly named front for the raw append used on
 // its own, for "pull the whole file into the arena".
-MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
-                               u32* offset) {
+MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
+                               const char* MYMEM_RESTRICT filename,
+                               u32* MYMEM_RESTRICT offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1197,7 +1200,8 @@ MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
 // Write the arena's used bytes to `filename` exactly as they are: no header,
 // the complement of mymem_arena_read_file / append_raw_file. Fails, writing
 // nothing that can be trusted, if the file cannot be opened or written.
-MyResult mymem_arena_write_file(const MyArena* arena, const char* filename) {
+MyResult mymem_arena_write_file(const MyArena* arena,
+                                const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
