@@ -73,8 +73,21 @@ MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 // 1 if the strings have the same length and bytes, else 0.
 int mystr_eq(const MyStr* a, const MyStr* b);
 
-// Negative, 0 or positive as `a` sorts before, equal to, or after `b`.
+// Compares by length first, then bytes: negative, 0 or positive as `a` sorts
+// before, equal to, or after `b`. Only the sign is meaningful (the magnitude
+// is whatever memcmp returned), which is exactly what qsort wants, so this is
+// a valid qsort comparator's inner step. See mystr_cmp_qsort for the form
+// qsort takes directly.
+//
+// Length-first is not just an optimisation: a string set sorted this way
+// groups by length, and for interned strings the pointer test answers equal
+// strings without reading a byte.
 int mystr_cmp(const MyStr* a, const MyStr* b);
+
+// mystr_cmp as qsort wants it: compares two `const MyStr*` taken from an
+// array of pointers, so a MyStr* array sorts directly:
+//   qsort(strs, n, sizeof strs[0], mystr_cmp_qsort);
+int mystr_cmp_qsort(const void* a, const void* b);
 
 // The string's hash, computed once and stored in it.
 u64 mystr_hash(const MyStr* s);

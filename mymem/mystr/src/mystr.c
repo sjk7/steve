@@ -183,10 +183,14 @@ int mystr_eq(const MyStr* a, const MyStr* b) {
 
 int mystr_cmp(const MyStr* a, const MyStr* b) {
 
-    // Different lengths answer the comparison without looking at a byte:
-    // same strings sort together, and for strings of a sorted set that is the
-    // common case. Comparing the shorter prefix first cost 1.3 ns against 0.5
-    // on 64-byte strings that differ only in length.
+    // Only the sign is promised, so memcmp's value can go straight out
+    // instead of being folded to -1/1: that saves a branch, and qsort and
+    // every other comparator only test the sign anyway.
+    //
+    // Different lengths answer it without reading a byte, and sorting by
+    // length first groups a string set by size, which is what a sorted set
+    // wants. Comparing the shorter prefix first cost 1.3 ns against 0.5 on
+    // 64-byte strings that differ only in length.
     if (a->len != b->len) {
         return a->len < b->len ? -1 : 1;
     }
@@ -196,6 +200,11 @@ int mystr_cmp(const MyStr* a, const MyStr* b) {
         return 0;
     }
     return memcmp(a->bytes, b->bytes, a->len);
+}
+
+int mystr_cmp_qsort(const void* a, const void* b) {
+
+    return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
 }
 
 // FNV-1a, 64-bit. Result 0 is mapped to 1, so 0 means "not computed yet".

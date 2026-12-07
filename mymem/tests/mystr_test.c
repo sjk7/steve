@@ -4,6 +4,7 @@
 #include "mystr.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define STR_FILE "mystr_test_arena.bin"
@@ -28,6 +29,20 @@ int mystr_test_main(void) {
     assert(mystr_cmp(hell, hello) < 0);
     assert(mystr_cmp(hello, world) < 0);
     assert(mystr_cmp(hello, hello2) == 0);
+
+    /* mystr_cmp_qsort is a qsort comparator on a MyStr* array: same answer
+     * as mystr_cmp, and qsort puts the strings in mystr_cmp order. */
+    assert(mystr_cmp_qsort(&hello, &world) < 0);
+    assert(mystr_cmp_qsort(&hell, &hello) < 0);
+    assert(mystr_cmp_qsort(&hello, &hello2) == 0);
+    {
+        MyStr* unsorted[] = {world, hello, hell, hello2};
+        qsort(unsorted, 4, sizeof unsorted[0], mystr_cmp_qsort);
+        assert(mystr_len(unsorted[0]) <= mystr_len(unsorted[1]));
+        assert(mystr_len(unsorted[1]) <= mystr_len(unsorted[2]));
+        assert(mystr_len(unsorted[2]) <= mystr_len(unsorted[3]));
+        assert(strcmp(mystr_cstr(unsorted[0]), "hell") == 0);
+    }
 
     /* new_n stops at a NUL, like strndup; an empty string is fine. */
     MyStr* cut = mystr_new_n(a, "abcdef", 3);
