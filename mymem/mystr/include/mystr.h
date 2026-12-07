@@ -63,6 +63,37 @@ struct MyStr {
 // strings made, and at 8 bytes the call cost more than the copy. Reads and
 // writes exactly the bytes [0, n) of each side. Internal: used by the
 // inline builder adds and by the library.
+// Up to 16 bytes inline and anything longer by memcpy: the copy for code
+// that must itself stay small enough to inline, such as making a string,
+// where the wider copy below pushed the whole function over the inliner's
+// limit and made every string a call.
+static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
+
+    uchar* d = (uchar*)dst;
+    const uchar* s = (const uchar*)src;
+    if (n >= 8 && n <= 16) {
+        uint64_t a = 0;
+        uint64_t b = 0;
+        memcpy(&a, s, 8);
+        memcpy(&b, s + n - 8, 8);
+        memcpy(d, &a, 8);
+        memcpy(d + n - 8, &b, 8);
+    } else if (n >= 4 && n < 8) {
+        uint32_t a = 0;
+        uint32_t b = 0;
+        memcpy(&a, s, 4);
+        memcpy(&b, s + n - 4, 4);
+        memcpy(d, &a, 4);
+        memcpy(d + n - 4, &b, 4);
+    } else if (n > 16) {
+        memcpy(d, s, n);
+    } else {
+        for (size_t i = 0; i < n; ++i) {
+            d[i] = s[i];
+        }
+    }
+}
+
 static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
 
     uchar* d = (uchar*)dst;
@@ -295,6 +326,92 @@ static inline int mystr_cmp(const MyStr* a, const MyStr* b) {
 //   qsort(strs, n, sizeof strs[0], mystr_cmp_qsort);
 int mystr_cmp_qsort(const void* a, const void* b);
 
+// --- The hash's short path, inline -------------------------------------------
+//
+// The wyhash construction (see mystr.c): one 64x64->128 multiply, folded.
+// Strings of up to 16 bytes, most of those made and hashed, are hashed here,
+// inline; longer ones call mystr_hash_long. Internal: call mystr_hash.
+#if defined(_MSC_VER) && !defined(__clang__) &&                                \
+    (defined(_M_X64) || defined(_M_ARM64))
+#include <intrin.h>
+#endif
+
+#define MYSTR_HASH_K0 0xa0761d6478bd642full
+#define MYSTR_HASH_K1 0xe7037ed1a0b428dbull
+#define MYSTR_HASH_K2 0x8ebc6af09c88c6e3ull
+#define MYSTR_HASH_K3 0x589965cc75374cc3ull
+
+static inline uint64_t mystr_mum(uint64_t a, uint64_t b) {
+
+#if defined(__SIZEOF_INT128__)
+    const unsigned __int128 r = (unsigned __int128)a * b;
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    uint64_t hi = 0;
+    const uint64_t lo = _umul128(a, b, &hi);
+    return lo ^ hi;
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+    return (a * b) ^ __umulh(a, b);
+#else
+    // 32x32 pieces, for compilers with no 128-bit product.
+    const uint64_t al = a & 0xFFFFFFFFu, ah = a >> 32;
+    const uint64_t bl = b & 0xFFFFFFFFu, bh = b >> 32;
+    const uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
+    const uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
+    const uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+    return lo ^ hi;
+#endif
+}
+
+static inline uint64_t mystr_read64(const uchar* p) {
+
+    uint64_t v = 0;
+    memcpy(&v, p, 8); // alignment-safe; one load
+    return v;
+}
+
+static inline uint64_t mystr_read32(const uchar* p) {
+
+    uint32_t v = 0;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+// 0 means "not computed yet", so a real 0 becomes 1. Only that one value
+// moves: forcing bit 0 on every hash (h | 1) made every intern bucket odd,
+// half the table unreachable as a home slot, and probes twice as long.
+static inline uint32_t mystr_hash_fold(uint64_t h) {
+
+    const uint32_t folded = (uint32_t)(h ^ (h >> 32));
+    return folded != 0 ? folded : 1u;
+}
+
+// Up to 16 bytes: the first and last 8 (or 4, or the end bytes),
+// overlapping when shorter, then a single multiply with the length folded
+// in. One mum, not wyhash's two: the second only re-mixed what this one had
+// already spread.
+static inline uint32_t mystr_hash_short(const char* text, uint32_t n) {
+
+    const uchar* p = (const uchar*)text;
+    uint64_t a = 0;
+    uint64_t b = 0;
+    if (n >= 8) {
+        a = mystr_read64(p);
+        b = mystr_read64(p + n - 8);
+    } else if (n >= 4) {
+        a = mystr_read32(p);
+        b = mystr_read32(p + n - 4);
+    } else if (n > 0) {
+        a = ((uint64_t)p[0] << 16) | ((uint64_t)p[n >> 1] << 8) | p[n - 1];
+    }
+    return mystr_hash_fold(mystr_mum(a ^ MYSTR_HASH_K1 ^ ((uint64_t)n << 56),
+                                     b ^ MYSTR_HASH_K2 ^ MYSTR_HASH_K0));
+}
+
+// More than 16 bytes. Internal: call mystr_hash.
+uint32_t mystr_hash_long(const char* text, uint32_t n);
+
 // Computes and stores the hash. Call mystr_hash, not this.
 uint64_t mystr_hash_compute(const MyStr* s);
 
@@ -302,7 +419,13 @@ uint64_t mystr_hash_compute(const MyStr* s);
 // load, inline, so a repeat hash is not a call.
 static inline uint64_t mystr_hash(const MyStr* s) {
 
-    return s->hash != 0 ? (uint64_t)s->hash : mystr_hash_compute(s);
+    if (s->hash != 0) {
+        return s->hash;
+    }
+    MyStr* m = (MyStr*)s; // the hash is a cache: fill it in once
+    m->hash = s->len <= 16 ? mystr_hash_short(s->bytes, s->len)
+                           : mystr_hash_long(s->bytes, s->len);
+    return m->hash;
 }
 
 // Where `s` starts in `arena`: the uint32_t to save if a position is needed

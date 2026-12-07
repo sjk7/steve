@@ -254,11 +254,18 @@ static void compares_match_memcmp(void) {
             src[i] = (char)(i * 7 + 1);
         }
         memset(dst, 0x5A, sizeof dst);
-        mystr_copy_small(dst + 2, src, n);
-        assert(memcmp(dst + 2, src, n) == 0);
-        assert(dst[0] == 0x5A && dst[1] == 0x5A);
-        for (size_t i = n + 2; i < sizeof dst; ++i) {
-            assert(dst[i] == 0x5A);
+        for (int which = 0; which < 2; ++which) {
+            memset(dst, 0x5A, sizeof dst);
+            if (which == 0) {
+                mystr_copy_small(dst + 2, src, n);
+            } else {
+                mystr_copy_short(dst + 2, src, n);
+            }
+            assert(memcmp(dst + 2, src, n) == 0);
+            assert(dst[0] == 0x5A && dst[1] == 0x5A);
+            for (size_t i = n + 2; i < sizeof dst; ++i) {
+                assert(dst[i] == 0x5A);
+            }
         }
     }
 

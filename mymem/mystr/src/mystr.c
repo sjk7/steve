@@ -131,7 +131,7 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     // alias anything, so a header written before it would have to be read
     // back from memory by a caller that hashes the new string straight away.
     // Written last, the 0 just stored in hash is still known.
-    mystr_copy_small(out->bytes, s, len);
+    mystr_copy_short(out->bytes, s, len);
     out->bytes[len] = '\0';
     out->len = (uint32_t)len;
     out->hash = 0;
@@ -614,61 +614,17 @@ int mystr_cmp_qsort(const void* a, const void* b) {
 // 128-bit product, so it needs no separate finalizer.
 //
 // Hashes are not saved anywhere, so the change of function is free.
-#if defined(_MSC_VER) && !defined(__clang__) &&                                \
-    (defined(_M_X64) || defined(_M_ARM64))
-#include <intrin.h>
-#endif
+// The multiply, reads and fold live in mystr.h, with the short path, so
+// mystr_hash can hash a short string inline; these are the same functions.
+static uint64_t mum(uint64_t a, uint64_t b) { return mystr_mum(a, b); }
+static uint64_t read64(const uchar* p) { return mystr_read64(p); }
 
-static uint64_t mum(uint64_t a, uint64_t b) {
+static const uint64_t hash_k0 = MYSTR_HASH_K0;
+static const uint64_t hash_k1 = MYSTR_HASH_K1;
+static const uint64_t hash_k2 = MYSTR_HASH_K2;
+static const uint64_t hash_k3 = MYSTR_HASH_K3;
 
-#if defined(__SIZEOF_INT128__)
-    const unsigned __int128 r = (unsigned __int128)a * b;
-    return (uint64_t)r ^ (uint64_t)(r >> 64);
-#elif defined(_MSC_VER) && defined(_M_X64)
-    uint64_t hi = 0;
-    const uint64_t lo = _umul128(a, b, &hi);
-    return lo ^ hi;
-#elif defined(_MSC_VER) && defined(_M_ARM64)
-    return (a * b) ^ __umulh(a, b);
-#else
-    // 32x32 pieces, for compilers with no 128-bit product.
-    const uint64_t al = a & 0xFFFFFFFFu, ah = a >> 32;
-    const uint64_t bl = b & 0xFFFFFFFFu, bh = b >> 32;
-    const uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
-    const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
-    const uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
-    const uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
-    return lo ^ hi;
-#endif
-}
-
-static uint64_t read64(const uchar* p) {
-
-    uint64_t v = 0;
-    memcpy(&v, p, 8); // alignment-safe; one load
-    return v;
-}
-
-static uint64_t read32(const uchar* p) {
-
-    uint32_t v = 0;
-    memcpy(&v, p, 4);
-    return v;
-}
-
-static const uint64_t hash_k0 = 0xa0761d6478bd642full;
-static const uint64_t hash_k1 = 0xe7037ed1a0b428dbull;
-static const uint64_t hash_k2 = 0x8ebc6af09c88c6e3ull;
-static const uint64_t hash_k3 = 0x589965cc75374cc3ull;
-
-// 0 means "not computed yet", so a real 0 becomes 1. Only that one value
-// moves: forcing bit 0 on every hash (h | 1) made every intern bucket odd,
-// half the table unreachable as a home slot, and probes twice as long.
-static uint32_t hash_fold(uint64_t h) {
-
-    const uint32_t folded = (uint32_t)(h ^ (h >> 32));
-    return folded != 0 ? folded : 1u;
-}
+static uint32_t hash_fold(uint64_t h) { return mystr_hash_fold(h); }
 
 // More than 16 bytes: out of line, so the short path below stays small
 // enough to inline where a string is made and hashed straight away.
@@ -700,27 +656,15 @@ static uint32_t hash_long(const uchar* p, uint32_t n) {
 
 static inline uint32_t hash_of(const char* text, uint32_t n) {
 
-    const uchar* p = (const uchar*)text;
     if (n > 16) {
-        return hash_long(p, n);
+        return hash_long((const uchar*)text, n);
     }
-    // Short strings, most of those made and interned: the first and last 8
-    // bytes (or 4, or the end bytes), overlapping when shorter, then a single
-    // multiply with the length folded in. One mum, not wyhash's two: the
-    // second only re-mixed what this one already spread.
-    uint64_t a = 0;
-    uint64_t b = 0;
-    if (n >= 8) {
-        a = read64(p);
-        b = read64(p + n - 8);
-    } else if (n >= 4) {
-        a = read32(p);
-        b = read32(p + n - 4);
-    } else if (n > 0) {
-        a = ((uint64_t)p[0] << 16) | ((uint64_t)p[n >> 1] << 8) | p[n - 1];
-    }
-    return hash_fold(
-        mum(a ^ hash_k1 ^ ((uint64_t)n << 56), b ^ hash_k2 ^ hash_k0));
+    return mystr_hash_short(text, n);
+}
+
+uint32_t mystr_hash_long(const char* text, uint32_t n) {
+
+    return hash_long((const uchar*)text, n);
 }
 
 uint64_t mystr_hash_compute(const MyStr* s) {
