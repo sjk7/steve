@@ -150,6 +150,13 @@ void mymem_scratch_release(void);
 // does not have `size` bytes free.
 MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size);
 
+// Commit room for `size` bytes above the current top, without using them: the
+// space stays free for writes that follow. Committing is the expensive part of
+// growing an arena (one system call per MYMEM_COMMIT_STEP), so a caller that
+// knows how much it is about to write can pay for it once here instead of in
+// steps as the bytes arrive. Fails, changing nothing, if it does not fit.
+MyResult mymem_arena_reserve(MyArena* arena, size_t size);
+
 // Pointer to `size` used bytes starting at `offset`, or NULL (see
 // mymem_last_error) if that range is not inside the used part of the arena.
 // Read the bytes as bytes; to get a typed value out, use MYMEM_GET, not a cast

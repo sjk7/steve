@@ -295,6 +295,34 @@ std::uint64_t appends_std(long n) {
     return (std::uint64_t)s.size(); // s is freed here
 }
 
+// The same loops with the final size reserved up front on both sides, so a
+// row pairs reserved builder against reserved += rather than against the
+// reallocating default.
+
+std::uint64_t appends_reserved_mystr(long n) {
+
+    MyArena* a = start_arena(bytes_for(n) + (std::size_t)n * 4);
+    MyStrBuilder* b = mystr_builder_begin(a);
+    mystr_builder_reserve(b, (std::size_t)n * (std::size_t)g_piece_size);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = g_pieces[(std::size_t)i];
+        mystr_builder_add(b, text.data(), text.size());
+    }
+    const uint64_t sum = sum_of(mystr_builder_end(b));
+    mymem_arena_destroy(a);
+    return sum;
+}
+
+std::uint64_t appends_reserved_std(long n) {
+
+    std::string s;
+    s.reserve((std::size_t)n * (std::size_t)g_piece_size);
+    for (long i = 0; i < n; ++i) {
+        s += g_pieces[(std::size_t)i];
+    }
+    return (std::uint64_t)s.size();
+}
+
 // --- New: from known bytes, vs a constructed std::string ---------------------
 
 std::uint64_t news_mystr(long n) {
@@ -808,6 +836,10 @@ int main(int argc, char** argv) {
 
     static const Row rows[] = {
         {"builder vs +=", appends_mystr, appends_std, 0},
+        {"builder (reserved) vs += (reserved)",
+         appends_reserved_mystr,
+         appends_reserved_std,
+         0},
         {"new vs std::string", news_mystr, news_std, 0},
         {"push_str vs string()", from_cstr_mystr, from_cstr_std, 0},
         {"fmt (vsnprintf) vs snprintf", fmt_mystr, snprintf_std, 0},

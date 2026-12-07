@@ -143,6 +143,16 @@ MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
 MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 MyResult mystr_builder_add_char(MyStrBuilder* b, char c);
+
+// Say that about `n` more bytes will be added, so the arena commits the room
+// once instead of in steps as the bytes arrive. Concatenating a known set of
+// pieces has a known total, and a builder that has reserved it copies each
+// piece straight in with no commit check. Optional: adds still work without
+// it, they just commit as they go.
+//
+// Reserving more than is added wastes the difference, so reserve the total,
+// not an over-estimate. Fails, with a message, if it does not fit.
+MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n);
 MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
     MYMEM_PRINTF_LIKE(2, 3);
 

@@ -398,6 +398,27 @@ uchar* mymem_arena_get_data(const MyArena* arena) {
     return arena->data;
 }
 
+MyResult mymem_arena_reserve(MyArena* arena, size_t size) {
+
+    ASSERT_ARENA(arena);
+    char text[TEXT_MAX];
+    if ((u64)size > MYMEM_MAX_SIZE) {
+        return fail(0, "cannot reserve %s" TOO_LARGE, bytes_text(size, text));
+    }
+    if (!mymem_room_for(arena->used_bytes, arena->capacity_bytes, size)) {
+        return fail(0,
+                    "Arena full: cannot reserve %s, %lu free",
+                    bytes_text(size, text),
+                    (unsigned long)(arena->capacity_bytes - arena->used_bytes));
+    }
+    // used_bytes does not move: the room is committed and left free.
+    if (!commit_to(arena, arena->used_bytes + (u32)size)) {
+        return fail(
+            0, "Out of memory: cannot commit %s more", bytes_text(size, text));
+    }
+    return ok();
+}
+
 MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size) {
 
     ASSERT_ARENA(arena);
