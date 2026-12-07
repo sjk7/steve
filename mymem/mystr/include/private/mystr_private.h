@@ -10,26 +10,6 @@
 // arena, or one that has been popped and reused, is caught rather than read.
 #include "mystr.h"
 
-// b->header is the arena offset of the string header that reserve() lays down
-// ahead of the bytes, or this value when the builder never reserved and so
-// has no header in place yet. An arena holds at most MYMEM_MAX_SIZE bytes, so
-// no real offset can equal it.
-#define MYSTR_NO_RESERVED_HEADER ((u32)0xFFFFFFFFu)
-
-// A builder's state: the arena, where its bytes start (its mark), how many
-// bytes are there, and whether an add failed. A builder that reserved holds
-// the offset of a header already in place ahead of its bytes, and the byte
-// count that header was reserved for, so end() can finish the string without
-// moving it.
-struct MyStrBuilder {
-    MyArena* arena;
-    u32 start; // used_bytes when the builder began
-    u32 len;   // bytes added so far
-    MyResult failed;
-    u32 header;   // reserved header's offset, or MYSTR_NO_RESERVED_HEADER
-    u32 reserved; // bytes the reserved header's string has room for
-};
-
 // The first intern call in an arena pushes this once, so the index can be
 // found again after a load: the library's per-thread slot table remembers
 // each arena's state by the arena's id and the state's offset, and this

@@ -9,6 +9,7 @@
 // All types are opaque. Strings are addressed by offset (a u32) in anything
 // that is saved; a MyStr* is only ever obtained from the arena being used.
 #include "mymem.h"
+#include <string.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -148,13 +149,58 @@ MyStr* mystr_intern(MyArena* arena, const char* s);
 // Builders nest: each starts at the arena's used size when it begins.
 // A builder that fails to add keeps going and end fails too.
 
+// The builder's layout is published so the adds can inline: an add that fits
+// the room is a bounds check, a memcpy and a pointer bump, with no call. Read
+// or write the members only through this API. A failed or finished builder
+// has cur and end NULL, so every add goes to the slow path, which reports it.
+struct MyStrBuilder {
+    char* cur;       // where the next byte goes
+    char* end;       // end of the room claimed in the arena
+    MyArena* arena;  // NULL once finished
+    MyStr* str;      // the string being built; its bytes start the room
+    MyResult failed; // success until an add fails, then that failure
+};
+
 MyStrBuilder* mystr_builder_begin(MyArena* arena);
 
-MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
-MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
-MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
+// The out-of-line part of every add: growing the room, and the failures.
+MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
+
+static inline MyResult mystr_builder_add(MyStrBuilder* b, const void* data,
+                                         size_t n) {
+
+    if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
+        if (n != 0) {
+            memcpy(b->cur, data, n);
+        }
+        b->cur += n;
+        const MyResult ok = {1, "", 0};
+        return ok;
+    }
+    return mystr_builder_add_slow(b, data, n);
+}
+
+static inline MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
+
+    return mystr_builder_add(b, s, strlen(s));
+}
+
+static inline MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
+
+    return mystr_builder_add(b, s->bytes, s->len);
+}
+
+static inline MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
+
+    if (b != NULL && b->cur != b->end) {
+        *b->cur++ = c;
+        const MyResult ok = {1, "", 0};
+        return ok;
+    }
+    return mystr_builder_add_slow(b, &c, 1);
+}
+
 MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
-MyResult mystr_builder_add_char(MyStrBuilder* b, char c);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set

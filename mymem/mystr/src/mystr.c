@@ -569,42 +569,174 @@ MyStr* mystr_intern(MyArena* arena, const char* s) {
 }
 
 // --- Builders ----------------------------------------------------------------
+//
+// A builder owns the top of its arena while it is open. begin() lays down the
+// builder, the string's header and a first room in one push, so the bytes are
+// always where the string will be and end() never moves them. The room is
+// claimed as used bytes (so ASan lets the inline add write it), the inline add
+// in mystr.h fills it, and the slow path below claims more, doubling, when it
+// runs out. end() writes the NUL and gives the unused room back.
+
+// The first room: enough for most strings, and grown by doubling after that.
+#define BUILDER_FIRST_ROOM 256u
+
+// Offset of `p` in the arena: every pointer here is inside it.
+static u32 offset_in(MyArena* arena, const char* p) {
+
+    return (u32)((const uchar*)p - mymem_arena_get_data(arena));
+}
+
+// Mark `b` failed with `r`: from now on every add takes the slow path (cur and
+// end are NULL) and reports `r`, and end() returns NULL.
+static MyResult builder_fail(MyStrBuilder* b, MyResult r) {
+
+    b->failed = r;
+    b->cur = NULL;
+    b->end = NULL;
+    return r;
+}
+
+// Give back the room after `cur`, if the builder is still at the top of its
+// arena. Returns 0 if something else was pushed while the builder was open.
+static int give_back_room(MyStrBuilder* b) {
+
+    const u32 end = offset_in(b->arena, b->end);
+    if (mymem_arena_get_used(b->arena) != end) {
+        return 0;
+    }
+    const MyResult r = mymem_arena_pop_to(b->arena,
+                                          offset_in(b->arena, b->cur));
+    assert(r.success);
+    (void)r;
+    b->end = b->cur;
+    return 1;
+}
+
+// Something else was pushed after the builder's room (a nested builder, say),
+// so the room cannot grow in place: lay down a new header and room at the top
+// of the arena and move the bytes so far there. The old copy stays behind as
+// unused space. Rare, so it is a copy and not a smarter scheme.
+static MyResult move_to_top(MyStrBuilder* b, size_t want, size_t need) {
+
+    const size_t have = (size_t)(b->cur - b->str->bytes);
+    const u32 align = (u32)MYMEM_ALIGNOF(MyStr);
+    uchar* p = (uchar*)mymem_arena_push(
+        b->arena, sizeof(MyStr) + have + want, 1, align);
+    if (p == NULL && want > need) {
+        want = need;
+        p = (uchar*)mymem_arena_push(
+            b->arena, sizeof(MyStr) + have + want, 1, align);
+    }
+    if (p == NULL) {
+        return builder_fail(b, mymem_last_error());
+    }
+    MyStr* moved = (MyStr*)(void*)p;
+    if (have != 0) {
+        memcpy(moved->bytes, b->str->bytes, have);
+    }
+    b->str = moved;
+    b->cur = moved->bytes + have;
+    b->end = b->cur + want;
+    const MyResult ok = {1, "", 0};
+    return ok;
+}
+
+// Make room for at least `need` more bytes after cur. `data` is what the
+// caller wants to write (NULL for add_fmt and reserve): if even `need` bytes
+// cannot be had, the failure message is the one mymem_arena_write gives for
+// it, so a builder's add fails with the same words as an arena's write.
+static MyResult grow(MyStrBuilder* b, size_t need, const void* data) {
+
+    // Double: the room so far is at least the bytes so far, so growth is
+    // logarithmic and the slow path is rare.
+    const size_t have = (size_t)(b->cur - b->str->bytes);
+    size_t want = have > BUILDER_FIRST_ROOM ? have : BUILDER_FIRST_ROOM;
+    if (want < need) {
+        want = need;
+    }
+    if (!give_back_room(b)) {
+        return move_to_top(b, want, need);
+    }
+    char* room = (char*)mymem_arena_push(b->arena, want, 1, 1);
+    if (room == NULL && want > need) {
+        want = need; // the doubling did not fit; the request alone may
+        room = (char*)mymem_arena_push(b->arena, want, 1, 1);
+    }
+    if (room == NULL) {
+        if (data != NULL) {
+            // Fails exactly as the push did, with the write's wording; the
+            // arena is unchanged either way.
+            const MyResult w = mymem_arena_write(b->arena, data, need);
+            if (w.success) { // the commit that failed above worked this time
+                b->cur += need;
+                b->end = b->cur;
+                return w;
+            }
+            return builder_fail(b, w);
+        }
+        return builder_fail(b, mymem_last_error());
+    }
+    assert(room == b->cur); // align 1 at the top: lands right after the bytes
+    b->end = room + want;
+    const MyResult ok = {1, "", 0};
+    return ok;
+}
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena) {
 
-    // Every field is written here, so the space need not be zeroed first:
-    // push_zero would memset 24 bytes that are then overwritten.
-    MyStrBuilder* b = (MyStrBuilder*)mymem_arena_push(
-        arena, sizeof(MyStrBuilder), 1, (u32)MYMEM_ALIGNOF(MyStrBuilder));
-    if (b != NULL) {
-        b->arena = arena;
-        b->start = mymem_arena_get_used(arena);
-        b->len = 0;
-        b->failed.success = 1;
-        b->failed.message = "";
-        b->failed.value = 0;
-        b->header = MYSTR_NO_RESERVED_HEADER;
-        b->reserved = 0;
+    // One push for the builder, the string header and the first room. The
+    // builder's size is a multiple of its alignment, which is at least
+    // MyStr's, so the header after it is aligned too.
+    const size_t head = sizeof(MyStrBuilder) + sizeof(MyStr);
+    uchar* p = (uchar*)mymem_arena_push(
+        arena, head + BUILDER_FIRST_ROOM, 1, MYMEM_ALIGNOF(MyStrBuilder));
+    if (p == NULL) {
+        // Not even the first room: try with none, so a nearly full arena
+        // can still build a short string through the slow path.
+        p = (uchar*)mymem_arena_push(
+            arena, head, 1, MYMEM_ALIGNOF(MyStrBuilder));
+        if (p == NULL) {
+            return NULL;
+        }
     }
+    MyStrBuilder* b = (MyStrBuilder*)(void*)p;
+    b->str = (MyStr*)(void*)(p + sizeof(MyStrBuilder));
+    b->arena = arena;
+    b->cur = b->str->bytes;
+    b->end = (char*)mymem_arena_get_data(arena) + mymem_arena_get_used(arena);
+    b->failed.success = 1;
+    b->failed.message = "";
+    b->failed.value = 0;
     return b;
 }
 
-// The part of mystr_builder_add that can fail, kept out of line so the
-// success path below needs no stack frame and no 24-byte MyResult return
-// slot. A builder appends many short pieces; the prologue and the struct
-// copy cost more than moving the bytes.
-static MyResult builder_add_slow(MyStrBuilder* b) {
+MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
         return mymem_last_error();
     }
-    // Already failed: report that, exactly as the check at the top of the
-    // old single-function version did.
     if (!b->failed.success) {
+        return b->failed; // a failed builder stays failed
+    }
+    if (n <= (size_t)(b->end - b->cur)) { // fits after all (an empty add)
+        if (n != 0) {
+            memcpy(b->cur, data, n);
+            b->cur += n;
+        }
         return b->failed;
     }
-    b->failed = mymem_last_error();
-    return b->failed;
+    const MyResult r = grow(b, n, data);
+    if (!r.success || b->end == b->cur) {
+        return r; // failed, or the write fallback already wrote the bytes
+    }
+    memcpy(b->cur, data, n);
+    b->cur += n;
+    return r;
+}
+
+MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
+
+    return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
 }
 
 MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
@@ -615,95 +747,21 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
     if (!b->failed.success) {
         return b->failed;
     }
-    // At least `n` bytes must land in committed room. On top of that end() has
-    // to finish the string behind the builder's bytes, so the reservation also
-    // covers the header, its alignment padding, and the NUL - and then the
-    // header is laid down here, before any bytes, so end() has nothing to move.
-    const size_t header = (size_t)sizeof(MyStr) + (size_t)MYMEM_ALIGNOF(MyStr);
-    const MyResult r = mymem_arena_reserve(b->arena, n + 1 + header);
-    if (!r.success) {
-        b->failed = r;
-        return r;
+    // Room for the n bytes and the NUL end() writes after them.
+    if ((u64)n >= (u64)MYMEM_MAX_SIZE) {
+        char text[32];
+        snprintf(text, sizeof text, "%llu", (unsigned long long)n);
+        return builder_fail(
+            b,
+            mymem_fail("cannot reserve %s bytes in a string builder: uint32 "
+                       "max is the maximum size: 4294967295 bytes",
+                       text));
     }
-    const int already_has_header = b->header != MYSTR_NO_RESERVED_HEADER;
-    if (already_has_header || b->len != 0) {
-        // The header can only go first while nothing has been added, and it
-        // is laid down once: a second reserve would have to move the bytes.
-        return r;
+    if (n + 1 <= (size_t)(b->end - b->cur)) {
+        const MyResult ok = {1, "", 0};
+        return ok;
     }
-    // Only the header is pushed here. The bytes follow it, and end() pushes
-    // the NUL after them, so every byte finish() writes is a used byte.
-    MyStr* const h = (MyStr*)mymem_arena_push(
-        b->arena, sizeof(MyStr), 1, (u32)MYMEM_ALIGNOF(MyStr));
-    if (h == NULL) {
-        b->failed = mymem_last_error();
-        return b->failed;
-    }
-    b->header = b->start;
-    b->start = mymem_arena_get_used(b->arena); // the bytes begin after it
-    // What is actually promised is the committed room from here to the arena's
-    // committed top, which is at least the `n` asked for and may be more; the
-    // header and NUL allowances are not part of it. Recording the room rather
-    // than the request is what makes the unchecked append exact: it may spend
-    // down to this ceiling and no further.
-    b->reserved = mymem_arena_get_committed(b->arena) - b->start;
-    return r;
-}
-
-// The append is the hottest call in the library and the compiler does not
-// inline it on its own under LTO - the library has a call per append, which
-// is most of its 3.6 ns against a 0.17 ns floor. always_inline moves the
-// common path into the caller; the failure path stays out of line.
-MYMEM_ALWAYS_INLINE static MyResult
-builder_add_inline(MyStrBuilder* b, const void* data, size_t n) {
-
-    if (b != NULL && b->arena != NULL && (b->failed.success != 0)) {
-        // b->reserved is the committed room from the bytes' start, so an
-        // append that fits inside it needs no bounds check and cannot fail.
-        // The room is at least what reserve() was asked for, so a builder may
-        // add more than it reserved and still take this path: the contract is
-        // "at least n bytes", not "exactly n".
-        if (b->header != MYSTR_NO_RESERVED_HEADER &&
-            n <= (size_t)(b->reserved - b->len)) {
-            if (n != 0) {
-                mymem_arena_write_reserved(b->arena, data, n);
-            }
-            b->len += (u32)n;
-            const MyResult good = {1, "", 0};
-            return good;
-        }
-        if (n == 0 || mymem_arena_write_fast(b->arena, data, n)) {
-            b->len += (u32)n;
-            const MyResult good = {1, "", 0};
-            return good;
-        }
-    }
-    return builder_add_slow(b);
-}
-
-MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
-
-    return builder_add_inline(b, data, n);
-}
-
-MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
-
-    return mystr_builder_add(b, s, strlen(s));
-}
-
-MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
-
-    return mystr_builder_add(b, s->bytes, s->len);
-}
-
-MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
-
-    return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
-}
-
-MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
-
-    return mystr_builder_add(b, &c, 1);
+    return grow(b, n + 1, NULL);
 }
 
 MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
@@ -714,53 +772,41 @@ MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     if (!b->failed.success) {
         return b->failed;
     }
+    // Format straight into the room. vsnprintf writes a NUL after the text,
+    // inside the room, which the next add or end() overwrites.
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
-    // Fast path: one vsnprintf into a stack buffer, then append those bytes.
-    // The common short case avoids the measure pass and the pop dance below.
-    char stack_buf[MYSTR_FMT_STACK];
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list once;
     va_copy(once, args);
-    const int short_len = vsnprintf(stack_buf, sizeof stack_buf, fmt, once);
+    const size_t room = (size_t)(b->end - b->cur);
+    const int len = vsnprintf(b->cur, room, fmt, once);
     va_end(once);
-    if (short_len >= 0 && (size_t)short_len < sizeof stack_buf) {
-        va_end(args);
-        return mystr_builder_add(b, stack_buf, (size_t)short_len);
-    }
-    if (short_len < 0) {
-        va_end(args);
-        b->failed.success = 0;
-        return b->failed;
-    }
-
-    // Long path: measure, then format into the arena, then drop the NUL (the
-    // builder's bytes are followed by whatever the next add writes, and end
-    // terminates once). vsnprintf writes the NUL inside the space pushed, so
-    // the push is len + 1 and the pop takes the last byte back.
-    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
-    va_list measure;
-    va_copy(measure, args);
-    const int len = vsnprintf(NULL, 0, fmt, measure);
-    va_end(measure);
     if (len < 0) {
         va_end(args);
-        b->failed.success = 0;
-        return b->failed;
+        return builder_fail(
+            b,
+            mymem_fail("cannot add to a string builder: '%s' is not a valid "
+                       "format",
+                       fmt));
     }
-    const u32 mark = mymem_arena_get_used(b->arena);
-    char* p = (char*)mymem_arena_push(b->arena, (size_t)len + 1, 1, 1);
-    if (p == NULL) {
+    if ((size_t)len < room) {
         va_end(args);
-        b->failed = mymem_last_error();
+        b->cur += len;
         return b->failed;
     }
-    vsnprintf(p, (size_t)len + 1, fmt, args);
+    // Too long for the room: grow to fit the text and its NUL, then format
+    // again into the new room.
+    const MyResult r = grow(b, (size_t)len + 1, NULL);
+    if (!r.success) {
+        va_end(args);
+        return r;
+    }
+    vsnprintf(b->cur, (size_t)len + 1, fmt, args);
     va_end(args);
-    mymem_arena_pop_to(b->arena, mark + (u32)len);
-    b->len += (u32)len;
-    return b->failed;
+    b->cur += len;
+    return r;
 }
 
 MyStr* mystr_builder_end(MyStrBuilder* b) {
@@ -769,58 +815,27 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         assert(b != NULL && b->arena != NULL); /* a live builder */
         return NULL;
     }
-    assert(b->start + b->len == mymem_arena_get_used(b->arena) &&
-           "nothing else may be pushed inside a builder");
     if (!b->failed.success) {
+        b->arena = NULL;
         return NULL;
     }
-    // The builder's bytes are at b->start; the string header goes before
-    // them. A reserved builder laid the header down first, so the string is
-    // already whole: finish it where it lies and move nothing.
-    MyArena* arena = b->arena;
-    const u32 used = mymem_arena_get_used(arena);
-    if (used != b->start + b->len) {
-        b->failed.success = 0;
-        return NULL; // the bytes are no longer contiguous
-    }
-    if (b->header != MYSTR_NO_RESERVED_HEADER) {
-        // reserve() laid the header down ahead of the bytes, so the string is
-        // whole and needs no move. It pushed the header with MyStr's
-        // alignment, so this is aligned; the cast cannot show that.
-        const uintptr_t at = (uintptr_t)mymem_arena_get_data(arena) +
-                             (uintptr_t)b->header;
-        MyStr* out = (MyStr*)at;
-        // A reservation is a hint, so b->len may exceed it: the adds past it
-        // went through the checked write, which committed the room. The NUL
-        // is pushed rather than assumed reserved, so that still holds.
-        // The reservation left room for this NUL; pushing it makes it a used
-        // byte right after the last appended one, so finish() stays inside
-        // the arena.
-        if (mymem_arena_push(arena, 1, 1, 1) == NULL) {
-            b->failed = mymem_last_error();
-            return NULL;
-        }
+    // Room for the NUL.
+    if (b->cur == b->end && !grow(b, 1, NULL).success) {
         b->arena = NULL;
-        return finish(arena, out, b->len);
+        return NULL;
     }
-    char* copy = NULL;
-    if (b->len != 0) {
-        copy = (char*)malloc(b->len);
-        if (copy == NULL) {
-            b->failed.success = 0;
-            return NULL;
-        }
-        memcpy(copy, mymem_arena_get_data(arena) + b->start, b->len);
+    MyArena* arena = b->arena;
+    MyStr* out = b->str;
+    const u32 len = (u32)(b->cur - out->bytes);
+    finish(arena, out, len); // writes the NUL at bytes[len]
+    // Give back the room after the NUL, if nothing was pushed on top of it.
+    b->cur += 1;
+    if (!give_back_room(b)) {
+        // Something else sits after the room: the string is whole where it
+        // is, and the rest of its room just stays unused.
     }
-    mymem_arena_pop_to(arena, b->start);
-    MyStr* out = alloc(arena, b->len);
-    if (out != NULL) {
-        if (b->len != 0) {
-            memcpy(out->bytes, copy, b->len);
-        }
-        finish(arena, out, b->len);
-    }
-    free(copy);
     b->arena = NULL; // finished
+    b->cur = NULL;
+    b->end = NULL;
     return out;
 }
