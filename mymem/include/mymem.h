@@ -265,15 +265,15 @@ int mymem_slice_cmp(const MySlice* a, const MySlice* b);
 // you forget to set reads CD CD CD CD instead of a harmless-looking 0.
 // `align` must be a power of two; any other value fails with a message
 // (NULL from the push, mymem_last_error says why), in every build.
-void* mymem_arena_push(MyArena* arena, size_t size, size_t count, u32 align);
+void* mymem_arena_push(MyArena* arena, size_t size, size_t count, size_t align);
 
 // As mymem_arena_push, but the memory is zeroed, in every build.
 void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
-                            u32 align);
+                            size_t align);
 
 // As mymem_arena_push, then copies size * count bytes from `src` into it.
 void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
-                            size_t count, u32 align);
+                            size_t count, size_t align);
 
 // Alignment of a type: C11 _Alignof where available, else the compiler's
 // own spelling (MSVC only defines __STDC_VERSION__ with /std:c11 or later).
@@ -303,12 +303,12 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, 100);
 #define MYMEM_PUSH_ARRAY(arena, T, n)                                          \
     ((T*)mymem_arena_push(                                                     \
-        (arena), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
+        (arena), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
 
 // The same, zeroed.
 #define MYMEM_PUSH_ARRAY_ZERO(arena, T, n)                                     \
     ((T*)mymem_arena_push_zero(                                                \
-        (arena), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
+        (arena), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
 
 // Push a copy of `n` elements of type T from `src`; evaluates to a T*.
 // The type is named, not taken from `src`, so the alignment is exactly T's
@@ -318,7 +318,7 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 #define MYMEM_PUSH_COPY(arena, T, src, n)                                      \
     ((void)sizeof(char[sizeof(*(src)) == sizeof(T) ? 1 : -1]),                 \
      (T*)mymem_arena_push_copy(                                                \
-         (arena), (src), sizeof(T), (size_t)(n), (u32)MYMEM_ALIGNOF(T)))
+         (arena), (src), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
 
 // --- Strings -----------------------------------------------------------------
 //

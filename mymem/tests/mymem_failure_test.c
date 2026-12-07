@@ -538,6 +538,32 @@ int mymem_overflow_test_main(void) {
                     MYMEM_PUSH_ARRAY(a, char, (size_t)max + 3));
     }
     expect_null("push aligned to 2^31", mymem_arena_push(a, 1, 1, 0x80000000u));
+    if (wide) {
+        /* Alignments a u32 cannot hold. Cut to a u32, 2^32 would be 0 and
+         * 2^32 + 8 a perfectly good 8: both must fail, naming the limit. */
+        const size_t two_32 = (size_t)max + 1;
+        expect_null_saying("push aligned to 2^32 (u32 would be 0)",
+                           mymem_arena_push(a, 1, 1, two_32),
+                           "alignment 4294967296",
+                           "uint32 max is the maximum size: 4294967295 bytes",
+                           NULL);
+        expect_null_saying("push aligned to 2^32 + 8 (u32 would be 8)",
+                           mymem_arena_push(a, 1, 1, two_32 + 8),
+                           "alignment 4294967304",
+                           "uint32 max is the maximum size: 4294967295 bytes",
+                           NULL);
+        expect_null_saying("push_zero aligned to 2^63",
+                           mymem_arena_push_zero(a, 1, 1, two_32 << 31),
+                           "alignment 9223372036854775808",
+                           "uint32 max is the maximum size: 4294967295 bytes",
+                           NULL);
+        expect_null_saying("push_copy aligned to SIZE_MAX",
+                           mymem_arena_push_copy(a, "x", 1, 1, (size_t)-1),
+                           "alignment 18446744073709551615",
+                           "uint32 max is the maximum size: 4294967295 bytes",
+                           NULL);
+        expect_unchanged(a, &snap);
+    }
     expect_unchanged(a, &snap);
     /* Not a failure: push_strn with n = SIZE_MAX stops at the string's end. */
     char* s = mymem_arena_push_strn(a, "abc", (size_t)-1);

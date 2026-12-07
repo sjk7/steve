@@ -572,7 +572,12 @@ static void api_pushes(MyArena* a) {
 
     uchar src[CAPACITY];
     memset(src, 'S', sizeof(src));
-    const u64 test_aligns[] = {1, 8, 4096, 0x80000000};
+    /* Valid alignments, ones that are not a power of two, and ones over
+     * the limit (a u32 would cut 2^32 to 0 and 2^32 + 8 to 8). */
+    const u64 two_32 = (u64)1 << 32;
+    const u64 test_aligns[] = {
+        1, 8, 4096, 0x80000000, 0, 3, 12, MAX32, two_32, two_32 + 8};
+    const size_t align_count = sizeof(test_aligns) / sizeof(test_aligns[0]);
 
     for (size_t i = 0; i < edges64_count; ++i) {
         for (size_t j = 0; j < edges64_count; ++j) {
@@ -581,33 +586,42 @@ static void api_pushes(MyArena* a) {
             if (!fits_size_t(size) || !fits_size_t(count)) {
                 continue;
             }
-            for (size_t k = 0; k < 4; ++k) {
+            for (size_t k = 0; k < align_count; ++k) {
                 const u64 align = test_aligns[k];
+                if (!fits_size_t(align)) {
+                    continue;
+                }
+                /* Over the limit is checked first, then the power of two,
+                 * then the size: the message names the first problem. */
+                const int align_over = align > MAX32;
+                const int align_ok = align != 0 && (align & (align - 1)) == 0;
                 reset(a);
                 const Snapshot before = take(a);
                 u64 start = 0;
                 u64 bytes = 0;
-                const int fits = model_push(
-                    (u64)(uintptr_t)mymem_arena_get_data(a),
-                    USED,
-                    CAPACITY,
-                    size,
-                    count,
-                    align,
-                    &start,
-                    &bytes);
-                const int over = model_too_large(size, count);
+                const int fits = !align_over && align_ok &&
+                                 model_push(
+                                     (u64)(uintptr_t)mymem_arena_get_data(a),
+                                     USED,
+                                     CAPACITY,
+                                     size,
+                                     count,
+                                     align,
+                                     &start,
+                                     &bytes);
+                const int over = align_over ||
+                                 (align_ok && model_too_large(size, count));
                 for (int fn = 0; fn < 3; ++fn) {
                     void* p = NULL;
                     if (fn == 0) {
                         p = mymem_arena_push(
-                            a, (size_t)size, (size_t)count, (u32)align);
+                            a, (size_t)size, (size_t)count, (size_t)align);
                     } else if (fn == 1) {
                         p = mymem_arena_push_zero(
-                            a, (size_t)size, (size_t)count, (u32)align);
+                            a, (size_t)size, (size_t)count, (size_t)align);
                     } else {
                         p = mymem_arena_push_copy(
-                            a, src, (size_t)size, (size_t)count, (u32)align);
+                            a, src, (size_t)size, (size_t)count, (size_t)align);
                     }
                     if (fits) {
                         ++case_count;

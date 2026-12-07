@@ -521,20 +521,31 @@ static const char* push_text(size_t size, size_t count, char* buf) {
 // message for mymem_last_error, if `align` is not a power of two, if
 // size * count is over MYMEM_MAX_SIZE, or if it does not fit in the free
 // space; on success sets *bytes to size * count.
-static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
+static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
                       u32* bytes) {
 
     ASSERT_ARENA(arena);
     // All the size, overflow and alignment arithmetic is in
     // mymem_push_fits. The address is aligned, not just the offset, so
     // alignments larger than a page are still honoured.
+    // align is size_t so that nothing is cut short on the way in: an
+    // alignment over the limit fails here, before the u32 arithmetic.
+    if ((u64)align > MYMEM_MAX_SIZE) {
+        char what[PUSH_TEXT_MAX];
+        char at[TEXT_MAX];
+        fail(0,
+             "cannot push %s at alignment %s" TOO_LARGE,
+             push_text(size, count, what),
+             number_text(align, at));
+        return NULL;
+    }
     u32 start = 0;
     if (!mymem_push_fits((uintptr_t)arena->data,
                          arena->used_bytes,
                          arena->capacity_bytes,
                          size,
                          count,
-                         align,
+                         (u32)align,
                          &start,
                          bytes)) {
         char what[PUSH_TEXT_MAX];
@@ -559,7 +570,8 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
         const u32 misalign = (u32)(((uintptr_t)arena->data +
                                     arena->used_bytes) &
                                    (uintptr_t)(align - 1));
-        const u32 pad = misalign != 0 ? align - misalign : 0;
+        // align <= MYMEM_MAX_SIZE (checked above), so this cast is exact.
+        const u32 pad = misalign != 0 ? (u32)align - misalign : 0;
         const u64 wanted_bytes = (u64)size * count;
         const u64 needed = wanted_bytes + pad;
         char need_text[TEXT_MAX];
@@ -624,7 +636,7 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
 // would otherwise pull that (and its stack frame) into hot functions that
 // only use the fast path. mymem_arena_push_fast covers the common case.
 MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
-                                      u32 align) {
+                                      size_t align) {
 
     u32 bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);
@@ -637,7 +649,7 @@ MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
 }
 
 void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
-                            u32 align) {
+                            size_t align) {
 
     u32 bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);
@@ -648,7 +660,7 @@ void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
 }
 
 void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
-                            size_t count, u32 align) {
+                            size_t count, size_t align) {
 
     assert(src != NULL || size == 0 || count == 0);
     u32 bytes = 0;
