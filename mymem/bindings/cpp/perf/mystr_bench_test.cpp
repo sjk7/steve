@@ -331,7 +331,7 @@ std::uint64_t news_mystr(long n) {
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
-        sum += sum_of(mystr_new_n(a, text.data(), text.size()));
+        sum += sum_of(mystr_new_exact(a, text.data(), text.size()));
     }
     mymem_arena_destroy(a);
     return sum;
@@ -486,7 +486,7 @@ std::uint64_t hash_mystr(long n) {
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
-        sum += mystr_hash(mystr_new_n(a, text.data(), text.size()));
+        sum += mystr_hash(mystr_new_exact(a, text.data(), text.size()));
     }
     mymem_arena_destroy(a);
     return sum;
@@ -586,7 +586,7 @@ std::uint64_t sort_mystr(long n) {
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
-        strs.push_back(mystr_new_n(a, text.data(), text.size()));
+        strs.push_back(mystr_new_exact(a, text.data(), text.size()));
     }
     qsort(strs.data(), (std::size_t)n, sizeof(MyStr*), mystr_cmp_qsort);
     const std::uint64_t sum = mystr_len(strs[0]) + (std::uint64_t)n;
@@ -606,7 +606,7 @@ std::uint64_t sort_inline_mystr(long n) {
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
-        strs.push_back(mystr_new_n(a, text.data(), text.size()));
+        strs.push_back(mystr_new_exact(a, text.data(), text.size()));
     }
     std::sort(strs.begin(), strs.end(), [](const MyStr* x, const MyStr* y) {
         return mystr_cmp(x, y) < 0;

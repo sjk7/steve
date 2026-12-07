@@ -48,6 +48,17 @@ int mystr_test_main(void) {
     MyStr* cut = mystr_new_n(a, "abcdef", 3);
     assert(cut != NULL && mystr_len(cut) == 3);
     assert(memcmp(mystr_cstr(cut), "abc", 3) == 0);
+
+    /* new_exact stores all n bytes and does not look for a NUL, so a NUL in
+     * the middle is data, not a terminator - that is the whole difference from
+     * new_n, and the reason it can skip the scan. */
+    MyStr* mid = mystr_new_exact(a, "ab\0cd", 5);
+    assert(mid != NULL && mystr_len(mid) == 5);
+    assert(memcmp(mystr_cstr(mid), "ab\0cd", 5) == 0);
+    char no_nul3[3] = {'x', 'y', 'z'}; /* no NUL, no slack */
+    MyStr* nx = mystr_new_exact(a, no_nul3, sizeof no_nul3);
+    assert(nx != NULL && mystr_len(nx) == 3);
+    assert(memcmp(mystr_cstr(nx), "xyz", 3) == 0);
     MyStr* early = mystr_new_n(a, "ab\0cd", 5);
     assert(early != NULL && mystr_len(early) == 2);
     MyStr* empty = mystr_new(a, "");

@@ -37,7 +37,15 @@ out=${3:-}
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 cd "$root"
 
+# Always the persistent msvc-wine prefix. A bare `wine` would default to
+# ~/.wine and start a second wineserver, which is slow and has no MSVC
+# runtime in it. Refuse rather than silently make a new one.
 wine_prefix=${MYMEM_WINE_PREFIX:-$HOME/msvc/wine-prefix}
+if [ ! -d "$wine_prefix" ]; then
+    echo "bench.sh: no Wine prefix at $wine_prefix" >&2
+    echo "  set MYMEM_WINE_PREFIX, or create it with msvc-wine's install.sh" >&2
+    exit 2
+fi
 cpp_flags=(-DMYMEM_BENCH_CXX_STANDARD="$std")
 if [ "$kind" = debug ]; then
     cpp_flags+=(-DMYMEM_BENCH_UNOPTIMISED=ON)
