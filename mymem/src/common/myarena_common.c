@@ -119,7 +119,7 @@ static MYMEM_THREAD_LOCAL char last_error_message[512];
 
 // Build a failed MyResult. The message is printf-style `fmt`, followed by
 // ": <strerror(err)>" when `err` is non-zero.
-static MyResult fail(int err, const char* fmt, ...) {
+static MYMEM_COLD MyResult fail(int err, const char* fmt, ...) {
 
     const MyResult result = {0, last_error_message, 0};
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
@@ -599,7 +599,11 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, u32 align,
     return arena->data + start;
 }
 
-void* mymem_arena_push(MyArena* arena, size_t size, size_t count, u32 align) {
+// Not inlined into callers: its failure path formats messages, and LTO
+// would otherwise pull that (and its stack frame) into hot functions that
+// only use the fast path. mymem_arena_push_fast covers the common case.
+MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
+                                      u32 align) {
 
     u32 bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);

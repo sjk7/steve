@@ -90,9 +90,10 @@ MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
     // most 3 bytes of slack and takes the padding off the hot path.
     const size_t len = bounded_len(s, n);
     const size_t need = (sizeof(MyStr) + len + 1 + 3) & ~(size_t)3;
+    // The size is a multiple of 4 and align is 4, so no padding can be
+    // needed: the aligned fast path skips working it out.
     int fast = 0;
-    MyStr* out = (MyStr*)mymem_arena_push_fast(
-        arena, need, (u32)MYMEM_ALIGNOF(MyStr), &fast);
+    MyStr* out = (MyStr*)mymem_arena_push_fast_aligned(arena, need, &fast);
     if (out == NULL) {
         return NULL; // the slow path set the message
     }

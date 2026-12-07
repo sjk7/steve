@@ -46,6 +46,23 @@ struct MySlice {
 #error "mymem: no thread-local storage on this compiler"
 #endif
 
+// Keep a function out of the caller's hot path. The failure paths build
+// printf messages with snprintf, and LTO will happily inline that into
+// mymem_arena_push and onward into mystr_new_n - measured as nine snprintf
+// calls and a 464-byte frame (with the stack protector that the frame
+// brings) inside a function that only copies eight bytes. Marking the cold
+// path keeps it where it belongs.
+#if defined(__GNUC__) || defined(__clang__)
+#define MYMEM_COLD __attribute__((cold, noinline))
+#define MYMEM_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define MYMEM_COLD __declspec(noinline)
+#define MYMEM_NOINLINE __declspec(noinline)
+#else
+#define MYMEM_COLD
+#define MYMEM_NOINLINE
+#endif
+
 // The largest size anything in mymem can be: arenas, pushes, writes, reads
 // and files. Sizes are taken as size_t (or u64) so that nothing larger is
 // cut short on the way in; it fails with a message naming this limit.
@@ -211,6 +228,31 @@ static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
         return p;
     }
     return mymem_arena_push(arena, size, 1, align);
+}
+
+// As mymem_arena_push_fast, for a caller that has already made the request a
+// multiple of the alignment, so no padding can ever be needed. Every push
+// keeps used_bytes a multiple of 4 (sizes are rounded up), so a caller that
+// rounds its size to 4 and asks for align 4 never pads. That is exactly what
+// mystr_new_n does, and working the padding out anyway cost 2.7 ns a call -
+// the alignment arithmetic, not the copy, was most of the push.
+static inline void* mymem_arena_push_fast_aligned(MyArena* arena, size_t size,
+                                                  int* fast) {
+
+    *fast = 0;
+    const u32 used = arena->used_bytes;
+    // size < room, not <=: keeps the slow path for the exact-fit case, where
+    // committed and used would be equal and a later push would need a commit.
+    if (size < (size_t)(arena->committed_bytes - used)) {
+        uchar* const p = arena->data + used;
+#ifdef MYMEM_ASAN
+        ASAN_UNPOISON_MEMORY_REGION(p, size);
+#endif
+        arena->used_bytes = used + (u32)size;
+        *fast = 1;
+        return p;
+    }
+    return mymem_arena_push(arena, size, 1, 4);
 }
 
 #define MYMEM_ARENA_VERSION 2
