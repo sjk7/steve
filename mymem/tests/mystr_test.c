@@ -116,7 +116,7 @@ static void intern_survives_pops(void) {
 
     /* Popped to below an interned string: that string is gone, so it is
      * made again, and found again after that. */
-    const u32 mark = mymem_arena_get_used(ia);
+    const uint32_t mark = mymem_arena_get_used(ia);
     MyStr* g1 = mystr_intern(ia, "gamma");
     assert(g1 != NULL);
     assert(mymem_arena_pop_to(ia, mark).success);
@@ -144,37 +144,37 @@ static void numbers_match_printf(void) {
         got = mystr_from_u64(na, (unsigned long long)ints[i]);
         assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
     }
-    const i32 i32s[] = {0,
-                        1,
-                        -1,
-                        9,
-                        10,
-                        -10,
-                        99,
-                        100,
-                        -100,
-                        999999999,
-                        1000000000,
-                        INT32_MAX,
-                        INT32_MIN,
-                        INT32_MIN + 1};
+    const int32_t i32s[] = {0,
+                            1,
+                            -1,
+                            9,
+                            10,
+                            -10,
+                            99,
+                            100,
+                            -100,
+                            999999999,
+                            1000000000,
+                            INT32_MAX,
+                            INT32_MIN,
+                            INT32_MIN + 1};
     for (size_t i = 0; i < sizeof i32s / sizeof i32s[0]; ++i) {
         snprintf(ref, sizeof ref, "%d", (int)i32s[i]);
         MyStr* got = mystr_from_i32(na, i32s[i]);
         assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
         assert(mystr_len(got) == strlen(ref));
-        snprintf(ref, sizeof ref, "%u", (u32)(u32)i32s[i]);
-        got = mystr_from_u32(na, (u32)i32s[i]);
+        snprintf(ref, sizeof ref, "%u", (uint32_t)(uint32_t)i32s[i]);
+        got = mystr_from_u32(na, (uint32_t)i32s[i]);
         assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
     }
     /* Every power of ten and its neighbours, where digit counts change. */
-    for (u32 p10 = 1; p10 <= 1000000000u; p10 *= 10u) {
-        for (u32 k = p10 - 1; k <= p10 + 1; ++k) {
-            snprintf(ref, sizeof ref, "%u", (u32)k);
+    for (uint32_t p10 = 1; p10 <= 1000000000u; p10 *= 10u) {
+        for (uint32_t k = p10 - 1; k <= p10 + 1; ++k) {
+            snprintf(ref, sizeof ref, "%u", (uint32_t)k);
             MyStr* got = mystr_from_u32(na, k);
             assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
             snprintf(ref, sizeof ref, "%d", -(int)k);
-            got = mystr_from_i32(na, -(i32)k);
+            got = mystr_from_i32(na, -(int32_t)k);
             assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
         }
         if (p10 == 1000000000u) {
@@ -213,14 +213,14 @@ static void numbers_match_printf(void) {
 
 /* The inline compares agree with memcmp: equal or not, and the same sign,
  * for every length a word compare covers and either side of it, including
- * bytes with the high bit set (memcmp compares them u32). */
+ * bytes with the high bit set (memcmp compares them uint32_t). */
 static int sign_of(int v) { return (v > 0) - (v < 0); }
 
 static void compares_match_memcmp(void) {
 
     MyArena* ca = mymem_arena_create(1u << 16);
     assert(ca != NULL);
-    u32 seed = 12345u;
+    uint32_t seed = 12345u;
     char x[24];
     char y[24];
     for (int round = 0; round < 20000; ++round) {
@@ -361,16 +361,16 @@ int mystr_test_main(void) {
      * seqence of them must stay consistent and packed. */
     MyArena* fa = mymem_arena_create(1 << 16);
     assert(fa != NULL);
-    u32 prev_end = mymem_arena_get_used(fa);
+    uint32_t prev_end = mymem_arena_get_used(fa);
     for (int k = 0; k <= 300; k += 7) {
         char want[400];
         const int wl = snprintf(want, sizeof want, "%0*d", k, k);
         MyStr* f = mystr_fmt(fa, "%0*d", k, k);
         assert(f != NULL);
-        assert(mystr_len(f) == (u32)wl);
+        assert(mystr_len(f) == (uint32_t)wl);
         assert(strcmp(mystr_cstr(f), want) == 0);
         /* Packed: the string begins where the previous one ended. */
-        const u32 off = mymem_arena_get_used(fa) - mystr_len(f) - 1 - 12;
+        const uint32_t off = mymem_arena_get_used(fa) - mystr_len(f) - 1 - 12;
         assert(off >= prev_end);
         prev_end = mymem_arena_get_used(fa);
     }
@@ -475,7 +475,7 @@ int mystr_test_main(void) {
     MyStr* in3 = mystr_intern(a, "other");
     assert(in3 != NULL && in3 != in1);
     assert(mystr_intern(a, "hello") != NULL);
-    const u32 in1_offset = (u32)mystr_offset_of(a, in1).value;
+    const uint32_t in1_offset = (uint32_t)mystr_offset_of(a, in1).value;
 
     /* Offsets: found again by offset, in this arena. Save the offset in a
      * variable: later calls (interning, here) push more and may move the

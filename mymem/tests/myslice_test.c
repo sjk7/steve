@@ -22,7 +22,7 @@ int mymem_slice_test_main(void) {
     /* A view of nothing is not a failure: used bytes are zero and in
      * range. */
     assert(mymem_slice_at(a, 0, 0) != NULL);
-    const u32 used = mymem_arena_get_used(a);
+    const uint32_t used = mymem_arena_get_used(a);
 
     MySlice* all = mymem_slice_at(a, 0, 12);
     MySlice* world = mymem_slice_at(a, 7, 5);
@@ -34,7 +34,7 @@ int mymem_slice_test_main(void) {
     assert(all != NULL && world != NULL && empty != NULL && str != NULL);
     assert(all2 != NULL && sub != NULL && orl != NULL);
 
-    /* A view is a pointer and a u32 length, aligned up for the pointer. */
+    /* A view is a pointer and a uint32_t length, aligned up for the pointer. */
     assert(mymem_arena_get_used(a) == used + 7 * 16);
 
     /* The view points at the bytes it names; nothing was copied. */
@@ -69,7 +69,7 @@ int mymem_slice_test_main(void) {
     assert(nothing != NULL && mymem_slice_len(nothing) == 0);
 
     /* Out of range, wrapping, or over the size limit: NULL, nothing used. */
-    u32 before = mymem_arena_get_used(a);
+    uint32_t before = mymem_arena_get_used(a);
     assert(mymem_slice_at(a, mymem_arena_get_used(a), 5) == NULL);
     assert(strstr(mymem_last_error().message, "uses only") != NULL);
     assert(mymem_slice_at(a, 0xFFFFFFFFu, 2) == NULL); /* offset + len wraps */

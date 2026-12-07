@@ -34,8 +34,8 @@ typedef struct MySlice MySlice;
 // memory, on Windows as on macOS and Linux. Clear and pop keep committed
 // memory for reuse; destroy releases it all.
 //
-// Size limit: arena sizes are u32, so an arena holds at most 4 GiB - 1 byte
-// (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
+// Size limit: arena sizes are uint32_t, so an arena holds at most 4 GiB - 1
+// byte (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
 // and offset below. They are all taken as size_t, so a larger value is
 // never cut short: it fails with the message "...: uint32 max is the maximum
 // size: 4294967295 bytes". Saved files can describe more (their length field
@@ -61,13 +61,13 @@ void mymem_arena_destroy(MyArena* arena);
 // This is useful for arenas that are reused.
 void mymem_arena_clear(MyArena* arena);
 
-u32 mymem_arena_get_capacity(const MyArena* arena);
-u32 mymem_arena_get_used(const MyArena* arena);
+uint32_t mymem_arena_get_capacity(const MyArena* arena);
+uint32_t mymem_arena_get_used(const MyArena* arena);
 uchar* mymem_arena_get_data(const MyArena* arena);
 
 // Bytes of memory committed so far (see mymem_arena_create): at least the
 // used bytes, at most the capacity.
-u32 mymem_arena_get_committed(const MyArena* arena);
+uint32_t mymem_arena_get_committed(const MyArena* arena);
 
 // This arena's identity: a counter that is never reused while it is in
 // range (unlike the arena's address, which another arena can get after it is
@@ -75,20 +75,20 @@ u32 mymem_arena_get_committed(const MyArena* arena);
 // a mark came from a different arena. 0 is never an id; after 4 billion
 // arenas it wraps to 1, so the check is best-effort at that scale, not a
 // guarantee.
-u32 mymem_arena_id(const MyArena* arena);
+uint32_t mymem_arena_id(const MyArena* arena);
 
 // The offset of `p` from the arena's start, if `p` points inside the used
 // bytes: `r.success` is 1 and `r.value` is the offset. Otherwise 0, with
 // the message. This is how to store a position that outlives the arena's
 // address (save, load, another process): save the offset, not the pointer.
 //   MyResult r = mymem_arena_offset_of(arena, p);
-//   u32 offset = r.success ? (u32)r.value : 0;
+//   uint32_t offset = r.success ? (uint32_t)r.value : 0;
 MyResult mymem_arena_offset_of(const MyArena* arena, const void* p);
 
 // The address of `offset` used bytes into the arena, or NULL (see
 // mymem_last_error) if `offset` is past the used bytes. Rebuilds a pointer
 // from an offset, in this arena.
-const void* mymem_arena_at(const MyArena* arena, u32 offset);
+const void* mymem_arena_at(const MyArena* arena, uint32_t offset);
 
 // --- Rolling back ------------------------------------------------------------
 //
@@ -101,7 +101,7 @@ const void* mymem_arena_at(const MyArena* arena, u32 offset);
 MyResult mymem_arena_pop(MyArena* arena, size_t size);
 
 // Roll back to `mark`, a value mymem_arena_get_used returned earlier.
-//   u32 mark = mymem_arena_get_used(arena);
+//   uint32_t mark = mymem_arena_get_used(arena);
 //   ... pushes ...
 //   mymem_arena_pop_to(arena, mark);
 // Both fail, changing nothing, if the size or mark is past the used bytes.
@@ -115,8 +115,8 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark);
 //   mymem_arena_temp_end(t);
 typedef struct MyArenaTemp {
     MyArena* arena;
-    u32 mark;
-    u32 id;
+    uint32_t mark;
+    uint32_t id;
 } MyArenaTemp;
 
 MyArenaTemp mymem_arena_temp_begin(MyArena* arena);
@@ -202,7 +202,7 @@ MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
 //     mymem_arena_offset_of, and rebuild the view after load with
 //     mymem_slice_at.
 // Each slice function takes sizeof(MySlice) of the arena for the view
-// itself, so a view costs 16 bytes (a pointer and a u32, padded) wherever
+// itself, so a view costs 16 bytes (a pointer and a uint32_t, padded) wherever
 // it is made.
 
 // A view of `len` bytes at `data`. Nothing is copied and the bytes cannot be
@@ -228,7 +228,7 @@ MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
 // The bytes and their length. `data` is never NULL for a valid slice, and
 // the bytes are not NUL-terminated.
 const uchar* mymem_slice_data(const MySlice* slice);
-u32 mymem_slice_len(const MySlice* slice);
+uint32_t mymem_slice_len(const MySlice* slice);
 
 // 1 if the slices have the same length and bytes, else 0.
 int mymem_slice_eq(const MySlice* a, const MySlice* b);
@@ -364,7 +364,7 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename);
 // Append the data from a file written by mymem_arena_save. The file's header
 // is checked as mymem_arena_load does.
 MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
-                                 u32* offset);
+                                 uint32_t* offset);
 
 // Append the raw bytes of any file, such as an image or a text file. No
 // header is expected or checked. Reads in committed chunks as the bytes
@@ -372,17 +372,17 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
 // sizes the file first and reads it in one call, and is the one to prefer
 // when the whole file is wanted at once.
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                     u32* offset);
+                                     uint32_t* offset);
 
 // Read the whole of any file into the arena, raw, at its current top (no
 // header); *offset, if given, is where the bytes start. Use this and
 // mymem_arena_write_file to move file contents in and out without a header:
-//   u32 at = 0;
+//   uint32_t at = 0;
 //   if (!mymem_arena_read_file(arena, "image.png", &at).success) ...
 //   const uchar* bytes = mymem_arena_at(arena, at);
 // Fails, changing nothing, if the file does not fit in the free space.
 MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
-                               u32* offset);
+                               uint32_t* offset);
 
 // Write the arena's used bytes to `filename` exactly as they are: no header,
 // the complement of mymem_arena_read_file. (mymem_arena_save is the framed

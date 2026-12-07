@@ -15,7 +15,7 @@
 
 /* The arena's used bytes, to compare after a failure. */
 typedef struct Snapshot {
-    u32 used;
+    uint32_t used;
     uchar bytes[256];
 } Snapshot;
 
@@ -106,7 +106,7 @@ int mystr_failure_test_main(void) {
                        NULL);
     /* Inside the used bytes but not where a string starts (the word
      * "hello" was pushed at 0, so byte 3 is the middle of it). */
-    u32 before = mymem_arena_get_used(a);
+    uint32_t before = mymem_arena_get_used(a);
     assert(mystr_at(a, 3) == NULL);
     printf("  at a byte inside a string -> NULL\n");
     assert(mymem_arena_get_used(a) == before);
@@ -230,7 +230,7 @@ int mystr_failure_test_main(void) {
      * that must neither fault nor disturb arena 0 (whose state and table are
      * past its first page). */
     memcpy(head, mymem_arena_get_data(many[0]), HEAD);
-    const u32 head_used = mymem_arena_get_used(many[0]);
+    const uint32_t head_used = mymem_arena_get_used(many[0]);
     for (int i = 0; i < PER_ARENA; ++i) {
         char text[KEY_BYTES + 32];
         const int len = snprintf(
@@ -303,7 +303,7 @@ int mystr_failure_test_main(void) {
     MyArena* target = mymem_arena_create(4096);
     assert(target != NULL);
     assert(mymem_arena_load(target, "mystr_fail_reload.bin").success);
-    const MyStr* reloaded = mystr_at(target, (u32)saved_at.value);
+    const MyStr* reloaded = mystr_at(target, (uint32_t)saved_at.value);
     assert(reloaded != NULL);
     assert(mystr_intern(target, "saved") == reloaded);
     printf("  intern after load returns the loaded string -> ** AS EXPECTED "

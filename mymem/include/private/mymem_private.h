@@ -19,22 +19,22 @@
 // before it is used, and lets a string library tell arenas apart.
 struct MyArena {
     uchar* const data;
-    u32 used_bytes;
-    u32 committed_bytes;
-    const u32 capacity_bytes;
-    const u32 id;
+    uint32_t used_bytes;
+    uint32_t committed_bytes;
+    const uint32_t capacity_bytes;
+    const uint32_t id;
     // The lowest used_bytes has been taken back to by a pop, clear or temp
     // end since a client last reset it (UINT32_MAX: nothing taken back).
     // mystr's intern index keys off it: index state below this mark is gone,
     // and one compare per intern call says so, where reading the stale bytes
     // would not.
-    u32 low_water;
+    uint32_t low_water;
     // mystr's intern index in this arena: the state's offset, and the used
     // bytes after the index's last push (0: this arena has not interned).
     // Here rather than in a per-thread list so a lookup reads no TLS. Not
     // part of the data, so not saved: a loaded arena finds its index again.
-    u32 intern_offset;
-    u32 intern_high;
+    uint32_t intern_offset;
+    uint32_t intern_high;
 };
 
 // Defines the opaque type that mymem.h declares as `typedef struct MySlice`.
@@ -42,7 +42,7 @@ struct MyArena {
 // an arena) and `len` is how many. The bytes are never changed through it.
 struct MySlice {
     const uchar* data;
-    u32 len;
+    uint32_t len;
 };
 
 // Per-thread variables: the scratch arenas and the failure message buffer.
@@ -81,7 +81,7 @@ struct MySlice {
 #endif
 
 // The largest size anything in mymem can be: arenas, pushes, writes, reads
-// and files. Sizes are taken as size_t (or u64) so that nothing larger is
+// and files. Sizes are taken as size_t (or uint64_t) so that nothing larger is
 // cut short on the way in; it fails with a message naming this limit.
 #define MYMEM_MAX_SIZE 0xFFFFFFFFu
 
@@ -104,26 +104,27 @@ struct MySlice {
 MyResult mymem_fail(const char* fmt, ...);
 
 // Do `size` bytes at `offset` lie within the first `used` bytes?
-int mymem_range_ok(u32 used, u64 offset, u64 size);
+int mymem_range_ok(uint32_t used, uint64_t offset, uint64_t size);
 // Do `size` more bytes fit after `used`, within `capacity`?
-int mymem_room_for(u32 used, u32 capacity, u64 size);
+int mymem_room_for(uint32_t used, uint32_t capacity, uint64_t size);
 // Can `count` elements of `size` bytes be pushed at the first address
 // after base + used that is a multiple of `align` (a power of two), within
 // `capacity`? If so, sets *start (offset) and *bytes (size * count).
-int mymem_push_fits(uintptr_t base, u32 used, u32 capacity, u64 size, u64 count,
-                    u32 align, u32* start, u32* bytes);
+int mymem_push_fits(uintptr_t base, uint32_t used, uint32_t capacity,
+                    uint64_t size, uint64_t count, uint32_t align,
+                    uint32_t* start, uint32_t* bytes);
 // How many bytes to have committed so the first `end` are usable: whole
 // MYMEM_COMMIT_STEPs, but never past `capacity`. Needs end <= capacity.
-u32 mymem_commit_target(u32 end, u32 capacity);
+uint32_t mymem_commit_target(uint32_t end, uint32_t capacity);
 
 // Implemented once per platform (src/posix, src/win32).
 // Reserve `size` bytes of address space, not yet usable; NULL on failure.
-uchar* mymem_os_reserve(u32 size);
+uchar* mymem_os_reserve(uint32_t size);
 // Make `size` bytes at `p` (inside a reservation, page-aligned) readable,
 // writable and zeroed. Returns nonzero on success.
-int mymem_os_commit(uchar* p, u32 size);
+int mymem_os_commit(uchar* p, uint32_t size);
 // Release a whole reservation obtained from mymem_os_reserve.
-void mymem_os_release(uchar* data, u32 size);
+void mymem_os_release(uchar* data, uint32_t size);
 
 // Debug builds (no NDEBUG, like assert) overwrite data the arena discards,
 // on clear or when load replaces it, with this byte, so code still using
@@ -161,9 +162,9 @@ void mymem_os_release(uchar* data, u32 size);
 // mark. Inline for the library's own hot paths (a builder giving back the
 // rest of its room on every string), which know from <= used_bytes;
 // mymem_arena_pop_to checks that, then does the same.
-static inline void mymem_arena_discard_to(MyArena* arena, u32 from) {
+static inline void mymem_arena_discard_to(MyArena* arena, uint32_t from) {
 
-    const u32 n = arena->used_bytes - from;
+    const uint32_t n = arena->used_bytes - from;
 #ifdef MYMEM_FILL_DISCARDED
     memset(arena->data + from, MYMEM_DISCARDED_BYTE, n);
 #endif
@@ -207,7 +208,7 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
         uchar* to = dst;
         const uchar* from = (const uchar*)data;
         while (left >= 8) {
-            u64 v = 0;
+            uint64_t v = 0;
             memcpy(&v, from, 8);
             memcpy(to, &v, 8);
             from += 8;
@@ -223,7 +224,7 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
     } else {
         memcpy(dst, data, size);
     }
-    arena->used_bytes += (u32)size;
+    arena->used_bytes += (uint32_t)size;
     return 1;
 }
 
@@ -244,7 +245,7 @@ static inline void mymem_arena_write_reserved(MyArena* arena, const void* data,
         uchar* to = dst;
         const uchar* from = (const uchar*)data;
         while (left >= 8) {
-            u64 v = 0;
+            uint64_t v = 0;
             memcpy(&v, from, 8);
             memcpy(to, &v, 8);
             from += 8;
@@ -258,7 +259,7 @@ static inline void mymem_arena_write_reserved(MyArena* arena, const void* data,
     } else {
         memcpy(dst, data, size);
     }
-    arena->used_bytes += (u32)size;
+    arena->used_bytes += (uint32_t)size;
 }
 
 // A fast, inline push for hot paths that are about to write the space
@@ -275,7 +276,7 @@ static inline void mymem_arena_write_reserved(MyArena* arena, const void* data,
 // used_bytes already lands on it, which is the case for the strings this
 // library pushes (every push is at least 4-aligned, and MyStr needs 4).
 static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
-                                          u32 align, int* fast) {
+                                          uint32_t align, int* fast) {
 
     *fast = 0;
     // Push sizes here are not multiples of the alignment (a MyStr is 12 bytes
@@ -283,9 +284,10 @@ static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
     // of padding to reach `align`. Account for it up front: the whole request
     // must still fit in committed space.
     const uintptr_t base = (uintptr_t)arena->data;
-    const u32 used = arena->used_bytes;
-    const u32 misalign = (u32)((base + used) & (uintptr_t)(align - 1));
-    const u32 pad = misalign != 0 ? align - misalign : 0;
+    const uint32_t used = arena->used_bytes;
+    const uint32_t misalign = (uint32_t)((base + used) &
+                                         (uintptr_t)(align - 1));
+    const uint32_t pad = misalign != 0 ? align - misalign : 0;
     if ((size_t)pad + size < (size_t)(arena->committed_bytes - used)) {
         if (pad != 0) {
             // The skipped bytes count as used, so zero them: save() writes
@@ -299,7 +301,7 @@ static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
 #ifdef MYMEM_ASAN
         ASAN_UNPOISON_MEMORY_REGION(p, size);
 #endif
-        arena->used_bytes = used + pad + (u32)size;
+        arena->used_bytes = used + pad + (uint32_t)size;
         *fast = 1;
         return p;
     }
@@ -316,7 +318,7 @@ static inline void* mymem_arena_push_fast_aligned(MyArena* arena, size_t size,
                                                   int* fast) {
 
     *fast = 0;
-    const u32 used = arena->used_bytes;
+    const uint32_t used = arena->used_bytes;
     // size < room, not <=: keeps the slow path for the exact-fit case, where
     // committed and used would be equal and a later push would need a commit.
     if (size < (size_t)(arena->committed_bytes - used)) {
@@ -324,7 +326,7 @@ static inline void* mymem_arena_push_fast_aligned(MyArena* arena, size_t size,
 #ifdef MYMEM_ASAN
         ASAN_UNPOISON_MEMORY_REGION(p, size);
 #endif
-        arena->used_bytes = used + (u32)size;
+        arena->used_bytes = used + (uint32_t)size;
         *fast = 1;
         return p;
     }
@@ -333,6 +335,6 @@ static inline void* mymem_arena_push_fast_aligned(MyArena* arena, size_t size,
 
 #define MYMEM_ARENA_VERSION 2
 // The bytes "MYAR" at the start of a saved file: 0x5241594D read as a
-// little-endian u32. Readable in a hex dump, unlike 0xDEADBEEF, which is a
+// little-endian uint32_t. Readable in a hex dump, unlike 0xDEADBEEF, which is a
 // common fill pattern for uninitialized memory.
 #define MYMEM_ARENA_MAGIC 0x5241594DUL

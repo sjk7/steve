@@ -43,7 +43,7 @@ static int finish_file(FILE* file) {
 // Memory past used_bytes is "unused": callers must not touch it. In ASan
 // builds it is poisoned, and every change to used_bytes goes through these
 // helpers to keep the poisoning in step. Elsewhere they compile to nothing.
-static void mark_used(uchar* p, u32 n) {
+static void mark_used(uchar* p, uint32_t n) {
 
 #ifdef MYMEM_ASAN
     ASAN_UNPOISON_MEMORY_REGION(p, n);
@@ -53,7 +53,7 @@ static void mark_used(uchar* p, u32 n) {
 #endif
 }
 
-static void mark_unused(uchar* p, u32 n) {
+static void mark_unused(uchar* p, uint32_t n) {
 
 #ifdef MYMEM_ASAN
     ASAN_POISON_MEMORY_REGION(p, n);
@@ -65,7 +65,7 @@ static void mark_unused(uchar* p, u32 n) {
 
 // Give back used bytes from `from` on that never held data: mark them
 // unused without filling, so untouched pages are never forced into memory.
-static void release(MyArena* arena, u32 from) {
+static void release(MyArena* arena, uint32_t from) {
 
     mark_unused(arena->data + from, arena->used_bytes - from);
     arena->used_bytes = from;
@@ -76,7 +76,7 @@ static void release(MyArena* arena, u32 from) {
 
 // Drop the used bytes from `from` on: overwrite them in debug builds (see
 // MYMEM_FILL_DISCARDED), mark them unused, and shrink used_bytes to `from`.
-static void discard(MyArena* arena, u32 from) {
+static void discard(MyArena* arena, uint32_t from) {
 
     mymem_arena_discard_to(arena, from);
 }
@@ -92,13 +92,13 @@ static void discard(MyArena* arena, u32 from) {
 // whole MYMEM_COMMIT_STEPs, the last stopping at the capacity, and poisons
 // the new memory for ASan like all unused space. Returns 0, changing
 // nothing, if the OS refuses (out of memory or over the commit limit).
-static int commit_to(MyArena* arena, u32 end) {
+static int commit_to(MyArena* arena, uint32_t end) {
 
-    const u32 old = arena->committed_bytes;
+    const uint32_t old = arena->committed_bytes;
     if (end <= old) {
         return 1;
     }
-    const u32 target = mymem_commit_target(end, arena->capacity_bytes);
+    const uint32_t target = mymem_commit_target(end, arena->capacity_bytes);
     if (!mymem_os_commit(arena->data + old, target - old)) {
         return 0;
     }
@@ -149,7 +149,7 @@ MYMEM_COLD MyResult mymem_fail(const char* fmt, ...) {
     return result;
 }
 
-// "N" followed by `one` or `many` (" byte" / " bytes"), exact for any u64:
+// "N" followed by `one` or `many` (" byte" / " bytes"), exact for any uint64_t:
 // MSVC's older C runtimes lack %llu, and going through a double would round
 // sizes past 2^53. `buf` must hold at least TEXT_MAX chars. Returns buf, for
 // use as a %s argument.
@@ -157,7 +157,7 @@ MYMEM_COLD MyResult mymem_fail(const char* fmt, ...) {
 // push_text() writes "N element(s) of S bytes": two TEXT_MAX strings and
 // " of " between them, plus the terminator.
 #define PUSH_TEXT_MAX (2 * TEXT_MAX + 4)
-static const char* count_text(u64 n, const char* one, const char* many,
+static const char* count_text(uint64_t n, const char* one, const char* many,
                               char* buf) {
 
     char digits[21]; // 2^64 - 1 has 20 digits
@@ -173,13 +173,13 @@ static const char* count_text(u64 n, const char* one, const char* many,
 }
 
 // "1 byte" or "N bytes".
-static const char* bytes_text(u64 n, char* buf) {
+static const char* bytes_text(uint64_t n, char* buf) {
 
     return count_text(n, " byte", " bytes", buf);
 }
 
 // Just the number, for offsets and marks.
-static const char* number_text(u64 n, char* buf) {
+static const char* number_text(uint64_t n, char* buf) {
 
     return count_text(n, "", "", buf);
 }
@@ -191,7 +191,7 @@ static MyResult ok(void) {
 }
 
 // A successful MyResult carrying a value: an offset or a count.
-static MyResult ok_with(u32 value) {
+static MyResult ok_with(uint32_t value) {
 
     const MyResult result = {1, "", value};
     return result;
@@ -215,26 +215,26 @@ MyResult mymem_last_error(void) {
 // count that thread's arenas, starting at 1 so 0 is never an id. An id
 // repeats only after one thread makes 65535 arenas, or a 65536th thread
 // appears. The counter is a single atomic add, so no mutex is ever taken.
-static u32 next_thread_number;
+static uint32_t next_thread_number;
 
-static u32 claim_thread_number(void) {
+static uint32_t claim_thread_number(void) {
 
 #ifdef _MSC_VER
-    const u32 mine = (u32)_InterlockedIncrement(
-                         (volatile long*)&next_thread_number) -
-                     1u;
+    const uint32_t mine = (uint32_t)_InterlockedIncrement(
+                              (volatile long*)&next_thread_number) -
+                          1u;
 #else
-    const u32 mine = __atomic_fetch_add(
+    const uint32_t mine = __atomic_fetch_add(
         &next_thread_number, 1u, __ATOMIC_RELAXED);
 #endif
     return mine & 0xFFFFu;
 }
 
-static u32 new_arena_id(void) {
+static uint32_t new_arena_id(void) {
 
-    static MYMEM_THREAD_LOCAL u32 base; // this thread's high bits
-    static MYMEM_THREAD_LOCAL u32 count;
-    static MYMEM_THREAD_LOCAL u32 claimed;
+    static MYMEM_THREAD_LOCAL uint32_t base; // this thread's high bits
+    static MYMEM_THREAD_LOCAL uint32_t count;
+    static MYMEM_THREAD_LOCAL uint32_t claimed;
     if (!claimed) {
         base = claim_thread_number() << 16;
         claimed = 1;
@@ -246,7 +246,7 @@ static u32 new_arena_id(void) {
 MyArena* mymem_arena_create(size_t size) {
 
     char text[TEXT_MAX];
-    if ((u64)size > MYMEM_MAX_SIZE) {
+    if ((uint64_t)size > MYMEM_MAX_SIZE) {
         fail(0,
              "cannot create an arena of %s" TOO_LARGE,
              bytes_text(size, text));
@@ -264,7 +264,7 @@ MyArena* mymem_arena_create(size_t size) {
         return NULL;
     }
     // Address space only: memory is committed as the arena fills.
-    uchar* data = mymem_os_reserve((u32)size);
+    uchar* data = mymem_os_reserve((uint32_t)size);
     if (data == NULL) {
         free(arena);
         fail(0,
@@ -276,13 +276,13 @@ MyArena* mymem_arena_create(size_t size) {
     // fully initialised struct, and never again (see struct MyArena).
     {
         MyArena init = {
-            data, 0, 0, (u32)size, new_arena_id(), 0xFFFFFFFFu, 0, 0};
+            data, 0, 0, (uint32_t)size, new_arena_id(), 0xFFFFFFFFu, 0, 0};
         memcpy(arena, &init, sizeof(init));
     }
     return arena;
 }
 
-u32 mymem_arena_id(const MyArena* arena) {
+uint32_t mymem_arena_id(const MyArena* arena) {
 
     ASSERT_ARENA(arena);
     return arena->id;
@@ -299,10 +299,10 @@ MyResult mymem_arena_offset_of(const MyArena* arena, const void* p) {
                     "the pointer is not inside this arena: it uses %s",
                     bytes_text(arena->used_bytes, have));
     }
-    return ok_with((u32)(at - base));
+    return ok_with((uint32_t)(at - base));
 }
 
-const void* mymem_arena_at(const MyArena* arena, u32 offset) {
+const void* mymem_arena_at(const MyArena* arena, uint32_t offset) {
 
     ASSERT_ARENA(arena);
     if (offset > arena->used_bytes) {
@@ -330,19 +330,19 @@ void mymem_arena_clear(MyArena* arena) {
     discard(arena, 0);
 }
 
-u32 mymem_arena_get_capacity(const MyArena* arena) {
+uint32_t mymem_arena_get_capacity(const MyArena* arena) {
 
     ASSERT_ARENA(arena);
     return arena->capacity_bytes;
 }
 
-u32 mymem_arena_get_used(const MyArena* arena) {
+uint32_t mymem_arena_get_used(const MyArena* arena) {
 
     ASSERT_ARENA(arena);
     return arena->used_bytes;
 }
 
-u32 mymem_arena_get_committed(const MyArena* arena) {
+uint32_t mymem_arena_get_committed(const MyArena* arena) {
 
     ASSERT_ARENA(arena);
     return arena->committed_bytes;
@@ -353,7 +353,7 @@ MyResult mymem_arena_pop(MyArena* arena, size_t size) {
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
     char have[TEXT_MAX];
-    if ((u64)size > MYMEM_MAX_SIZE) {
+    if ((uint64_t)size > MYMEM_MAX_SIZE) {
         return fail(0, "cannot pop %s" TOO_LARGE, bytes_text(size, text));
     }
     if (size > arena->used_bytes) {
@@ -362,7 +362,7 @@ MyResult mymem_arena_pop(MyArena* arena, size_t size) {
                     bytes_text(size, text),
                     bytes_text(arena->used_bytes, have));
     }
-    discard(arena, arena->used_bytes - (u32)size);
+    discard(arena, arena->used_bytes - (uint32_t)size);
     return ok();
 }
 
@@ -371,7 +371,7 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark) {
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
     char have[TEXT_MAX];
-    if ((u64)mark > MYMEM_MAX_SIZE) {
+    if ((uint64_t)mark > MYMEM_MAX_SIZE) {
         return fail(
             0, "cannot pop to mark %s" TOO_LARGE, number_text(mark, text));
     }
@@ -381,7 +381,7 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark) {
                     number_text(mark, text),
                     bytes_text(arena->used_bytes, have));
     }
-    discard(arena, (u32)mark);
+    discard(arena, (uint32_t)mark);
     return ok();
 }
 
@@ -414,7 +414,7 @@ MyResult mymem_arena_reserve(MyArena* arena, size_t size) {
 
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
-    if ((u64)size > MYMEM_MAX_SIZE) {
+    if ((uint64_t)size > MYMEM_MAX_SIZE) {
         return fail(0, "cannot reserve %s" TOO_LARGE, bytes_text(size, text));
     }
     if (!mymem_room_for(arena->used_bytes, arena->capacity_bytes, size)) {
@@ -424,7 +424,7 @@ MyResult mymem_arena_reserve(MyArena* arena, size_t size) {
                     (unsigned long)(arena->capacity_bytes - arena->used_bytes));
     }
     // used_bytes does not move: the room is committed and left free.
-    if (!commit_to(arena, arena->used_bytes + (u32)size)) {
+    if (!commit_to(arena, arena->used_bytes + (uint32_t)size)) {
         return fail(
             0, "Out of memory: cannot commit %s more", bytes_text(size, text));
     }
@@ -437,26 +437,26 @@ MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size) {
     assert(data != NULL || size == 0);
 
     char text[TEXT_MAX];
-    if ((u64)size > MYMEM_MAX_SIZE) {
+    if ((uint64_t)size > MYMEM_MAX_SIZE) {
         return fail(0, "cannot write %s" TOO_LARGE, bytes_text(size, text));
     }
     // used_bytes <= capacity_bytes always, so this cannot wrap.
-    const u32 free_bytes = arena->capacity_bytes - arena->used_bytes;
+    const uint32_t free_bytes = arena->capacity_bytes - arena->used_bytes;
     if (!mymem_room_for(arena->used_bytes, arena->capacity_bytes, size)) {
         return fail(0,
                     "Arena full: cannot write %s, %lu free",
                     bytes_text(size, text),
                     (unsigned long)free_bytes);
     }
-    if (!commit_to(arena, arena->used_bytes + (u32)size)) {
+    if (!commit_to(arena, arena->used_bytes + (uint32_t)size)) {
         return fail(
             0, "Out of memory: cannot commit %s more", bytes_text(size, text));
     }
     if (size != 0) {
-        mark_used(arena->data + arena->used_bytes, (u32)size);
+        mark_used(arena->data + arena->used_bytes, (uint32_t)size);
         memcpy(arena->data + arena->used_bytes, data, size);
     }
-    arena->used_bytes += (u32)size;
+    arena->used_bytes += (uint32_t)size;
     return ok();
 }
 
@@ -471,7 +471,7 @@ static MyResult check_range(const MyArena* arena, const char* verb,
     char want[TEXT_MAX];
     char at[TEXT_MAX];
     char have[TEXT_MAX];
-    if ((u64)size > MYMEM_MAX_SIZE || (u64)offset > MYMEM_MAX_SIZE) {
+    if ((uint64_t)size > MYMEM_MAX_SIZE || (uint64_t)offset > MYMEM_MAX_SIZE) {
         return fail(0,
                     "cannot %s %s at offset %s" TOO_LARGE,
                     verb,
@@ -534,15 +534,15 @@ static const char* push_text(size_t size, size_t count, char* buf) {
 // size * count is over MYMEM_MAX_SIZE, or if it does not fit in the free
 // space; on success sets *bytes to size * count.
 static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
-                      u32* bytes) {
+                      uint32_t* bytes) {
 
     ASSERT_ARENA(arena);
     // All the size, overflow and alignment arithmetic is in
     // mymem_push_fits. The address is aligned, not just the offset, so
     // alignments larger than a page are still honoured.
     // align is size_t so that nothing is cut short on the way in: an
-    // alignment over the limit fails here, before the u32 arithmetic.
-    if ((u64)align > MYMEM_MAX_SIZE) {
+    // alignment over the limit fails here, before the uint32_t arithmetic.
+    if ((uint64_t)align > MYMEM_MAX_SIZE) {
         char what[PUSH_TEXT_MAX];
         char at[TEXT_MAX];
         fail(0,
@@ -551,13 +551,13 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
              number_text(align, at));
         return NULL;
     }
-    u32 start = 0;
+    uint32_t start = 0;
     if (!mymem_push_fits((uintptr_t)arena->data,
                          arena->used_bytes,
                          arena->capacity_bytes,
                          size,
                          count,
-                         (u32)align,
+                         (uint32_t)align,
                          &start,
                          bytes)) {
         char what[PUSH_TEXT_MAX];
@@ -572,31 +572,31 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
                  number_text(align, align_text));
             return NULL;
         }
-        if (size != 0 && (u64)count > MYMEM_MAX_SIZE / (u64)size) {
+        if (size != 0 && (uint64_t)count > MYMEM_MAX_SIZE / (uint64_t)size) {
             fail(0, "cannot push %s" TOO_LARGE, what);
             return NULL;
         }
         // What the push needs in total: the elements plus any padding to
         // reach the alignment. size * count was checked above, so it fits.
-        const u32 free_bytes = arena->capacity_bytes - arena->used_bytes;
-        const u32 misalign = (u32)(((uintptr_t)arena->data +
-                                    arena->used_bytes) &
-                                   (uintptr_t)(align - 1));
+        const uint32_t free_bytes = arena->capacity_bytes - arena->used_bytes;
+        const uint32_t misalign = (uint32_t)(((uintptr_t)arena->data +
+                                              arena->used_bytes) &
+                                             (uintptr_t)(align - 1));
         // align <= MYMEM_MAX_SIZE (checked above), so this cast is exact.
-        const u32 pad = misalign != 0 ? (u32)align - misalign : 0;
-        const u64 wanted_bytes = (u64)size * count;
-        const u64 needed = wanted_bytes + pad;
+        const uint32_t pad = misalign != 0 ? (uint32_t)align - misalign : 0;
+        const uint64_t wanted_bytes = (uint64_t)size * count;
+        const uint64_t needed = wanted_bytes + pad;
         char need_text[TEXT_MAX];
         char wanted_text[TEXT_MAX];
         // "is" only for exactly one byte; every other count reads "are".
         const char* avail = free_bytes == 1 ? "is" : "are";
-        // A larger arena helps only if this one is below the u32 limit; at
+        // A larger arena helps only if this one is below the uint32_t limit; at
         // the limit there is no larger arena, so say what does apply.
         // (Avoid the phrase "uint32 max": a fit failure must not read as a
         // size-limit failure, which tests/mymem_bounds_test.c checks.)
         const char* advice =
             arena->capacity_bytes >= MYMEM_MAX_SIZE
-                ? "the arena cannot be made any larger (u32 sizes have a "
+                ? "the arena cannot be made any larger (uint32_t sizes have a "
                   "ceiling); pop or clear it to reclaim space, or split the "
                   "data across several arenas"
                 : "create a larger arena";
@@ -634,7 +634,7 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
     // zeroed and opened up: save() writes every used byte, and ASan must not
     // see that as reading poisoned memory. Zeros also keep saved files the
     // same for the same contents.
-    const u32 pad = start - arena->used_bytes;
+    const uint32_t pad = start - arena->used_bytes;
     if (pad != 0) {
         mark_used(arena->data + arena->used_bytes, pad);
         memset(arena->data + arena->used_bytes, 0, pad);
@@ -650,7 +650,7 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
 MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
                                       size_t align) {
 
-    u32 bytes = 0;
+    uint32_t bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);
 #ifdef MYMEM_FILL_FRESH
     if (p != NULL) {
@@ -663,7 +663,7 @@ MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
 void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
                             size_t align) {
 
-    u32 bytes = 0;
+    uint32_t bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);
     if (p != NULL) {
         memset(p, 0, bytes);
@@ -675,7 +675,7 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
                             size_t count, size_t align) {
 
     assert(src != NULL || size == 0 || count == 0);
-    u32 bytes = 0;
+    uint32_t bytes = 0;
     uchar* p = reserve(arena, size, count, align, &bytes);
     if (p != NULL && bytes != 0) {
         memcpy(p, src, bytes);
@@ -690,14 +690,14 @@ char* mymem_arena_push_strn(MyArena* arena, const char* s, size_t n) {
     // the first match.
     const char* nul = n != 0 ? (const char*)memchr(s, '\0', n) : NULL;
     const size_t len = nul != NULL ? (size_t)(nul - s) : n;
-    if ((u64)len >= MYMEM_MAX_SIZE) {
+    if ((uint64_t)len >= MYMEM_MAX_SIZE) {
         char text[TEXT_MAX];
         fail(0,
              "cannot push a string of %s and its NUL" TOO_LARGE,
              bytes_text(len, text));
         return NULL; // len + 1 bytes could never fit
     }
-    u32 bytes = 0;
+    uint32_t bytes = 0;
     char* p = (char*)reserve(arena, 1, len + 1, 1, &bytes);
     if (p == NULL) {
         return NULL;
@@ -735,7 +735,7 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
         fail(0, "cannot format '%s': encoding error", fmt);
         return NULL;
     }
-    u32 bytes = 0;
+    uint32_t bytes = 0;
     char* p = (char*)reserve(arena, 1, (size_t)len + 1, 1, &bytes);
     if (p != NULL) {
         vsnprintf(p, (size_t)len + 1, fmt, args);
@@ -747,10 +747,10 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
 // --- Slices ---
 
 // Put the view itself in the arena. The bytes it points at are not copied.
-static MySlice* new_slice(MyArena* arena, const uchar* data, u32 len) {
+static MySlice* new_slice(MyArena* arena, const uchar* data, uint32_t len) {
 
     MySlice* slice = (MySlice*)mymem_arena_push(
-        arena, sizeof(MySlice), 1, (u32)MYMEM_ALIGNOF(void*));
+        arena, sizeof(MySlice), 1, (uint32_t)MYMEM_ALIGNOF(void*));
     if (slice != NULL) {
         slice->data = data;
         slice->len = len;
@@ -763,11 +763,11 @@ MySlice* mymem_slice_view(MyArena* arena, const void* data, size_t len) {
     ASSERT_ARENA(arena);
     assert(data != NULL || len == 0);
     char text[TEXT_MAX];
-    if ((u64)len > MYMEM_MAX_SIZE) {
+    if ((uint64_t)len > MYMEM_MAX_SIZE) {
         fail(0, "cannot slice %s" TOO_LARGE, bytes_text(len, text));
         return NULL;
     }
-    return new_slice(arena, (const uchar*)data, (u32)len);
+    return new_slice(arena, (const uchar*)data, (uint32_t)len);
 }
 
 MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len) {
@@ -777,7 +777,8 @@ MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len) {
         char want[TEXT_MAX];
         char at[TEXT_MAX];
         char have[TEXT_MAX];
-        if ((u64)len > MYMEM_MAX_SIZE || (u64)offset > MYMEM_MAX_SIZE) {
+        if ((uint64_t)len > MYMEM_MAX_SIZE ||
+            (uint64_t)offset > MYMEM_MAX_SIZE) {
             fail(0,
                  "cannot slice %s at offset %s" TOO_LARGE,
                  bytes_text(len, want),
@@ -791,7 +792,7 @@ MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len) {
         }
         return NULL;
     }
-    return new_slice(arena, arena->data + offset, (u32)len);
+    return new_slice(arena, arena->data + offset, (uint32_t)len);
 }
 
 MySlice* mymem_slice_str(MyArena* arena, const char* s) {
@@ -810,7 +811,8 @@ MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
         char want[TEXT_MAX];
         char at[TEXT_MAX];
         char have[TEXT_MAX];
-        if ((u64)len > MYMEM_MAX_SIZE || (u64)start > MYMEM_MAX_SIZE) {
+        if ((uint64_t)len > MYMEM_MAX_SIZE ||
+            (uint64_t)start > MYMEM_MAX_SIZE) {
             fail(0,
                  "cannot slice %s at offset %s" TOO_LARGE,
                  bytes_text(len, want),
@@ -824,7 +826,7 @@ MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
         }
         return NULL;
     }
-    return new_slice(arena, slice->data + start, (u32)len);
+    return new_slice(arena, slice->data + start, (uint32_t)len);
 }
 
 const uchar* mymem_slice_data(const MySlice* slice) {
@@ -833,7 +835,7 @@ const uchar* mymem_slice_data(const MySlice* slice) {
     return slice->data;
 }
 
-u32 mymem_slice_len(const MySlice* slice) {
+uint32_t mymem_slice_len(const MySlice* slice) {
 
     assert(slice != NULL);
     return slice->len;
@@ -851,7 +853,7 @@ int mymem_slice_eq(const MySlice* a, const MySlice* b) {
 int mymem_slice_cmp(const MySlice* a, const MySlice* b) {
 
     assert(a != NULL && b != NULL);
-    const u32 n = a->len < b->len ? a->len : b->len;
+    const uint32_t n = a->len < b->len ? a->len : b->len;
     const int c = n != 0 ? memcmp(a->data, b->data, n) : 0;
     if (c != 0) {
         return c;
@@ -870,19 +872,19 @@ int mymem_slice_cmp(const MySlice* a, const MySlice* b) {
 //
 // Magic comes first so that a file that is not an arena at all is reported
 // as such, not as a version mismatch. The length is 64-bit so the format
-// does not limit arena size, even though arenas are u32-sized today.
+// does not limit arena size, even though arenas are uint32_t-sized today.
 #define HEADER_BYTES 16
 
-static void put_le(uchar* out, u64 value, int n_bytes) {
+static void put_le(uchar* out, uint64_t value, int n_bytes) {
 
     for (int i = 0; i < n_bytes; ++i) {
         out[i] = (uchar)(value >> (8 * i));
     }
 }
 
-static u64 get_le(const uchar* in, int n_bytes) {
+static uint64_t get_le(const uchar* in, int n_bytes) {
 
-    u64 value = 0;
+    uint64_t value = 0;
     for (int i = n_bytes - 1; i >= 0; --i) {
         value = (value << 8) | in[i];
     }
@@ -933,7 +935,7 @@ MyResult mymem_arena_save(const MyArena* arena,
 // Open an arena file and check its header. On success, `*file` is
 // positioned at the data and `*length` is the data length from the header.
 static MyResult open_arena_file(const char* filename, FILE** file,
-                                u64* length) {
+                                uint64_t* length) {
 
     errno = 0;
     *file = fopen(filename, "rb");
@@ -952,8 +954,8 @@ static MyResult open_arena_file(const char* filename, FILE** file,
                         : "'%s' is too short to be an arena file",
                     filename);
     }
-    const u32 magic = (u32)get_le(header + 0, 4);
-    const u32 version = (u32)get_le(header + 4, 4);
+    const uint32_t magic = (uint32_t)get_le(header + 0, 4);
+    const uint32_t version = (uint32_t)get_le(header + 4, 4);
     *length = get_le(header + 8, 8);
 
     if (magic == MYMEM_ARENA_MAGIC && version == MYMEM_ARENA_VERSION &&
@@ -982,11 +984,11 @@ static MyResult open_arena_file(const char* filename, FILE** file,
 // The arena never grows: if the data does not fit in the free space, this
 // fails and the arena is unchanged. On any failure, used_bytes is as it was.
 static MyResult append_arena_data(MyArena* arena, FILE* file,
-                                  const char* filename, u64 length,
-                                  u32* offset) {
+                                  const char* filename, uint64_t length,
+                                  uint32_t* offset) {
 
-    const u32 start = arena->used_bytes;
-    const u32 free_bytes = arena->capacity_bytes - start;
+    const uint32_t start = arena->used_bytes;
+    const uint32_t free_bytes = arena->capacity_bytes - start;
     char text[TEXT_MAX];
 
     if (!mymem_room_for(start, arena->capacity_bytes, length)) {
@@ -998,7 +1000,7 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
                     (unsigned long)free_bytes);
     }
 
-    if (!commit_to(arena, start + (u32)length)) {
+    if (!commit_to(arena, start + (uint32_t)length)) {
         fclose(file);
         return fail(0,
                     "Out of memory: cannot commit %s for '%s'",
@@ -1008,8 +1010,8 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
 
     // Claim the bytes before reading into them, so that any failure below
     // is undone by one discard().
-    mark_used(arena->data + start, (u32)length);
-    arena->used_bytes = start + (u32)length;
+    mark_used(arena->data + start, (uint32_t)length);
+    arena->used_bytes = start + (uint32_t)length;
 
     errno = 0;
     if (fread(arena->data + start, 1, (size_t)length, file) != (size_t)length) {
@@ -1047,7 +1049,7 @@ MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
     assert(filename != NULL);
 
     FILE* file = NULL;
-    u64 length = 0;
+    uint64_t length = 0;
     const MyResult r = open_arena_file(filename, &file, &length);
     if (!r.success) {
         return r; // arena unchanged
@@ -1090,13 +1092,13 @@ MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
 }
 
 MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
-                                 u32* offset) {
+                                 uint32_t* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
 
     FILE* file = NULL;
-    u64 length = 0;
+    uint64_t length = 0;
     const MyResult r = open_arena_file(filename, &file, &length);
     if (!r.success) {
         return r;
@@ -1105,7 +1107,7 @@ MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
 }
 
 MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                     u32* offset) {
+                                     uint32_t* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1121,8 +1123,8 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     // size up front (ftell cannot report sizes over 2 GiB on Windows). The
     // arena never grows: once it is full, any byte left in the file is an
     // error.
-    const u32 start = arena->used_bytes;
-    u32 pos = start;
+    const uint32_t start = arena->used_bytes;
+    uint32_t pos = start;
     for (;;) {
         if (pos == arena->capacity_bytes) {
             if (fgetc(file) != EOF) {
@@ -1136,7 +1138,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
             }
             break;
         }
-        u32 chunk = arena->capacity_bytes - pos;
+        uint32_t chunk = arena->capacity_bytes - pos;
         if (chunk > MYMEM_COMMIT_STEP) {
             chunk = MYMEM_COMMIT_STEP;
         }
@@ -1153,8 +1155,8 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
         const size_t got = fread(arena->data + pos, 1, chunk, file);
         const int err = errno;
         // Give back what fread did not fill (it never held data: no fill).
-        release(arena, pos + (u32)got);
-        pos += (u32)got;
+        release(arena, pos + (uint32_t)got);
+        pos += (uint32_t)got;
         if (ferror(file)) {
             discard(arena, start);
             fclose(file);
@@ -1183,7 +1185,7 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
 // its own, for "pull the whole file into the arena".
 MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
                                const char* MYMEM_RESTRICT filename,
-                               u32* MYMEM_RESTRICT offset) {
+                               uint32_t* MYMEM_RESTRICT offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1209,9 +1211,9 @@ MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
         fclose(file);
         return fail(err, "Failed to seek in '%s'", filename);
     }
-    const u64 length = (u64)end;
+    const uint64_t length = (uint64_t)end;
 
-    const u32 start = arena->used_bytes;
+    const uint32_t start = arena->used_bytes;
     if (!mymem_room_for(start, arena->capacity_bytes, length)) {
         char text[TEXT_MAX];
         fclose(file);
@@ -1221,13 +1223,13 @@ MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
                     bytes_text(length, text),
                     (unsigned long)(arena->capacity_bytes - start));
     }
-    if (!commit_to(arena, start + (u32)length)) {
+    if (!commit_to(arena, start + (uint32_t)length)) {
         char text[TEXT_MAX];
         fclose(file);
         return fail(0, "Out of memory reading '%s'", bytes_text(length, text));
     }
-    mark_used(arena->data + start, (u32)length);
-    arena->used_bytes = start + (u32)length;
+    mark_used(arena->data + start, (uint32_t)length);
+    arena->used_bytes = start + (uint32_t)length;
 
     errno = 0;
     if (length != 0 &&

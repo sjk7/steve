@@ -6,8 +6,9 @@
 // and loads with mymem_arena_save and mymem_arena_load. A MyStrBuilder
 // accumulates pieces and makes one string at the end.
 //
-// All types are opaque. Strings are addressed by offset (a u32) in anything
-// that is saved; a MyStr* is only ever obtained from the arena being used.
+// All types are opaque. Strings are addressed by offset (a uint32_t) in
+// anything that is saved; a MyStr* is only ever obtained from the arena being
+// used.
 #include "mymem.h"
 #include <stdlib.h> /* _byteswap_* on MSVC */
 #include <string.h>
@@ -43,10 +44,10 @@ typedef struct MyStrBuilder MyStrBuilder;
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 struct MyStr {
-    u32 len;
-    u32 hash;     // 0 until computed; a real hash is never 0
-    u32 arena;    // mymem_arena_id of the arena holding it
-    char bytes[]; // len bytes, then a NUL
+    uint32_t len;
+    uint32_t hash;  // 0 until computed; a real hash is never 0
+    uint32_t arena; // mymem_arena_id of the arena holding it
+    char bytes[];   // len bytes, then a NUL
 };
 #if defined(_MSC_VER) && defined(__cplusplus)
 #pragma warning(pop)
@@ -67,15 +68,15 @@ static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
     uchar* d = (uchar*)dst;
     const uchar* s = (const uchar*)src;
     if (n >= 8 && n <= 16) {
-        u64 a = 0;
-        u64 b = 0;
+        uint64_t a = 0;
+        uint64_t b = 0;
         memcpy(&a, s, 8);
         memcpy(&b, s + n - 8, 8);
         memcpy(d, &a, 8);
         memcpy(d + n - 8, &b, 8);
     } else if (n >= 4 && n < 8) {
-        u32 a = 0;
-        u32 b = 0;
+        uint32_t a = 0;
+        uint32_t b = 0;
         memcpy(&a, s, 4);
         memcpy(&b, s + n - 4, 4);
         memcpy(d, &a, 4);
@@ -84,7 +85,7 @@ static inline void mystr_copy_small(void* dst, const void* src, size_t n) {
         // 17 to 64 bytes: 16-byte chunks from the front and the back, which
         // overlap in the middle, so every byte is copied with no loop and
         // no call. 64 bytes is a typical identifier or path segment.
-        u64 w[8];
+        uint64_t w[8];
         memcpy(w, s, 16);
         memcpy(w + 2, s + n - 16, 16);
         if (n > 32) {
@@ -128,12 +129,12 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
 // with a leading '-' if negative; the double as "%f" (six decimals).
 // NULL (see mymem_last_error) if it does not fit.
 //   MyStr* id = mystr_from_i64(arena, -42);       // "-42"
-MyStr* mystr_from_i64(MyArena* arena, i64 v);
-MyStr* mystr_from_u64(MyArena* arena, u64 v);
+MyStr* mystr_from_i64(MyArena* arena, int64_t v);
+MyStr* mystr_from_u64(MyArena* arena, uint64_t v);
 MyStr* mystr_from_float(MyArena* arena, double v);
 // 32-bit forms: the same text, computed in 32-bit arithmetic.
-MyStr* mystr_from_i32(MyArena* arena, i32 v);
-MyStr* mystr_from_u32(MyArena* arena, u32 v);
+MyStr* mystr_from_i32(MyArena* arena, int32_t v);
+MyStr* mystr_from_u32(MyArena* arena, uint32_t v);
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
@@ -145,7 +146,7 @@ MyStr* mystr_from_u32(MyArena* arena, u32 v);
 static inline const char* mystr_cstr(const MyStr* s) { return s->bytes; }
 
 // The number of bytes before the NUL. Inline, as mystr_cstr is.
-static inline u32 mystr_len(const MyStr* s) { return s->len; }
+static inline uint32_t mystr_len(const MyStr* s) { return s->len; }
 
 // A borrowed view of `s`, without copying. The view itself costs
 // sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.
@@ -158,7 +159,7 @@ MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 // memcmp, whose call is then a small part of the work. Internal.
 #if defined(_MSC_VER) && !defined(__clang__)
 #define MYSTR_BSWAP64(x) _byteswap_uint64(x)
-#define MYSTR_BSWAP32(x) ((u32)_byteswap_ulong(x))
+#define MYSTR_BSWAP32(x) ((uint32_t)_byteswap_ulong(x))
 #define MYSTR_LITTLE_ENDIAN 1
 #elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define MYSTR_BSWAP64(x) __builtin_bswap64(x)
@@ -169,7 +170,7 @@ MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
 
     if (n >= 8 && n <= 16) {
-        u64 a0 = 0, b0 = 0, a1 = 0, b1 = 0;
+        uint64_t a0 = 0, b0 = 0, a1 = 0, b1 = 0;
         memcpy(&a0, a, 8);
         memcpy(&b0, b, 8);
         memcpy(&a1, a + n - 8, 8);
@@ -177,7 +178,7 @@ static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
         return ((a0 ^ b0) | (a1 ^ b1)) == 0;
     }
     if (n >= 4 && n < 8) {
-        u32 a0 = 0, b0 = 0, a1 = 0, b1 = 0;
+        uint32_t a0 = 0, b0 = 0, a1 = 0, b1 = 0;
         memcpy(&a0, a, 4);
         memcpy(&b0, b, 4);
         memcpy(&a1, a + n - 4, 4);
@@ -187,7 +188,7 @@ static inline int mystr_bytes_equal(const char* a, const char* b, size_t n) {
     if (n > 16) {
         // Unequal strings mostly differ early: settle those on the first
         // word, and call memcmp only for the ones that may be equal.
-        u64 a0 = 0, b0 = 0;
+        uint64_t a0 = 0, b0 = 0;
         memcpy(&a0, a, 8);
         memcpy(&b0, b, 8);
         return a0 == b0 && memcmp(a + 8, b + 8, n - 8) == 0;
@@ -205,7 +206,7 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
 
 #ifdef MYSTR_LITTLE_ENDIAN
     if (n >= 8 && n <= 16) {
-        u64 x = 0, y = 0;
+        uint64_t x = 0, y = 0;
         memcpy(&x, a, 8);
         memcpy(&y, b, 8);
         if (x == y) {
@@ -218,7 +219,7 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
         return (x > y) - (x < y);
     }
     if (n >= 4 && n < 8) {
-        u32 x = 0, y = 0;
+        uint32_t x = 0, y = 0;
         memcpy(&x, a, 4);
         memcpy(&y, b, 4);
         if (x == y) {
@@ -230,7 +231,7 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
         return (x > y) - (x < y);
     }
     if (n > 16) {
-        u64 x = 0, y = 0;
+        uint64_t x = 0, y = 0;
         memcpy(&x, a, 8);
         memcpy(&y, b, 8);
         if (x != y) { // decided in the first word, as most are
@@ -295,24 +296,24 @@ static inline int mystr_cmp(const MyStr* a, const MyStr* b) {
 int mystr_cmp_qsort(const void* a, const void* b);
 
 // Computes and stores the hash. Call mystr_hash, not this.
-u64 mystr_hash_compute(const MyStr* s);
+uint64_t mystr_hash_compute(const MyStr* s);
 
 // The string's hash, computed once and stored in it. The stored case is a
 // load, inline, so a repeat hash is not a call.
-static inline u64 mystr_hash(const MyStr* s) {
+static inline uint64_t mystr_hash(const MyStr* s) {
 
-    return s->hash != 0 ? (u64)s->hash : mystr_hash_compute(s);
+    return s->hash != 0 ? (uint64_t)s->hash : mystr_hash_compute(s);
 }
 
-// Where `s` starts in `arena`: the u32 to save if a position is needed later.
-// Fails, with a message, if `s` is not in `arena` (a pointer from another
-// arena, or one that has been popped).
+// Where `s` starts in `arena`: the uint32_t to save if a position is needed
+// later. Fails, with a message, if `s` is not in `arena` (a pointer from
+// another arena, or one that has been popped).
 MyResult mystr_offset_of(const MyArena* arena, const MyStr* s);
 
 // The string at `offset` in `arena`, or NULL (see mymem_last_error) if no
 // string starts there. Use this after mymem_arena_load, where the address
 // has changed but the offsets have not.
-const MyStr* mystr_at(const MyArena* arena, u32 offset);
+const MyStr* mystr_at(const MyArena* arena, uint32_t offset);
 
 // --- Interning ---------------------------------------------------------------
 //
@@ -408,7 +409,7 @@ MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 
 // A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
 MyResult mystr_builder_add_int(MyStrBuilder* b, long long v);
-MyResult mystr_builder_add_uint(MyStrBuilder* b, u64 v);
+MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set

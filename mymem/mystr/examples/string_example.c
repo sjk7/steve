@@ -99,7 +99,7 @@ static void intern(MyArena* arena) {
 static void save_and_load(MyArena* arena) {
 
     MyStr* s = mystr_new(arena, "persisted");
-    const u32 offset = (u32)mystr_offset_of(arena, s).value;
+    const uint32_t offset = (uint32_t)mystr_offset_of(arena, s).value;
 
     mymem_arena_save(arena, FILE_NAME);
 

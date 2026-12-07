@@ -25,20 +25,20 @@ static int in_arena(const MyArena* arena, const MyStr* s) {
     // string", not read as a MyStr.
     const uintptr_t base = (uintptr_t)mymem_arena_get_data(arena);
     const uintptr_t at = (uintptr_t)s;
-    const u32 used = mymem_arena_get_used(arena);
+    const uint32_t used = mymem_arena_get_used(arena);
     if (s == NULL || at < base || at - base >= used) {
         return 0;
     }
-    const u32 off = (u32)(at - base);
+    const uint32_t off = (uint32_t)(at - base);
     // Header, bytes and the NUL must all be used bytes of this arena.
     if (off + sizeof(MyStr) + 1 > used) {
         return 0;
     }
     // Address each byte through `at`, not through `s`: `s` names a MyStr but
     // may be misaligned, and even &s->len would be member access through it.
-    u32 len = 0;
+    uint32_t len = 0;
     memcpy(&len, (const void*)at, sizeof len);
-    if (len > used - off - (u32)sizeof(MyStr) - 1) {
+    if (len > used - off - (uint32_t)sizeof(MyStr) - 1) {
         return 0;
     }
     const uintptr_t nul_at = at + sizeof(MyStr) + len;
@@ -52,14 +52,14 @@ static int in_arena(const MyArena* arena, const MyStr* s) {
 // calls finish.
 static MyStr* alloc(MyArena* arena, size_t n) {
 
-    if ((u64)n > (u64)MYMEM_MAX_SIZE - sizeof(MyStr) - 1) {
+    if ((uint64_t)n > (uint64_t)MYMEM_MAX_SIZE - sizeof(MyStr) - 1) {
         return NULL;
     }
     return (MyStr*)mymem_arena_push(
-        arena, sizeof(MyStr) + n + 1, 1, (u32)MYMEM_ALIGNOF(MyStr));
+        arena, sizeof(MyStr) + n + 1, 1, (uint32_t)MYMEM_ALIGNOF(MyStr));
 }
 
-static MyStr* finish(MyArena* arena, MyStr* s, u32 n) {
+static MyStr* finish(MyArena* arena, MyStr* s, uint32_t n) {
 
     s->len = n;
     s->hash = 0;
@@ -111,7 +111,7 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     // wherever its NUL fell) and the room is committed; otherwise the real
     // push pads and commits. `need <` room, not <=, keeps the exact fit, which
     // needs a commit for whatever follows, on the slow path too.
-    const u32 at = arena->used_bytes;
+    const uint32_t at = arena->used_bytes;
     MyStr* out = NULL;
     const int fast = (at & 3u) == 0 &&
                      need < (size_t)(arena->committed_bytes - at);
@@ -122,7 +122,7 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
 #endif
     } else {
         out = (MyStr*)mymem_arena_push(
-            arena, need, 1, (u32)MYMEM_ALIGNOF(MyStr));
+            arena, need, 1, (uint32_t)MYMEM_ALIGNOF(MyStr));
         if (out == NULL) {
             return NULL; // the push set the message
         }
@@ -133,11 +133,11 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     // Written last, the 0 just stored in hash is still known.
     mystr_copy_small(out->bytes, s, len);
     out->bytes[len] = '\0';
-    out->len = (u32)len;
+    out->len = (uint32_t)len;
     out->hash = 0;
     out->arena = arena->id;
     if (fast) {
-        arena->used_bytes = at + (u32)need;
+        arena->used_bytes = at + (uint32_t)need;
     }
     return out;
 }
@@ -298,7 +298,7 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
                 v = va_arg(*ap, int);
                 break;
             }
-            u64 mag = (unsigned long long)v;
+            uint64_t mag = (unsigned long long)v;
             if (v < 0) {
                 sign = '-';
                 mag = 0ull - mag;
@@ -315,7 +315,7 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
         case 'u':
         case 'x':
         case 'X': {
-            u64 v = 0;
+            uint64_t v = 0;
             switch (len) {
             case LEN_CHAR:
                 v = (uchar)va_arg(*ap, unsigned);
@@ -342,7 +342,7 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
                 v = va_arg(*ap, unsigned);
                 break;
             }
-            const u32 base = conv == 'u' ? 10u : 16u;
+            const uint32_t base = conv == 'u' ? 10u : 16u;
             const char* const set = conv == 'X' ? "0123456789ABCDEF"
                                                 : "0123456789abcdef";
             char* d = digits + sizeof digits;
@@ -432,7 +432,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
             return new_exact(arena, text, (size_t)n);
         }
     }
-    const u32 mark = mymem_arena_get_used(arena);
+    const uint32_t mark = mymem_arena_get_used(arena);
     MyStr* quick = alloc(arena, MYSTR_FMT_STACK);
     if (quick == NULL) {
         va_end(args);
@@ -454,13 +454,15 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         // The string's start is the mark plus whatever padding push added to
         // reach the header alignment, so derive it from the pointer alloc
         // returned rather than recomputing push's arithmetic here.
-        const u32 start = (u32)((uintptr_t)quick -
-                                (uintptr_t)mymem_arena_get_data(arena));
-        const u32 keep = (u32)((sizeof(MyStr) + (size_t)short_len + 1 + 3) &
-                               ~(size_t)3);
+        const uint32_t start = (uint32_t)((uintptr_t)quick -
+                                          (uintptr_t)mymem_arena_get_data(
+                                              arena));
+        const uint32_t keep = (uint32_t)((sizeof(MyStr) + (size_t)short_len +
+                                          1 + 3) &
+                                         ~(size_t)3);
         mymem_arena_pop_to(arena, (size_t)start + keep);
         (void)mark;
-        finish(arena, quick, (u32)short_len);
+        finish(arena, quick, (uint32_t)short_len);
         va_end(args);
         return quick;
     }
@@ -483,7 +485,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     MyStr* out = alloc(arena, (size_t)len);
     if (out != NULL) {
         vsnprintf(out->bytes, (size_t)len + 1, fmt, args);
-        finish(arena, out, (u32)len);
+        finish(arena, out, (uint32_t)len);
     }
     va_end(args);
     return out;
@@ -502,11 +504,11 @@ static const char two_digits[201] =
     "99";
 
 // Writes the digits ending just before `end` and returns where they start.
-static char* digits_before(char* end, u64 mag, int neg) {
+static char* digits_before(char* end, uint64_t mag, int neg) {
 
     char* d = end;
     while (mag >= 100u) {
-        const u32 pair = (u32)(mag % 100u) * 2u;
+        const uint32_t pair = (uint32_t)(mag % 100u) * 2u;
         mag /= 100u;
         d -= 2;
         d[0] = two_digits[pair];
@@ -525,7 +527,7 @@ static char* digits_before(char* end, u64 mag, int neg) {
     return d;
 }
 
-static MyStr* from_magnitude(MyArena* arena, u64 mag, int neg) {
+static MyStr* from_magnitude(MyArena* arena, uint64_t mag, int neg) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -536,13 +538,13 @@ static MyStr* from_magnitude(MyArena* arena, u64 mag, int neg) {
 // The same, in 32-bit arithmetic: a 32-bit divide by a constant is a
 // cheaper multiply than a 64-bit one on 32-bit targets, and no dearer on
 // 64-bit ones.
-static MyStr* from_magnitude32(MyArena* arena, u32 mag, int neg) {
+static MyStr* from_magnitude32(MyArena* arena, uint32_t mag, int neg) {
 
     char digits[16];
     char* const end = digits + sizeof digits;
     char* d = end;
     while (mag >= 100u) {
-        const u32 pair = (mag % 100u) * 2u;
+        const uint32_t pair = (mag % 100u) * 2u;
         mag /= 100u;
         d -= 2;
         d[0] = two_digits[pair];
@@ -561,26 +563,26 @@ static MyStr* from_magnitude32(MyArena* arena, u32 mag, int neg) {
     return new_exact(arena, d, (size_t)(end - d));
 }
 
-MyStr* mystr_from_i32(MyArena* arena, i32 v) {
+MyStr* mystr_from_i32(MyArena* arena, int32_t v) {
 
-    const u32 mag = (u32)v;
+    const uint32_t mag = (uint32_t)v;
     return v < 0 ? from_magnitude32(arena, 0u - mag, 1)
                  : from_magnitude32(arena, mag, 0);
 }
 
-MyStr* mystr_from_u32(MyArena* arena, u32 v) {
+MyStr* mystr_from_u32(MyArena* arena, uint32_t v) {
 
-    return from_magnitude32(arena, (u32)v, 0);
+    return from_magnitude32(arena, (uint32_t)v, 0);
 }
 
-MyStr* mystr_from_i64(MyArena* arena, i64 v) {
+MyStr* mystr_from_i64(MyArena* arena, int64_t v) {
 
-    const u64 mag = (unsigned long long)v;
+    const uint64_t mag = (unsigned long long)v;
     return v < 0 ? from_magnitude(arena, 0ull - mag, 1)
                  : from_magnitude(arena, mag, 0);
 }
 
-MyStr* mystr_from_u64(MyArena* arena, u64 v) {
+MyStr* mystr_from_u64(MyArena* arena, uint64_t v) {
 
     return from_magnitude(arena, v, 0);
 }
@@ -617,66 +619,66 @@ int mystr_cmp_qsort(const void* a, const void* b) {
 #include <intrin.h>
 #endif
 
-static u64 mum(u64 a, u64 b) {
+static uint64_t mum(uint64_t a, uint64_t b) {
 
 #if defined(__SIZEOF_INT128__)
     const unsigned __int128 r = (unsigned __int128)a * b;
-    return (u64)r ^ (u64)(r >> 64);
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
 #elif defined(_MSC_VER) && defined(_M_X64)
-    u64 hi = 0;
-    const u64 lo = _umul128(a, b, &hi);
+    uint64_t hi = 0;
+    const uint64_t lo = _umul128(a, b, &hi);
     return lo ^ hi;
 #elif defined(_MSC_VER) && defined(_M_ARM64)
     return (a * b) ^ __umulh(a, b);
 #else
     // 32x32 pieces, for compilers with no 128-bit product.
-    const u64 al = a & 0xFFFFFFFFu, ah = a >> 32;
-    const u64 bl = b & 0xFFFFFFFFu, bh = b >> 32;
-    const u64 ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
-    const u64 mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
-    const u64 lo = (ll & 0xFFFFFFFFu) | (mid << 32);
-    const u64 hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+    const uint64_t al = a & 0xFFFFFFFFu, ah = a >> 32;
+    const uint64_t bl = b & 0xFFFFFFFFu, bh = b >> 32;
+    const uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
+    const uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
+    const uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
     return lo ^ hi;
 #endif
 }
 
-static u64 read64(const uchar* p) {
+static uint64_t read64(const uchar* p) {
 
-    u64 v = 0;
+    uint64_t v = 0;
     memcpy(&v, p, 8); // alignment-safe; one load
     return v;
 }
 
-static u64 read32(const uchar* p) {
+static uint64_t read32(const uchar* p) {
 
-    u32 v = 0;
+    uint32_t v = 0;
     memcpy(&v, p, 4);
     return v;
 }
 
-static const u64 hash_k0 = 0xa0761d6478bd642full;
-static const u64 hash_k1 = 0xe7037ed1a0b428dbull;
-static const u64 hash_k2 = 0x8ebc6af09c88c6e3ull;
-static const u64 hash_k3 = 0x589965cc75374cc3ull;
+static const uint64_t hash_k0 = 0xa0761d6478bd642full;
+static const uint64_t hash_k1 = 0xe7037ed1a0b428dbull;
+static const uint64_t hash_k2 = 0x8ebc6af09c88c6e3ull;
+static const uint64_t hash_k3 = 0x589965cc75374cc3ull;
 
 // 0 means "not computed yet", so a real 0 becomes 1. Only that one value
 // moves: forcing bit 0 on every hash (h | 1) made every intern bucket odd,
 // half the table unreachable as a home slot, and probes twice as long.
-static u32 hash_fold(u64 h) {
+static uint32_t hash_fold(uint64_t h) {
 
-    const u32 folded = (u32)(h ^ (h >> 32));
+    const uint32_t folded = (uint32_t)(h ^ (h >> 32));
     return folded != 0 ? folded : 1u;
 }
 
 // More than 16 bytes: out of line, so the short path below stays small
 // enough to inline where a string is made and hashed straight away.
-static u32 hash_long(const uchar* p, u32 n) {
+static uint32_t hash_long(const uchar* p, uint32_t n) {
 
-    u64 seed = hash_k0;
-    u32 i = n;
+    uint64_t seed = hash_k0;
+    uint32_t i = n;
     if (i > 48) {
-        u64 s1 = seed;
-        u64 s2 = seed;
+        uint64_t s1 = seed;
+        uint64_t s2 = seed;
         do {
             seed = mum(read64(p) ^ hash_k1, read64(p + 8) ^ seed);
             s1 = mum(read64(p + 16) ^ hash_k2, read64(p + 24) ^ s1);
@@ -691,12 +693,12 @@ static u32 hash_long(const uchar* p, u32 n) {
         i -= 16;
         p += 16;
     }
-    const u64 a = read64(p + i - 16);
-    const u64 b = read64(p + i - 8);
+    const uint64_t a = read64(p + i - 16);
+    const uint64_t b = read64(p + i - 8);
     return hash_fold(mum(hash_k1 ^ n, mum(a ^ hash_k1, b ^ seed)));
 }
 
-static inline u32 hash_of(const char* text, u32 n) {
+static inline uint32_t hash_of(const char* text, uint32_t n) {
 
     const uchar* p = (const uchar*)text;
     if (n > 16) {
@@ -706,8 +708,8 @@ static inline u32 hash_of(const char* text, u32 n) {
     // bytes (or 4, or the end bytes), overlapping when shorter, then a single
     // multiply with the length folded in. One mum, not wyhash's two: the
     // second only re-mixed what this one already spread.
-    u64 a = 0;
-    u64 b = 0;
+    uint64_t a = 0;
+    uint64_t b = 0;
     if (n >= 8) {
         a = read64(p);
         b = read64(p + n - 8);
@@ -715,12 +717,13 @@ static inline u32 hash_of(const char* text, u32 n) {
         a = read32(p);
         b = read32(p + n - 4);
     } else if (n > 0) {
-        a = ((u64)p[0] << 16) | ((u64)p[n >> 1] << 8) | p[n - 1];
+        a = ((uint64_t)p[0] << 16) | ((uint64_t)p[n >> 1] << 8) | p[n - 1];
     }
-    return hash_fold(mum(a ^ hash_k1 ^ ((u64)n << 56), b ^ hash_k2 ^ hash_k0));
+    return hash_fold(
+        mum(a ^ hash_k1 ^ ((uint64_t)n << 56), b ^ hash_k2 ^ hash_k0));
 }
 
-u64 mystr_hash_compute(const MyStr* s) {
+uint64_t mystr_hash_compute(const MyStr* s) {
 
     // A MyStr is exposed as const, but its hash is a cache: fill it in once.
     MyStr* m = (MyStr*)s;
@@ -737,7 +740,7 @@ MyResult mystr_offset_of(const MyArena* arena, const MyStr* s) {
     return mymem_arena_offset_of(arena, s);
 }
 
-const MyStr* mystr_at(const MyArena* arena, u32 offset) {
+const MyStr* mystr_at(const MyArena* arena, uint32_t offset) {
 
     const void* p = mymem_arena_at(arena, offset);
     if (p == NULL) {
@@ -774,16 +777,16 @@ const MyStr* mystr_at(const MyArena* arena, u32 offset) {
 // whatever the arena now holds, so a cleared arena interns again correctly.
 
 typedef struct MyStrSlot {
-    u32 offset; // of a MyStr; 0 marks an empty slot (no string is at 0:
-                // the state is pushed before any interned string)
-    u32 hash;   // that string's hash_of, never 0
+    uint32_t offset; // of a MyStr; 0 marks an empty slot (no string is at 0:
+                     // the state is pushed before any interned string)
+    uint32_t hash;   // that string's hash_of, never 0
 } MyStrSlot;
 
 typedef struct MyStrTable {
-    u32 magic; // MYSTR_TABLE_MAGIC
-    u32 slots; // a power of two
-    u32 count;
-    u32 reserved;
+    uint32_t magic; // MYSTR_TABLE_MAGIC
+    uint32_t slots; // a power of two
+    uint32_t count;
+    uint32_t reserved;
     MyStrSlot entries[];
 } MyStrTable;
 
@@ -801,22 +804,22 @@ typedef struct MyStrTable {
 #define INTERN_PAGE 32u
 
 typedef struct MyInternEntry {
-    u32 arena_id;
-    u32 offset; // where the state was pushed in that arena
+    uint32_t arena_id;
+    uint32_t offset; // where the state was pushed in that arena
 } MyInternEntry;
 
 typedef struct MyInternPage {
     MyInternEntry entries[INTERN_PAGE];
-    u32 used;
+    uint32_t used;
     struct MyInternPage* next;
 } MyInternPage;
 
 static MYMEM_THREAD_LOCAL MyInternPage* intern_pages;
 
-static MyInternEntry* find_entry(u32 id) {
+static MyInternEntry* find_entry(uint32_t id) {
 
     for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
-        for (u32 i = 0; i < p->used; ++i) {
+        for (uint32_t i = 0; i < p->used; ++i) {
             if (p->entries[i].arena_id == id) {
                 return &p->entries[i];
             }
@@ -825,7 +828,7 @@ static MyInternEntry* find_entry(u32 id) {
     return NULL;
 }
 
-static MyInternEntry* new_entry(u32 id) {
+static MyInternEntry* new_entry(uint32_t id) {
 
     if (intern_pages == NULL || intern_pages->used == INTERN_PAGE) {
         MyInternPage* page = (MyInternPage*)malloc(sizeof(MyInternPage));
@@ -845,10 +848,10 @@ static MyInternEntry* new_entry(u32 id) {
 // The state at `offset`, if one is really there: inside the used bytes, with
 // its magic, and naming its own offset. Checked in every build, not asserted:
 // ids wrap after 65536 arenas a thread, so an entry can outlive its arena.
-static MyInternState* state_at(MyArena* arena, u32 offset) {
+static MyInternState* state_at(MyArena* arena, uint32_t offset) {
 
-    if ((u64)offset + sizeof(MyInternState) > arena->used_bytes ||
-        offset % (u32)MYMEM_ALIGNOF(MyInternState) != 0) {
+    if ((uint64_t)offset + sizeof(MyInternState) > arena->used_bytes ||
+        offset % (uint32_t)MYMEM_ALIGNOF(MyInternState) != 0) {
         return NULL;
     }
     MyInternState* state = (MyInternState*)(void*)(arena->data + offset);
@@ -861,29 +864,29 @@ static MyInternState* state_at(MyArena* arena, u32 offset) {
 // A table loaded from a file is trusted only after every slot is shown to
 // name a whole string inside the arena. Run once, when a loaded state is
 // adopted; tables this process built are right by construction.
-static int table_holds(MyArena* arena, u32 table_offset) {
+static int table_holds(MyArena* arena, uint32_t table_offset) {
 
-    const u32 used = arena->used_bytes;
+    const uint32_t used = arena->used_bytes;
     if (table_offset == 0) {
         return 1;
     }
-    if ((u64)table_offset + sizeof(MyStrTable) > used ||
-        table_offset % (u32)MYMEM_ALIGNOF(MyStrTable) != 0) {
+    if ((uint64_t)table_offset + sizeof(MyStrTable) > used ||
+        table_offset % (uint32_t)MYMEM_ALIGNOF(MyStrTable) != 0) {
         return 0;
     }
     const MyStrTable* t = (const MyStrTable*)(void*)(arena->data +
                                                      table_offset);
     if (t->magic != MYSTR_TABLE_MAGIC || t->slots < MYSTR_TABLE_MIN ||
         (t->slots & (t->slots - 1)) != 0 ||
-        (u64)table_offset + sizeof(MyStrTable) +
-                (u64)t->slots * sizeof(MyStrSlot) >
+        (uint64_t)table_offset + sizeof(MyStrTable) +
+                (uint64_t)t->slots * sizeof(MyStrSlot) >
             used) {
         return 0;
     }
-    for (u32 i = 0; i < t->slots; ++i) {
-        const u32 off = t->entries[i].offset;
+    for (uint32_t i = 0; i < t->slots; ++i) {
+        const uint32_t off = t->entries[i].offset;
         if (off != 0 &&
-            (off % (u32)MYMEM_ALIGNOF(MyStr) != 0 ||
+            (off % (uint32_t)MYMEM_ALIGNOF(MyStr) != 0 ||
              !in_arena(arena, (const MyStr*)(void*)(arena->data + off)))) {
             return 0;
         }
@@ -898,7 +901,7 @@ static int table_holds(MyArena* arena, u32 table_offset) {
 static MyInternState* adopt_state(MyArena* arena) {
 
     for (MyInternPage* p = intern_pages; p != NULL; p = p->next) {
-        for (u32 i = 0; i < p->used; ++i) {
+        for (uint32_t i = 0; i < p->used; ++i) {
             MyInternState* state = state_at(arena, p->entries[i].offset);
             if (state != NULL) {
                 if (!table_holds(arena, state->table_offset)) {
@@ -934,13 +937,16 @@ static MyInternState* intern_state(MyArena* arena) {
     }
     if (state == NULL) {
         state = (MyInternState*)mymem_arena_push_zero(
-            arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
+            arena,
+            sizeof(MyInternState),
+            1,
+            (uint32_t)MYMEM_ALIGNOF(MyInternState));
         if (state == NULL) {
             arena->intern_high = 0; // nothing to trust: start over next time
             return NULL;
         }
         state->magic = MYSTR_INTERN_MAGIC;
-        state->offset = (u32)((uchar*)state - arena->data);
+        state->offset = (uint32_t)((uchar*)state - arena->data);
     }
     if (state->arena != arena->id || arena->intern_high == 0 ||
         arena->intern_offset != state->offset) {
@@ -959,13 +965,13 @@ static MyInternState* intern_state(MyArena* arena) {
     return state;
 }
 
-static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
+static MyStrTable* new_str_table(MyArena* arena, uint32_t slots) {
 
     MyStrTable* t = (MyStrTable*)mymem_arena_push_zero(
         arena,
         sizeof(MyStrTable) + (size_t)slots * sizeof(MyStrSlot),
         1,
-        (u32)MYMEM_ALIGNOF(MyStrTable));
+        (uint32_t)MYMEM_ALIGNOF(MyStrTable));
     if (t != NULL) {
         t->magic = MYSTR_TABLE_MAGIC;
         t->slots = slots;
@@ -973,10 +979,10 @@ static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
     return t;
 }
 
-static void table_put(MyStrTable* t, u32 offset, u32 hash) {
+static void table_put(MyStrTable* t, uint32_t offset, uint32_t hash) {
 
-    const u32 mask = t->slots - 1;
-    u32 i = hash & mask;
+    const uint32_t mask = t->slots - 1;
+    uint32_t i = hash & mask;
     while (t->entries[i].offset != 0) {
         i = (i + 1) & mask;
     }
@@ -987,25 +993,26 @@ static void table_put(MyStrTable* t, u32 offset, u32 hash) {
 
 static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
 
-    if ((u64)len > (u64)MYMEM_MAX_SIZE) {
+    if ((uint64_t)len > (uint64_t)MYMEM_MAX_SIZE) {
         return mystr_new_exact(arena, s, len); // fails with its message
     }
     MyInternState* state = intern_state(arena);
     if (state == NULL) {
         return NULL;
     }
-    const u32 h = hash_of(s, (u32)len);
+    const uint32_t h = hash_of(s, (uint32_t)len);
     MyStrTable* t = state->table_offset != 0
                         ? (MyStrTable*)(void*)(arena->data +
                                                state->table_offset)
                         : NULL;
     if (t != NULL) {
-        const u32 mask = t->slots - 1;
-        for (u32 i = h & mask; t->entries[i].offset != 0; i = (i + 1) & mask) {
+        const uint32_t mask = t->slots - 1;
+        for (uint32_t i = h & mask; t->entries[i].offset != 0;
+             i = (i + 1) & mask) {
             if (t->entries[i].hash == h) {
                 MyStr* there = (MyStr*)(void*)(arena->data +
                                                t->entries[i].offset);
-                if (there->len == (u32)len &&
+                if (there->len == (uint32_t)len &&
                     mystr_bytes_equal(there->bytes, s, len)) {
                     return there;
                 }
@@ -1025,16 +1032,16 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
             return NULL;
         }
         if (t != NULL) {
-            for (u32 i = 0; i < t->slots; ++i) {
+            for (uint32_t i = 0; i < t->slots; ++i) {
                 if (t->entries[i].offset != 0) {
                     table_put(grown, t->entries[i].offset, t->entries[i].hash);
                 }
             }
         }
         t = grown;
-        state->table_offset = (u32)((uchar*)grown - arena->data);
+        state->table_offset = (uint32_t)((uchar*)grown - arena->data);
     }
-    table_put(t, (u32)((uchar*)made - arena->data), h);
+    table_put(t, (uint32_t)((uchar*)made - arena->data), h);
     arena->intern_high = arena->used_bytes;
     return made;
 }
@@ -1067,9 +1074,9 @@ MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
 #define BUILDER_FIRST_ROOM 256u
 
 // Offset of `p` in the arena: every pointer here is inside it.
-static u32 offset_in(MyArena* arena, const char* p) {
+static uint32_t offset_in(MyArena* arena, const char* p) {
 
-    return (u32)((const uchar*)p - arena->data); // a field read, no call
+    return (uint32_t)((const uchar*)p - arena->data); // a field read, no call
 }
 
 // Mark `b` failed with `r`: from now on every add takes the slow path (cur and
@@ -1086,7 +1093,7 @@ static MyResult builder_fail(MyStrBuilder* b, MyResult r) {
 // arena. Returns 0 if something else was pushed while the builder was open.
 static int give_back_room(MyStrBuilder* b) {
 
-    const u32 end = offset_in(b->arena, b->end);
+    const uint32_t end = offset_in(b->arena, b->end);
     if (b->arena->used_bytes != end) {
         return 0;
     }
@@ -1104,7 +1111,7 @@ static int give_back_room(MyStrBuilder* b) {
 static MyResult move_to_top(MyStrBuilder* b, size_t want, size_t need) {
 
     const size_t have = (size_t)(b->cur - b->str->bytes);
-    const u32 align = (u32)MYMEM_ALIGNOF(MyStr);
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
     uchar* p = (uchar*)mymem_arena_push(
         b->arena, sizeof(MyStr) + have + want, 1, align);
     if (p == NULL && want > need) {
@@ -1197,9 +1204,9 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
 
 MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena) {
 
-    const u32 align = (u32)MYMEM_ALIGNOF(MyStr);
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
     const size_t want = sizeof(MyStr) + BUILDER_FIRST_ROOM;
-    const u32 at = arena->used_bytes;
+    const uint32_t at = arena->used_bytes;
     uchar* p = NULL;
     if ((at & (align - 1)) == 0 &&
         want < (size_t)(arena->committed_bytes - at)) {
@@ -1209,7 +1216,7 @@ MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena) {
 #ifdef MYMEM_ASAN
         ASAN_UNPOISON_MEMORY_REGION(p, want);
 #endif
-        arena->used_bytes = at + (u32)want;
+        arena->used_bytes = at + (uint32_t)want;
     } else {
         p = (uchar*)mymem_arena_push(arena, want, 1, align);
     }
@@ -1257,13 +1264,13 @@ MyResult mystr_builder_add_int(MyStrBuilder* b, long long v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
-    const u64 mag = (unsigned long long)v;
+    const uint64_t mag = (unsigned long long)v;
     const char* d = v < 0 ? digits_before(end, 0ull - mag, 1)
                           : digits_before(end, mag, 0);
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-MyResult mystr_builder_add_uint(MyStrBuilder* b, u64 v) {
+MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1285,7 +1292,7 @@ MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
         return b->failed;
     }
     // Room for the n bytes and the NUL end() writes after them.
-    if ((u64)n >= (u64)MYMEM_MAX_SIZE) {
+    if ((uint64_t)n >= (uint64_t)MYMEM_MAX_SIZE) {
         char text[32];
         snprintf(text, sizeof text, "%llu", (unsigned long long)n);
         return builder_fail(
@@ -1371,7 +1378,7 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
     }
     MyArena* arena = b->arena;
     MyStr* out = b->str;
-    const u32 len = (u32)(b->cur - out->bytes);
+    const uint32_t len = (uint32_t)(b->cur - out->bytes);
     finish(arena, out, len); // writes the NUL at bytes[len]
     // Give back the room after the NUL, if nothing was pushed on top of it,
     // keeping up to 3 bytes of it so the top stays 4-aligned and the next
