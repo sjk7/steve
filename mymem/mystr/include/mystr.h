@@ -31,9 +31,14 @@ typedef struct MyStrBuilder MyStrBuilder;
 #if defined(_MSC_VER) && defined(__cplusplus)
 #pragma warning(push)
 #pragma warning(disable : 4200) /* nonstandard extension: zero-sized array */
-#elif defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
+#elif defined(__cplusplus) && defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wc99-extensions"
+#elif defined(__cplusplus) && defined(__GNUC__)
+// GCC has no -Wc99-extensions; flexible array members are what -Wpedantic
+// reports them under.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 struct MyStr {
     u32 len;
