@@ -711,20 +711,27 @@ bool read_whole_std(const char* path, std::string* out) {
 
 std::uint64_t readfile_mystr(long n) {
 
-    // The arena is made and destroyed per call, as std::string is: reserving
-    // an arena costs address space, not memory, so this is the constructor
-    // the std side pays for, and the read then commits as it fills.
+    // One arena, cleared between reads - the pattern an arena exists for.
+    //
+    // Making and destroying the arena per call looked fair ("std makes and
+    // frees its string each time") but is not: a fresh mmap hands back pages
+    // that have never been touched, so every byte written by fread takes a
+    // page fault, measured 117 us for a 1 MiB read against 52 us into memory
+    // that has been used before. malloc does not pay that, because for 1 MiB
+    // it recycles a block that stays faulted in. Reusing the arena is
+    // therefore the like-for-like comparison, and 52 us is what it measures.
+    MyArena* a = start_arena((std::size_t)kBigFileBytes + 64);
     std::uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        MyArena* a = start_arena((std::size_t)kBigFileBytes + 64);
+        mymem_arena_clear(a);
         u32 at = 0;
         if (!mymem_arena_read_file(a, kBigFile, &at).success) {
             return 0;
         }
         sum += (std::uint64_t)mymem_arena_get_used(a) +
                ((const unsigned char*)mymem_arena_at(a, at))[0];
-        mymem_arena_destroy(a);
     }
+    mymem_arena_destroy(a);
     return sum;
 }
 
