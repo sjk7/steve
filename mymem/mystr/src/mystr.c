@@ -1,0 +1,462 @@
+#include "mystr.h"
+#include "mystr_private.h"
+#include "mymem_private.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The string's bytes, checked: the pointer must have come from `arena` and
+// still be inside it. Pointer arithmetic inside an object is defined C, so
+// the check works even for a stale or foreign pointer (compare `at >= base`
+// and the bound before subtracting).
+static const char* bytes_of(const MyArena* arena, const MyStr* s) {
+
+    const uintptr_t base = (uintptr_t)mymem_arena_get_data(arena);
+    const uintptr_t at = (uintptr_t)s;
+    return at >= base && at < base + mymem_arena_get_used(arena) ? s->bytes
+                                                                 : NULL;
+}
+
+// A loaded arena holds copies of strings from the arena they were made in,
+// so their recorded id is the old one. The check that matters after a load
+// is that the pointer is inside this arena with room for the header and the
+// NUL; the recorded id catches a live pointer from a different arena.
+static int in_arena(const MyArena* arena, const MyStr* s) {
+
+    return s != NULL && bytes_of(arena, s) != NULL &&
+           (uintptr_t)(s->bytes + s->len) <=
+               (uintptr_t)mymem_arena_get_data(arena) +
+                   mymem_arena_get_used(arena);
+}
+
+// Room for the header, `n` bytes, and the NUL, aligned for the header.
+static MyStr* alloc(MyArena* arena, size_t n) {
+
+    if ((u64)n > (u64)MYMEM_MAX_SIZE - sizeof(MyStr) - 1) {
+        return NULL;
+    }
+    return (MyStr*)mymem_arena_push(
+        arena, sizeof(MyStr) + n + 1, 1, (u32)MYMEM_ALIGNOF(MyStr));
+}
+
+static MyStr* finish(MyArena* arena, MyStr* s, u32 n) {
+
+    s->len = n;
+    s->hash = 0;
+    s->arena = mymem_arena_id(arena);
+    s->bytes[n] = '\0';
+    return s;
+}
+
+// The string's length, if it starts within `n` bytes of `s` and has a NUL
+// within n.
+static size_t bounded_len(const char* s, size_t n) {
+
+    const char* nul = n != 0 ? (const char*)memchr(s, '\0', n) : NULL;
+    return nul != NULL ? (size_t)(nul - s) : n;
+}
+
+MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+
+    const size_t len = bounded_len(s, n);
+    MyStr* out = alloc(arena, len);
+    if (out == NULL) {
+        return NULL;
+    }
+    if (len != 0) {
+        memcpy(out->bytes, s, len);
+    }
+    return finish(arena, out, (u32)len);
+}
+
+MyStr* mystr_new(MyArena* arena, const char* s) {
+
+    return mystr_new_n(arena, s, strlen(s));
+}
+
+MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
+
+    // Measure on a copy of the arguments, then format into the arena.
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
+    va_list args;
+    va_start(args, fmt);
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
+    va_list measure;
+    va_copy(measure, args);
+    const int len = vsnprintf(NULL, 0, fmt, measure);
+    va_end(measure);
+    if (len < 0) {
+        va_end(args);
+        return NULL;
+    }
+    MyStr* out = alloc(arena, (size_t)len);
+    if (out != NULL) {
+        vsnprintf(out->bytes, (size_t)len + 1, fmt, args);
+        finish(arena, out, (u32)len);
+    }
+    va_end(args);
+    return out;
+}
+
+const char* mystr_cstr(const MyStr* s) { return s->bytes; }
+
+u32 mystr_len(const MyStr* s) { return s->len; }
+
+MySlice* mystr_slice(MyArena* arena, const MyStr* s) {
+
+    return mymem_slice_view(arena, s->bytes, s->len);
+}
+
+int mystr_eq(const MyStr* a, const MyStr* b) {
+
+    return a->len == b->len &&
+           (a->len == 0 || memcmp(a->bytes, b->bytes, a->len) == 0);
+}
+
+int mystr_cmp(const MyStr* a, const MyStr* b) {
+
+    const u32 n = a->len < b->len ? a->len : b->len;
+    const int c = n != 0 ? memcmp(a->bytes, b->bytes, n) : 0;
+    if (c != 0) {
+        return c;
+    }
+    return a->len < b->len ? -1 : (a->len > b->len ? 1 : 0);
+}
+
+// FNV-1a, 64-bit. Result 0 is mapped to 1, so 0 means "not computed yet".
+static u32 hash_of(const char* s, u32 n) {
+
+    u64 h = 0xcbf29ce484222325u;
+    for (u32 i = 0; i < n; ++i) {
+        h ^= (uchar)s[i];
+        h *= 0x100000001b3u;
+    }
+    return (u32)(h ^ (h >> 32)) | 1u;
+}
+
+u64 mystr_hash(const MyStr* s) {
+
+    // A MyStr is exposed as const, but its hash is a cache: fill it in once.
+    MyStr* m = (MyStr*)s;
+    if (m->hash == 0) {
+        m->hash = hash_of(m->bytes, m->len);
+    }
+    return m->hash;
+}
+
+MyResult mystr_offset_of(const MyArena* arena, const MyStr* s) {
+
+    if (!in_arena(arena, s)) {
+        // Pass a pointer that cannot be in the arena: the message says so.
+        return mymem_arena_offset_of(arena, (const void*)(uintptr_t)1);
+    }
+    return mymem_arena_offset_of(arena, s);
+}
+
+const MyStr* mystr_at(const MyArena* arena, u32 offset) {
+
+    const void* p = mymem_arena_at(arena, offset);
+    if (p == NULL) {
+        return NULL;
+    }
+    const MyStr* s = (const MyStr*)p;
+    return in_arena(arena, s) ? s : NULL;
+}
+
+// --- Interning ---------------------------------------------------------------
+//
+// One copy of each string per arena. The index is a table of offsets (no
+// pointers) in the arena, so it saves and loads with it.
+//
+// Finding the table later is the hard part: the arena has no free list. The
+// answer is to keep the table at the very top of the arena: every intern
+// call pushes its result, then a fresh table including it, so the last
+// thing used is always the table. When anything else has been pushed since,
+// the table is rebuilt from the strings, whose count is known: the strings
+// are every MyStr in the arena, found by walking from the start. To avoid
+// that walk in the common case, the table's offset is also kept in a small
+// header pushed once, whose offset is remembered in a per-arena slot in the
+// library's own table (below).
+
+typedef struct MyStrTable {
+    u32 magic; // MYSTR_TABLE_MAGIC; the newest table has the highest offset
+    u32 slots; // a power of two
+    u32 count;
+    u32 entries[]; // offset of a MyStr, 0 for an empty slot
+} MyStrTable;
+
+#define MYSTR_TABLE_MAGIC 0x4C525354u // "TSRL" little-endian
+#define MYSTR_TABLE_MIN 16u
+
+// Where one arena's intern table is. Pushed by the first intern call and
+// updated in place after that (an arena is writable for the thread that
+// owns it).
+// One slot per arena that has interned. Kept in the library, not the arena:
+// it is a pointer, so it cannot be saved. Guarded by the id lock, so
+// interning on different threads does not race on the table of slots.
+typedef struct MyInternSlot {
+    u32 arena_id; // 0 for a free slot
+    MyInternState* state;
+} MyInternSlot;
+
+static MyInternSlot* intern_slots = NULL;
+static u32 intern_slot_count = 0;
+
+static MyInternState* intern_state(MyArena* arena) {
+
+    const u32 id = mymem_arena_id(arena);
+    for (u32 i = 0; i < intern_slot_count; ++i) {
+        MyInternState* known = intern_slots[i].state;
+        // The state lives at a fixed offset in the arena, but the arena may
+        // have been loaded since: same id per the slot, different address.
+        // Find it again by its offset, which load keeps.
+        if (known->magic == MYSTR_INTERN_MAGIC) {
+            // The state keeps its offset, and load keeps offsets, so the
+            // one in this arena is at the same offset even though the
+            // address (and the arena id) changed. Its own offset field is
+            // therefore stable; look it up by that, after a load too.
+            MyInternState* found = (MyInternState*)(uintptr_t)mymem_arena_at(
+                arena, known->offset);
+            if (found != NULL && found->magic == MYSTR_INTERN_MAGIC) {
+                return found;
+            }
+        }
+    }
+    MyInternState* state = (MyInternState*)mymem_arena_push_zero(
+        arena, sizeof(MyInternState), 1, (u32)MYMEM_ALIGNOF(MyInternState));
+    if (state == NULL) {
+        return NULL;
+    }
+    state->magic = MYSTR_INTERN_MAGIC;
+    state->arena = id;
+    state->offset = (u32)mymem_arena_offset_of(arena, state).value;
+    mymem_lock_global();
+    if (intern_slot_count % 8 == 0) {
+        MyInternSlot* grown = (MyInternSlot*)realloc(
+            intern_slots,
+            ((size_t)intern_slot_count + 8) * sizeof(MyInternSlot));
+        if (grown == NULL) {
+            mymem_unlock_global();
+            return NULL;
+        }
+        intern_slots = grown;
+    }
+    intern_slots[intern_slot_count].arena_id = id;
+    intern_slots[intern_slot_count].state = state;
+    ++intern_slot_count;
+    mymem_unlock_global();
+    return state;
+}
+
+static MyStrTable* new_str_table(MyArena* arena, u32 slots) {
+
+    MyStrTable* t = (MyStrTable*)mymem_arena_push_zero(
+        arena,
+        sizeof(MyStrTable) + (size_t)slots * sizeof(u32),
+        1,
+        (u32)MYMEM_ALIGNOF(MyStrTable));
+    if (t != NULL) {
+        t->magic = MYSTR_TABLE_MAGIC;
+        t->slots = slots;
+    }
+    return t;
+}
+
+static u32 bucket(u32 hash, u32 slots) { return hash & (slots - 1); }
+
+static void table_put(MyStrTable* t, const MyArena* arena, const MyStr* s) {
+
+    u32 i = bucket(s->hash != 0 ? s->hash : (u32)mystr_hash(s), t->slots);
+    while (t->entries[i] != 0) {
+        i = (i + 1) & (t->slots - 1);
+    }
+    t->entries[i] = (u32)mymem_arena_offset_of(arena, s).value;
+    ++t->count;
+}
+
+static MyStr* intern_in(MyArena* arena, const char* s, size_t n) {
+
+    const size_t len = bounded_len(s, n);
+    MyInternState* state = intern_state(arena);
+    if (state == NULL) {
+        return NULL;
+    }
+    const MyStrTable* t = state->table_offset != 0
+                              ? (const MyStrTable*)mymem_arena_at(
+                                    arena, state->table_offset)
+                              : NULL;
+    if (t != NULL) {
+        const u32 h = (u32)hash_of(s, (u32)len);
+        for (u32 i = bucket(h, t->slots); t->entries[i] != 0;
+             i = (i + 1) & (t->slots - 1)) {
+            const MyStr* there = mystr_at(arena, t->entries[i]);
+            if (there != NULL && there->len == (u32)len &&
+                memcmp(there->bytes, s, len) == 0) {
+                return (MyStr*)there;
+            }
+        }
+    }
+    MyStr* made = mystr_new_n(arena, s, len);
+    if (made == NULL) {
+        return NULL;
+    }
+    // Copy the table out with one more entry: the old table stays as it was,
+    // untouched, which keeps pointers to it valid for readers that have one.
+    const u32 slots = t == NULL ? MYSTR_TABLE_MIN : t->slots;
+    const u32 count = t == NULL ? 0 : t->count;
+    const u32 wanted = (count + 1) * 10 >= slots * 7 ? slots * 2 : slots;
+    MyStrTable* grown = new_str_table(arena, wanted);
+    if (grown == NULL) {
+        return NULL;
+    }
+    if (t != NULL) {
+        for (u32 i = 0; i < t->slots; ++i) {
+            const MyStr* there = t->entries[i] != 0
+                                     ? mystr_at(arena, t->entries[i])
+                                     : NULL;
+            if (there != NULL) {
+                table_put(grown, arena, there);
+            }
+        }
+    }
+    table_put(grown, arena, made);
+    state->table_offset = (u32)mymem_arena_offset_of(arena, grown).value;
+    return made;
+}
+
+MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n) {
+
+    return intern_in(arena, s, n);
+}
+
+MyStr* mystr_intern(MyArena* arena, const char* s) {
+
+    return intern_in(arena, s, strlen(s));
+}
+
+// --- Builders ----------------------------------------------------------------
+
+MyStrBuilder* mystr_builder_begin(MyArena* arena) {
+
+    MyStrBuilder* b = (MyStrBuilder*)mymem_arena_push_zero(
+        arena, sizeof(MyStrBuilder), 1, (u32)MYMEM_ALIGNOF(MyStrBuilder));
+    if (b != NULL) {
+        b->arena = arena;
+        b->start = mymem_arena_get_used(arena);
+        b->failed.success = 1;
+    }
+    return b;
+}
+
+MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+
+    if (b == NULL || b->arena == NULL) {
+        return mymem_last_error();
+    }
+    if (!b->failed.success) {
+        return b->failed;
+    }
+    if (n != 0 && !mymem_arena_write(b->arena, data, n).success) {
+        b->failed = mymem_last_error();
+        return b->failed;
+    }
+    b->len += (u32)n;
+    return b->failed;
+}
+
+MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
+
+    return mystr_builder_add(b, s, strlen(s));
+}
+
+MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
+
+    return mystr_builder_add(b, s->bytes, s->len);
+}
+
+MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
+
+    return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
+}
+
+MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
+
+    return mystr_builder_add(b, &c, 1);
+}
+
+MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
+
+    if (b == NULL || b->arena == NULL) {
+        return mymem_last_error();
+    }
+    if (!b->failed.success) {
+        return b->failed;
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
+    va_list args;
+    va_start(args, fmt);
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
+    va_list measure;
+    va_copy(measure, args);
+    const int len = vsnprintf(NULL, 0, fmt, measure);
+    va_end(measure);
+    if (len < 0) {
+        va_end(args);
+        b->failed.success = 0;
+        return b->failed;
+    }
+    // Format into the arena, then drop the NUL: the builder's bytes are
+    // followed by whatever the next add writes, and end terminates once.
+    // (vsnprintf writes the NUL inside the space pushed, which is why the
+    // push is len + 1 and the pop takes the last byte back.)
+    const u32 mark = mymem_arena_get_used(b->arena);
+    char* p = (char*)mymem_arena_push(b->arena, len + 1, 1, 1);
+    if (p == NULL) {
+        va_end(args);
+        b->failed = mymem_last_error();
+        return b->failed;
+    }
+    vsnprintf(p, (size_t)len + 1, fmt, args);
+    va_end(args);
+    mymem_arena_pop_to(b->arena, mark + (u32)len);
+    b->len += (u32)len;
+    return b->failed;
+}
+
+MyStr* mystr_builder_end(MyStrBuilder* b) {
+
+    if (b == NULL || b->arena == NULL || !b->failed.success) {
+        return NULL;
+    }
+    // The builder's bytes are at b->start; the string header goes before
+    // them, so pop and rebuild: the header, then the bytes again as one
+    // push. If the builder began at the arena's top with nothing else
+    // pushed, the bytes are already in place, so only the header moves.
+    MyArena* arena = b->arena;
+    const u32 used = mymem_arena_get_used(arena);
+    if (used != b->start + b->len) {
+        b->failed.success = 0;
+        return NULL; // something else pushed: the bytes are not contiguous
+    }
+    char* copy = NULL;
+    if (b->len != 0) {
+        copy = (char*)malloc(b->len);
+        if (copy == NULL) {
+            b->failed.success = 0;
+            return NULL;
+        }
+        memcpy(copy, mymem_arena_get_data(arena) + b->start, b->len);
+    }
+    mymem_arena_pop_to(arena, b->start);
+    MyStr* out = alloc(arena, b->len);
+    if (out != NULL) {
+        if (b->len != 0) {
+            memcpy(out->bytes, copy, b->len);
+        }
+        finish(arena, out, b->len);
+    }
+    free(copy);
+    b->arena = NULL; // finished
+    return out;
+}

@@ -6,8 +6,9 @@ add_executable(mymem_test
     mymem_failure_test.c
     mymem_bounds_test.c
     mypun_test.c
-    myslice_test.c)
-target_link_libraries(mymem_test PRIVATE mymem::mymem)
+    myslice_test.c
+    mystr_test.c)
+target_link_libraries(mymem_test PRIVATE mymem::mymem mystr::mystr)
 # The bounds test checks the library's size arithmetic directly
 # (mymem_private.h), and starts a thread.
 target_include_directories(mymem_test PRIVATE ${PROJECT_SOURCE_DIR}/include/private)
@@ -48,6 +49,7 @@ set(MYMEM_TESTS
     mymem_commit_test_main
     mymem_string_test_main
     mymem_slice_test_main
+    mystr_test_main
     mymem_scratch_test_main
     mymem_failure_test_main
     mymem_overflow_test_main

@@ -69,11 +69,13 @@ uchar* mymem_arena_get_data(const MyArena* arena);
 // used bytes, at most the capacity.
 u32 mymem_arena_get_committed(const MyArena* arena);
 
-// This arena's identity: unique for the life of the process, never reused
-// (unlike its address, which another arena can get after it is destroyed).
-// A string or object that records it can tell that a pointer or a mark
-// came from a different arena. 0 is never an id.
-u64 mymem_arena_id(const MyArena* arena);
+// This arena's identity: a counter that is never reused while it is in
+// range (unlike the arena's address, which another arena can get after it is
+// destroyed). A string or object that records it can tell that a pointer or
+// a mark came from a different arena. 0 is never an id; after 4 billion
+// arenas it wraps to 1, so the check is best-effort at that scale, not a
+// guarantee.
+u32 mymem_arena_id(const MyArena* arena);
 
 // The offset of `p` from the arena's start, if `p` points inside the used
 // bytes: `r.success` is 1 and `r.value` is the offset. Otherwise 0, with
@@ -114,7 +116,7 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark);
 typedef struct MyArenaTemp {
     MyArena* arena;
     u32 mark;
-    u64 id;
+    u32 id;
 } MyArenaTemp;
 
 MyArenaTemp mymem_arena_temp_begin(MyArena* arena);

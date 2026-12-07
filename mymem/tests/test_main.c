@@ -29,6 +29,7 @@ int mymem_pop_test_main(void);
 int mymem_commit_test_main(void);
 int mymem_string_test_main(void);
 int mymem_slice_test_main(void);
+int mystr_test_main(void);
 int mymem_scratch_test_main(void);
 int mymem_failure_test_main(void);
 int mymem_overflow_test_main(void);
@@ -51,6 +52,7 @@ static const struct TestEntry tests[] = {
     {"mymem_commit_test_main", mymem_commit_test_main},
     {"mymem_string_test_main", mymem_string_test_main},
     {"mymem_slice_test_main", mymem_slice_test_main},
+    {"mystr_test_main", mystr_test_main},
     {"mymem_scratch_test_main", mymem_scratch_test_main},
     {"mymem_failure_test_main", mymem_failure_test_main},
     {"mymem_overflow_test_main", mymem_overflow_test_main},
