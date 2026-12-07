@@ -1,0 +1,106 @@
+/* mystr_test.c - Strings in an arena: creation, length, builders, interning,
+ * and that everything survives a save and load.
+ */
+#include "mystr.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define STR_FILE "mystr_test_arena.bin"
+
+int mystr_test_main(void) {
+
+    MyArena* a = mymem_arena_create(4096);
+    assert(a != NULL);
+
+    MyStr* hello = mystr_new(a, "hello");
+    assert(hello != NULL);
+    assert(strcmp(mystr_cstr(hello), "hello") == 0);
+    assert(mystr_len(hello) == 5);
+    assert(mystr_cstr(hello)[mystr_len(hello)] == '\0');
+
+    /* Equal by bytes; not equal by length, and ordered byte-wise. */
+    MyStr* hello2 = mystr_new(a, "hello");
+    MyStr* hell = mystr_new(a, "hell");
+    MyStr* world = mystr_new(a, "world");
+    assert(mystr_eq(hello, hello2));
+    assert(!mystr_eq(hello, hell));
+    assert(mystr_cmp(hell, hello) < 0);
+    assert(mystr_cmp(hello, world) < 0);
+    assert(mystr_cmp(hello, hello2) == 0);
+
+    /* new_n stops at a NUL, like strndup; an empty string is fine. */
+    MyStr* cut = mystr_new_n(a, "abcdef", 3);
+    assert(cut != NULL && mystr_len(cut) == 3);
+    assert(memcmp(mystr_cstr(cut), "abc", 3) == 0);
+    MyStr* early = mystr_new_n(a, "ab\0cd", 5);
+    assert(early != NULL && mystr_len(early) == 2);
+    MyStr* empty = mystr_new(a, "");
+    assert(empty != NULL && mystr_len(empty) == 0);
+    assert(strcmp(mystr_cstr(empty), "") == 0);
+
+    /* Formatting. */
+    MyStr* made = mystr_fmt(a, "%s-%03d", "item", 7);
+    assert(made != NULL && strcmp(mystr_cstr(made), "item-007") == 0);
+
+    /* Hash is stable, and non-zero so "not computed" stays distinct. */
+    assert(mystr_hash(hello) != 0);
+    assert(mystr_hash(hello) == mystr_hash(hello2));
+    assert(mystr_hash(hello) != mystr_hash(world));
+
+    /* A slice of a string borrows its bytes. */
+    MySlice* view = mystr_slice(a, hello);
+    assert(view != NULL && mymem_slice_len(view) == 5);
+    assert(memcmp(mymem_slice_data(view), "hello", 5) == 0);
+
+    /* Builders: one string from many pieces, with no extra copy of the
+     * bytes when nothing else pushed. */
+    MyStrBuilder* b = mystr_builder_begin(a);
+    assert(b != NULL);
+    assert(mystr_builder_add(b, "id=", 3).success);
+    assert(mystr_builder_add_fmt(b, "%d", 42).success);
+    assert(mystr_builder_add_char(b, ':').success);
+    assert(mystr_builder_add_str(b, hello).success);
+    assert(mystr_builder_add_slice(b, view).success);
+    MyStr* built = mystr_builder_end(b);
+    assert(built != NULL);
+    assert(strcmp(mystr_cstr(built), "id=42:hellohello") == 0);
+
+    /* An empty builder makes an empty string. */
+    MyStrBuilder* eb = mystr_builder_begin(a);
+    MyStr* ebuilt = mystr_builder_end(eb);
+    assert(ebuilt != NULL && mystr_len(ebuilt) == 0);
+
+    /* Interning: the same bytes come back as the same string. */
+    MyStr* in1 = mystr_intern(a, "key");
+    MyStr* in2 = mystr_intern(a, "key");
+    assert(in1 != NULL && in1 == in2);
+    MyStr* in3 = mystr_intern(a, "other");
+    assert(in3 != NULL && in3 != in1);
+    assert(mystr_intern(a, "hello") != NULL);
+    const u32 in1_offset = (u32)mystr_offset_of(a, in1).value;
+
+    /* Offsets: found again by offset, in this arena. Save the offset in a
+     * variable: later calls (interning, here) push more and may move the
+     * intern header, but never move a string that is already there. */
+    MyResult off = mystr_offset_of(a, in1);
+    assert(off.success);
+    assert(mystr_at(a, off.value) == in1);
+
+    /* Save, load into a fresh arena: every offset still names its string. */
+    assert(mymem_arena_save(a, STR_FILE).success);
+    MyArena* loaded = mymem_arena_create(4096);
+    assert(loaded != NULL);
+    assert(mymem_arena_load(loaded, STR_FILE).success);
+    const MyStr* reloaded = mystr_at(loaded, in1_offset);
+    assert(reloaded != NULL && strcmp(mystr_cstr(reloaded), "key") == 0);
+    /* The loaded copy is a new address, but the same string. */
+    assert(reloaded != in1 && mystr_eq(reloaded, in1));
+    /* Interning works after a load too. */
+    assert(mystr_intern(loaded, "key") == reloaded);
+    remove(STR_FILE);
+    mymem_arena_destroy(loaded);
+
+    mymem_arena_destroy(a);
+    return 0;
+}

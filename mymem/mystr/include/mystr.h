@@ -1,0 +1,110 @@
+#pragma once
+// mystr.h - Strings in an arena, built on mymem.
+//
+// A MyStr is immutable once made: length-prefixed, NUL-terminated, and
+// stored in an arena with no pointers inside, so an arena of strings saves
+// and loads with mymem_arena_save and mymem_arena_load. A MyStrBuilder
+// accumulates pieces and makes one string at the end.
+//
+// All types are opaque. Strings are addressed by offset (a u32) in anything
+// that is saved; a MyStr* is only ever obtained from the arena being used.
+#include "mymem.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct MyStr MyStr;
+typedef struct MyStrBuilder MyStrBuilder;
+
+// --- Strings -----------------------------------------------------------------
+
+// A copy of the first `n` bytes of `s` as a string. `s` need not be
+// NUL-terminated; a NUL within the first `n` bytes ends it early, as
+// strndup does. Returns NULL, changing nothing (see mymem_last_error), if
+// it does not fit.
+MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n);
+
+// A copy of the NUL-terminated string `s`.
+MyStr* mystr_new(MyArena* arena, const char* s);
+
+// printf-style formatting straight into a string.
+//   MyStr* name = mystr_fmt(arena, "item_%03d.bin", i);
+MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
+
+// The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
+// passed to any function that takes a C string. The terminator is not part
+// of the length and may not be written through this pointer.
+const char* mystr_cstr(const MyStr* s);
+
+// The number of bytes before the NUL.
+u32 mystr_len(const MyStr* s);
+
+// A borrowed view of `s`, without copying. The view itself costs
+// sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.
+MySlice* mystr_slice(MyArena* arena, const MyStr* s);
+
+// 1 if the strings have the same length and bytes, else 0.
+int mystr_eq(const MyStr* a, const MyStr* b);
+
+// Negative, 0 or positive as `a` sorts before, equal to, or after `b`.
+int mystr_cmp(const MyStr* a, const MyStr* b);
+
+// The string's hash, computed once and stored in it.
+u64 mystr_hash(const MyStr* s);
+
+// Where `s` starts in `arena`: the u32 to save if a position is needed later.
+// Fails, with a message, if `s` is not in `arena` (a pointer from another
+// arena, or one that has been popped).
+MyResult mystr_offset_of(const MyArena* arena, const MyStr* s);
+
+// The string at `offset` in `arena`, or NULL (see mymem_last_error) if no
+// string starts there. Use this after mymem_arena_load, where the address
+// has changed but the offsets have not.
+const MyStr* mystr_at(const MyArena* arena, u32 offset);
+
+// --- Interning ---------------------------------------------------------------
+//
+// An interned string is stored once per arena: interning an equal string
+// again returns the existing one. Equality and hash checks still work on
+// any string; interning makes them cheap to find. The table is part of the
+// arena, so it saves and loads with it, and grows by pushing a bigger one.
+
+// The one copy of this string in `arena`, making it if it is new. NULL (see
+// mymem_last_error) if it does not fit.
+MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n);
+MyStr* mystr_intern(MyArena* arena, const char* s);
+
+// --- Builders ----------------------------------------------------------------
+//
+// A builder writes pieces straight into `arena` and makes one string at the
+// end. If nothing else is pushed between begin and end, no data is copied
+// twice: the pieces are already where the string will be.
+//
+//   MyStrBuilder* b = mystr_builder_begin(arena);
+//   mystr_builder_add(b, "id=");
+//   mystr_builder_add_fmt(b, "%d", n);
+//   MyStr* s = mystr_builder_end(b);
+//
+// Builders nest: each starts at the arena's used size when it begins.
+// A builder that fails to add keeps going and end fails too.
+
+MyStrBuilder* mystr_builder_begin(MyArena* arena);
+
+MyResult mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
+MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
+MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
+MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
+MyResult mystr_builder_add_char(MyStrBuilder* b, char c);
+MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
+    MYMEM_PRINTF_LIKE(2, 3);
+
+// The bytes added so far, as a string (NUL-terminated in place). NULL, with
+// mymem_last_error set, if the builder could not add something or the
+// string does not fit. Either way, the builder is finished: do not use it
+// again.
+MyStr* mystr_builder_end(MyStrBuilder* b);
+
+#ifdef __cplusplus
+}
+#endif

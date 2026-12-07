@@ -39,11 +39,15 @@ option(MYMEM_ENFORCE_NAMING "Fail the build on naming-convention violations"
        ON)
 if(MYMEM_ENFORCE_NAMING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     if(MYMEM_CLANG_TIDY_EXE)
-        set(CMAKE_C_CLANG_TIDY
+        # The pipe is clang-tidy's regex alternation; CMake would take it
+        # for shell, so keep the whole filter in one quoted argument.
+        set(MYMEM_TIDY_HEADERS
+            "--header-filter=${CMAKE_CURRENT_SOURCE_DIR}/(include|mystr/include)/.*")
+        list(APPEND CMAKE_C_CLANG_TIDY
             ${MYMEM_CLANG_TIDY_EXE}
             --quiet
             --warnings-as-errors=readability-identifier-naming,cppcoreguidelines-init-variables
-            --header-filter=${CMAKE_CURRENT_SOURCE_DIR}/include/.*)
+            ${MYMEM_TIDY_HEADERS})
         message(STATUS "mymem: naming convention enforced (${MYMEM_CLANG_TIDY_EXE})")
     else()
         message(WARNING "mymem: clang-tidy not found; naming convention not checked")
@@ -60,7 +64,7 @@ else()
     set(MYMEM_PLATFORM_DIR src/posix)
 endif()
 file(GLOB MYMEM_PLATFORM_SOURCES CONFIGURE_DEPENDS ${MYMEM_PLATFORM_DIR}/*.c)
-file(GLOB MYMEM_COMMON_SOURCES CONFIGURE_DEPENDS src/common/*.c)
+file(GLOB MYMEM_COMMON_SOURCES CONFIGURE_DEPENDS src/common/myarena*.c)
 if(NOT MYMEM_PLATFORM_SOURCES)
     message(FATAL_ERROR "mymem: no sources found in ${MYMEM_PLATFORM_DIR}")
 endif()
@@ -69,6 +73,10 @@ add_library(mymem STATIC
     ${MYMEM_COMMON_SOURCES}
     ${MYMEM_PLATFORM_SOURCES}
     include/private/mymem_private.h)
+
+# mystr: strings built on mymem, in its own folder and library. It depends
+# on mymem and never the other way round.
+add_subdirectory(mystr)
 add_library(mymem::mymem ALIAS mymem)
 
 # include/ is the public API (mymem.h, mypun.h, mytypes.h): users of the
@@ -89,6 +97,8 @@ if(MYMEM_STRICT_WARNINGS)
     endif()
     target_compile_options(mymem PUBLIC ${MYMEM_WARNING_FLAGS})
 endif()
+# Set for the subdirectories that build their own libraries (mystr).
+set(MYMEM_WARNING_FLAGS "${MYMEM_WARNING_FLAGS}" CACHE INTERNAL "")
 
 # MSVC's C library flags fopen, strerror and similar as "unsafe" (C4996) in
 # favour of its own _s variants. This code sticks to portable standard C.
@@ -107,6 +117,7 @@ endif()
 # bugs inside the arena implementation.
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    set(MYMEM_SANITIZE_FLAGS ON CACHE INTERNAL "")
 endif()
 
 # --- Formatting --------------------------------------------------------------
@@ -122,7 +133,8 @@ find_program(MYMEM_CLANG_FORMAT_EXE NAMES clang-format
 find_package(Python3 COMPONENTS Interpreter)
 set(MYMEM_BLANK_LINE_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tools/blank_line_after_brace.py)
 file(GLOB_RECURSE MYMEM_FORMAT_FILES CONFIGURE_DEPENDS
-     include/*.h src/*.c src/*.h tests/*.c tests/*.h examples/*.c examples/*.h
+     include/*.h src/*.c src/*.h mystr/include/*.h mystr/include/private/*.h
+     mystr/src/*.c tests/*.c tests/*.h examples/*.c examples/*.h
      bindings/*.cpp bindings/*.hpp)
 set(MYMEM_CAN_FORMAT OFF)
 if(MYMEM_CLANG_FORMAT_EXE AND Python3_Interpreter_FOUND AND NOT WIN32)

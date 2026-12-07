@@ -24,3 +24,25 @@ void mymem_os_release(uchar* data, u32 size) {
         VirtualFree(data, 0, MEM_RELEASE);
     }
 }
+
+#include <windows.h>
+static CRITICAL_SECTION global_lock;
+static INIT_ONCE global_lock_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK init_global_lock(PINIT_ONCE once, PVOID param,
+                                      PVOID* ctx) {
+
+    (void)once;
+    (void)param;
+    (void)ctx;
+    InitializeCriticalSection(&global_lock);
+    return TRUE;
+}
+
+void mymem_lock_global(void) {
+
+    InitOnceExecuteOnce(&global_lock_once, init_global_lock, NULL, NULL);
+    EnterCriticalSection(&global_lock);
+}
+
+void mymem_unlock_global(void) { LeaveCriticalSection(&global_lock); }

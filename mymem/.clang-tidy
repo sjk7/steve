@@ -1,6 +1,8 @@
 # Naming convention for mymem, checked by clang-tidy (and live in VS Code by
 # clangd, which reads this file):
-#   public functions   mymem_ prefix, snake_case    mymem_arena_push
+#   public functions   library prefix, snake_case    mymem_arena_push,
+#                                                    mystr_new
+#                      (mymem_ for mymem, mystr_ for mystr)
 #   static functions   snake_case                   commit_to
 #   types              My prefix, PascalCase        MyArena, MyArenaTemp
 #   variables, params,
@@ -15,7 +17,8 @@ Checks: '-*,readability-identifier-naming,cppcoreguidelines-init-variables'
 CheckOptions:
   readability-identifier-naming.FunctionCase: lower_case
   readability-identifier-naming.GlobalFunctionCase: lower_case
-  readability-identifier-naming.GlobalFunctionPrefix: 'mymem_'
+  readability-identifier-naming.GlobalFunctionPrefix: 'mymem_|mystr_'
+  readability-identifier-naming.GlobalFunctionIgnoredRegexp: '^(mymem|mystr)_.*'
   readability-identifier-naming.StructCase: CamelCase
   readability-identifier-naming.StructPrefix: 'My'
   readability-identifier-naming.UnionCase: CamelCase

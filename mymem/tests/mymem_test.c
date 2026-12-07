@@ -79,7 +79,7 @@ int mymem_test_main(void) {
     assert(first != NULL && second != NULL);
     assert(mymem_arena_id(first) != 0 && mymem_arena_id(second) != 0);
     assert(mymem_arena_id(first) != mymem_arena_id(second));
-    const u64 first_id = mymem_arena_id(first);
+    const u32 first_id = mymem_arena_id(first);
     mymem_arena_destroy(first);
     MyArena* third = mymem_arena_create(64); /* may reuse the address */
     assert(third != NULL && mymem_arena_id(third) != first_id);
