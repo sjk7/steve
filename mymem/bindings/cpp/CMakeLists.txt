@@ -38,13 +38,13 @@ endif()
 add_executable(mystr_bench_test perf/mystr_bench_test.cpp)
 target_link_libraries(mystr_bench_test PRIVATE mystr::mystr)
 target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-# Which standard the benchmark is built at. C++20 unlocks the std::format row;
-# C++11 is the floor, and a build at 11 simply omits those rows. The results
-# are reported per standard, so this is a knob: -DMYMEM_BENCH_CXX_STANDARD=11
-# in a separate build tree produces the C++11 column. MSVC needs
-# /Zc:__cplusplus or __cplusplus stays 199711 and the C++20 rows vanish
+# Which standard the benchmark is built at. The reports compare C++17 and
+# C++23; C++20 and later add the std::format row, and C++11 is the floor (a
+# build below 20 simply omits that row). A knob: -DMYMEM_BENCH_CXX_STANDARD=17
+# in a separate build tree produces the C++17 column. MSVC needs
+# /Zc:__cplusplus or __cplusplus stays 199711 and the std::format row vanishes
 # silently, so that is set below for the whole target.
-set(MYMEM_BENCH_CXX_STANDARD "20" CACHE STRING
+set(MYMEM_BENCH_CXX_STANDARD "23" CACHE STRING
     "C++ standard to build the mystr benchmark at (11 or later: 11, 17, 20, 23)")
 set_target_properties(mystr_bench_test PROPERTIES
     CXX_STANDARD ${MYMEM_BENCH_CXX_STANDARD}

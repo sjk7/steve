@@ -1212,6 +1212,9 @@ int main(int argc, char** argv) {
                         m,
                         s,
                         m > 0 ? s / m : 0.0);
+            // Each row as it lands: piped (to a log or tee) stdout is fully
+            // buffered, so without this nothing shows until the program exits.
+            std::fflush(stdout);
             if (rows[r].mystr(calls) == 0 || rows[r].std_(calls) == 0 ||
                 g_sink == before) {
                 std::fprintf(
