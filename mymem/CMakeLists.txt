@@ -14,6 +14,26 @@ project(mymem
 # Emit compile_commands.json for clangd / VS Code IntelliSense.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Release builds always carry symbols, so a crash or a profile of the
+# optimised build can be read. Symbols do not change the code generated. Set
+# here, before any target, so every target in every folder gets them, in C and
+# C++ alike.
+#  - gcc and clang: -g.
+#  - MSVC: the toolchain compiles with /Z7 (debug info in the objects) in every
+#    configuration; /DEBUG has the linker gather it into the program's .pdb.
+#    /DEBUG turns off the linker's dead-code and identical-code folding by
+#    default, so /OPT:REF and /OPT:ICF turn them back on, as in a normal
+#    release.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options($<$<CONFIG:Release>:-g>)
+elseif(MSVC)
+    if(NOT CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+        add_compile_options($<$<CONFIG:Release>:/Z7>)
+    endif()
+    add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>
+                     $<$<CONFIG:Release>:/OPT:ICF>)
+endif()
+
 option(MYMEM_BUILD_TESTS "Build the mymem runtime test executable" ON)
 # Before any add_subdirectory: a directory's tests are recorded only if
 # testing is already on when CMake reaches it, and mystr (with its example
@@ -153,6 +173,16 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # that link mymem inherit it.
         target_compile_options(mymem PUBLIC -flto)
         target_link_options(mymem PUBLIC -flto)
+        # Apple's linker compiles the LTO code into a temporary /tmp/lto.o
+        # and deletes it after the link, but that object is where the debug
+        # info lives: the program's debug map points at the deleted file, and
+        # lldb and dsymutil find no symbols. Keep it, one per program, in the
+        # build folder. ($<TARGET_PROPERTY:NAME> is the program being linked.)
+        if(APPLE)
+            file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/lto)
+            target_link_options(mymem PUBLIC
+                "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/lto/$<TARGET_PROPERTY:NAME>.o")
+        endif()
     elseif(MSVC)
         # MSVC's form: /GL compiles to code the linker can still optimise, and
         # /LTCG links it. PUBLIC, so mystr and every program linking these
