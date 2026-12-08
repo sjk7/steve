@@ -160,12 +160,11 @@ typedef struct MyStrHotFunctions {
 } MyStrHotFunctions;
 #endif
 
-// Store `len` bytes that are known to contain no NUL, so nothing is scanned.
-// This is the whole body of new_n; the scan that decides `len` lives in the
-// callers. Measured at 8 bytes: scanning with memchr cost 2.05 ns of a 3.95 ns
-// call, over half of it, because bounded_len has to look for a NUL the caller
-// already knew about.
-static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
+// Every string new_exact does not make inline: longer than 16 bytes, an
+// unaligned top, no committed room, or too long. Store `len` bytes that are
+// known to contain no NUL, so nothing is scanned.
+static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
+                                             size_t len) {
 
     if ((uint64_t)len > MYSTR_MAX_LEN) {
         return too_long(len); // before the sum below, which it could wrap
@@ -221,6 +220,46 @@ static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
         arena->used_bytes = at + (uint32_t)need;
     }
     return out;
+}
+
+// Store `len` bytes that are known to contain no NUL, so nothing is scanned.
+// This is the whole body of new_n; the scan that decides `len` lives in the
+// callers. Measured at 8 bytes: scanning with memchr cost 2.05 ns of a 3.95 ns
+// call, over half of it, because bounded_len has to look for a NUL the caller
+// already knew about.
+//
+// Short strings, the most common, are made here with no call at all, so this
+// needs no stack frame and link-time optimisation can inline it into a
+// caller's loop. Everything else goes to new_exact_other. With both in one
+// function, its calls (the push, memcpy) made every string, even 8 bytes,
+// save and restore ten registers: a frame the short string never used.
+MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
+
+    if (len <= 16) {
+        // A string of at most 16 bytes: the 12-byte header, the bytes and
+        // the NUL, rounded up to 4 so the next string starts aligned (see
+        // new_exact_other). `need <` room keeps the exact fit, which needs a
+        // commit for whatever follows, on the slow path.
+        const uint32_t at = arena->used_bytes;
+        const uint32_t need = ((uint32_t)sizeof(MyStr) + (uint32_t)len + 4u) &
+                              ~(uint32_t)3;
+        if ((at & 3u) == 0 && need < arena->committed_bytes - at) {
+            MyStr* out = (MyStr*)(void*)(arena->data + at);
+#ifdef MYMEM_ASAN
+            ASAN_UNPOISON_MEMORY_REGION(out, need);
+#endif
+            // Bytes and NUL first, header last, top moved last: see
+            // new_exact_other for why that order.
+            mystr_copy_short(out->bytes, s, len);
+            out->bytes[len] = '\0';
+            out->len = (uint32_t)len;
+            out->hash = 0;
+            out->arena = arena->id;
+            arena->used_bytes = at + need;
+            return out;
+        }
+    }
+    return new_exact_other(arena, s, len);
 }
 
 MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
@@ -617,7 +656,9 @@ static MyStr* from_magnitude(MyArena* arena, uint64_t mag, int neg) {
     char digits[24];
     char* const end = digits + sizeof digits;
     const char* d = digits_before(end, mag, neg);
-    return new_exact(arena, d, (size_t)(end - d));
+    // A call, not new_exact inline: with it inlined beside the 64-bit digit
+    // loop, MSVC's from_i64 went from 11.8 to 14.4 ns.
+    return mystr_new_exact(arena, d, (size_t)(end - d));
 }
 
 // The same, in 32-bit arithmetic: a 32-bit divide by a constant is a
@@ -1103,7 +1144,10 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
             }
         }
     }
-    MyStr* made = new_exact(arena, s, len);
+    // Out of line on purpose: most interns are found above and never get
+    // here, and new_exact's fast path inlined into this function slowed the
+    // lookups, 8-byte interning going from 15 to 34 ns with clang.
+    MyStr* made = new_exact_other(arena, s, len);
     if (made == NULL) {
         return NULL;
     }

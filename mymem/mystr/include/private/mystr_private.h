@@ -84,6 +84,15 @@ int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 #define MYSTR_HOT_HELPER static inline
 #endif
 
+// Kept out of line, so the hot function that calls it stays small.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define MYSTR_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MYSTR_NOINLINE __attribute__((noinline))
+#else
+#define MYSTR_NOINLINE
+#endif
+
 // --- Byte helpers, for the library's own hot paths ---------------------------
 //
 // Copy `n` bytes with fixed-size moves where it can: 4 to 64 bytes as
@@ -131,10 +140,13 @@ static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
         memcpy(d + n - 4, &b, 4);
     } else if (n > 16) {
         memcpy(d, s, n);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            d[i] = s[i];
-        }
+    } else if (n != 0) {
+        // 1 to 3 bytes: first, middle and last, which between them cover
+        // every byte. A loop here was unrolled and vectorised into more code
+        // than the rest of the function.
+        d[0] = s[0];
+        d[n / 2] = s[n / 2];
+        d[n - 1] = s[n - 1];
     }
 #endif
 }
@@ -179,10 +191,10 @@ MYSTR_HOT_HELPER void mystr_copy_small(void* dst, const void* src, size_t n) {
         memcpy(d + n - 16, w + 2, 16);
     } else if (n > 64) {
         memcpy(d, s, n);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            d[i] = s[i];
-        }
+    } else if (n != 0) {
+        d[0] = s[0]; // 1 to 3 bytes, as in mystr_copy_short
+        d[n / 2] = s[n / 2];
+        d[n - 1] = s[n - 1];
     }
 #endif
 }
