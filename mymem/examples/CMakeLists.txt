@@ -1,12 +1,16 @@
 # Small programs showing how to use mymem. Each is also run as a test, so
 # they stay working.
-set(MYMEM_EXAMPLES scratch_example save_load_example)
+set(MYMEM_EXAMPLES scratch_example save_load_example arena_basics_example
+    files_example slice_example)
 
 foreach(example IN LISTS MYMEM_EXAMPLES)
     add_executable(${example} ${example}.c)
     target_link_libraries(${example} PRIVATE mymem::mymem)
     if(MSVC)
         target_compile_definitions(${example} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MYMEM_WARNING_FLAGS)
+        target_compile_options(${example} PRIVATE ${MYMEM_WARNING_FLAGS})
     endif()
     if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${example} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
