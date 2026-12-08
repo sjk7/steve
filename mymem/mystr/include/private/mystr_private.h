@@ -12,6 +12,18 @@
 #include <stdlib.h> /* _byteswap_* on MSVC */
 #include <string.h>
 
+// memcpy for a copy whose size is not known until run time, where the call is
+// wanted. With _FORTIFY_SOURCE, which macOS turns on by default, memcpy is a
+// macro for the checked __memcpy_chk, and an unoptimised build calls that,
+// which checks and then calls memcpy: two calls per copy. The builtin is not
+// the macro, so it is one call. The check it skips is for buffers whose size
+// the compiler knows, which these are not.
+#if defined(__GNUC__) || defined(__clang__)
+#define MYSTR_MEMCPY __builtin_memcpy
+#else
+#define MYSTR_MEMCPY memcpy
+#endif
+
 // --- The layouts -------------------------------------------------------------
 //
 // Private, so they can change without a change to mystr.h: a program holds

@@ -1400,7 +1400,9 @@ MYSTR_HOT int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
         mystr_copy_small(b->cur, data, n);
 #else
         if (n != 0) {
-            memcpy(b->cur, data, n); // one call fewer when nothing inlines
+            // One call when nothing inlines: MYSTR_MEMCPY, not memcpy, which
+            // an unoptimised build makes two (see mystr_private.h).
+            MYSTR_MEMCPY(b->cur, data, n);
         }
 #endif
         b->cur += n;

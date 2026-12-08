@@ -23,8 +23,10 @@
 //      both sides (std::unordered_set), sort is std::sort on both sides in
 //      its own row. Rows that deliberately differ say so in their label:
 //      mystr_sort (the C API) and the cached hash (a feature std lacks).
-//   5. Same I/O calls: fopen/fread/fwrite/fclose on both sides, no extra
-//      flush or sync on either.
+//   5. Same I/O calls: fopen/fread/fwrite/fclose on both sides. Writes also
+//      flush and sync on both (fsync, or _commit on Windows), because
+//      mymem_arena_write_file does: it returns only once the bytes are on
+//      disk.
 //
 // This is a test, so it exits non-zero if the two sides disagree (--checks)
 // or if a timed call finished without doing its work. Timing uses
@@ -51,6 +53,8 @@
 #if defined(_MSC_VER)
 #pragma comment(lib, "winmm.lib")
 #endif
+#else
+#include <unistd.h> // fsync
 #endif
 // std::format needs C++20. MSVC keeps __cplusplus at 199711 unless
 // /Zc:__cplusplus, so check _MSVC_LANG too.
@@ -160,6 +164,56 @@ template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
     }
     const double pick = runs[tries / 2];
     return pick / (double)units;
+}
+
+// The median of `count` values, sorting them in place.
+static double median_of(double* v, int count) {
+
+    for (int a = 1; a < count; ++a) {
+        const double x = v[a];
+        int b = a - 1;
+        while (b >= 0 && v[b] > x) {
+            v[b + 1] = v[b];
+            --b;
+        }
+        v[b + 1] = x;
+    }
+    return v[count / 2];
+}
+
+// For the file rows. Timing all of one side's runs and then all of the
+// other's let the filesystem's state drift between them: writing 1 MiB
+// leaves dirty pages that the OS flushes when it chooses, and whichever side
+// was running then paid for it. The same binary measured write file anywhere
+// from 0.19x to 4.40x. So here the two sides alternate, run by run, swapping
+// which goes first each time, and each side's figure is the median of
+// `pairs` runs: both see the same conditions, and a flush lands on either
+// side equally often.
+template <typename FnA, typename FnB>
+void ns_per_unit_paired(FnA fa, FnB fb, long n, int pairs, double* a_ns,
+                        double* b_ns) {
+
+    const long units = n > 0 ? n : 1;
+    for (int w = 0; w < 2; ++w) {
+        g_sink += fa();
+        g_sink += fb();
+    }
+    double ra[64];
+    double rb[64];
+    if (pairs > 64) {
+        pairs = 64;
+    }
+    for (int t = 0; t < pairs; ++t) {
+        for (int side = 0; side < 2; ++side) {
+            const bool a_now = (side == 0) == (t % 2 == 0);
+            const int64_t t0 = now_ns();
+            g_sink += a_now ? fa() : fb();
+            const int64_t t1 = now_ns();
+            (a_now ? ra : rb)[t] = (double)(t1 - t0);
+        }
+    }
+    *a_ns = median_of(ra, pairs) / (double)units;
+    *b_ns = median_of(rb, pairs) / (double)units;
 }
 
 // --- The work each side does -------------------------------------------------
@@ -927,9 +981,15 @@ uint64_t writefile_std(long n) {
         if (f == NULL) {
             return 0;
         }
-        // fwrite and fclose, exactly the calls mymem_arena_write_file makes:
-        // no fsync here, since the mystr side does none (rule 5).
+        // Exactly the calls mymem_arena_write_file makes (rule 5): write,
+        // flush, sync to disk, close.
         std::fwrite(s.data(), 1, s.size(), f);
+        std::fflush(f);
+#if defined(_WIN32)
+        _commit(_fileno(f));
+#else
+        fsync(fileno(f));
+#endif
         std::fclose(f);
         sum += (uint64_t)s.size();
     }
@@ -1130,10 +1190,23 @@ int main(int argc, char** argv) {
         for (std::size_t r = 0; r < nrow; ++r) {
             const long calls = rows[r].calls != 0 ? rows[r].calls : reps;
             const uint64_t before = g_sink;
-            const double m = ns_per_unit(
-                [&] { return rows[r].mystr(calls); }, calls, tries);
-            const double s = ns_per_unit(
-                [&] { return rows[r].std_(calls); }, calls, tries);
+            double m = 0;
+            double s = 0;
+            if (rows[r].calls != 0) {
+                // File rows: interleaved, ten times the runs (see
+                // ns_per_unit_paired).
+                ns_per_unit_paired([&] { return rows[r].mystr(calls); },
+                                   [&] { return rows[r].std_(calls); },
+                                   calls,
+                                   tries * 10,
+                                   &m,
+                                   &s);
+            } else {
+                m = ns_per_unit(
+                    [&] { return rows[r].mystr(calls); }, calls, tries);
+                s = ns_per_unit(
+                    [&] { return rows[r].std_(calls); }, calls, tries);
+            }
             std::printf("%-24s %12.1f %12.1f %9.2fx\n",
                         rows[r].label,
                         m,
