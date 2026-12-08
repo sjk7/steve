@@ -15,6 +15,10 @@
 #include <string.h>
 
 #define FILE_ARENA "mymem_fail_arena.bin"
+/* Its own file: ctest runs each test function as a separate process, in
+ * parallel, in the same folder, and sharing FILE_ARENA with
+ * mymem_failure_test_main let one delete or overwrite the other's file. */
+#define FILE_OVERFLOW "mymem_overflow_arena.bin"
 #define FILE_RAW "mymem_fail_raw.bin"
 #define FILE_MISSING "mymem_fail_missing.bin"
 #define FILE_NO_DIR "mymem_fail_no_such_dir/x.bin"
@@ -566,30 +570,31 @@ int mymem_overflow_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("files: 64-bit lengths that do not fit a uint32_t\n");
-    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (uint64_t)max + 1, NULL, 0);
+    write_arena_file(FILE_OVERFLOW, ARENA_MAGIC, 2, (uint64_t)max + 1, NULL, 0);
     expect_failure("load a header of 2^32 (uint32_t would be 0)",
-                   mymem_arena_load(a, FILE_ARENA),
+                   mymem_arena_load(a, FILE_OVERFLOW),
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967296 bytes",
                    NULL);
     expect_unchanged(a, &snap);
     /* The header claims 2^32 + 3 and 3 bytes follow: cut to a uint32_t, that
      * would be a perfectly good 3-byte file. */
-    write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, (uint64_t)max + 4, "abc", 3);
+    write_arena_file(
+        FILE_OVERFLOW, ARENA_MAGIC, 2, (uint64_t)max + 4, "abc", 3);
     expect_failure("load a header of 2^32 + 3 (uint32_t would be 3)",
-                   mymem_arena_load(a, FILE_ARENA),
+                   mymem_arena_load(a, FILE_OVERFLOW),
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
                    NULL);
     expect_unchanged(a, &snap);
     expect_failure("append a header of 2^32 + 3",
-                   mymem_arena_append_file(a, FILE_ARENA, &offset),
+                   mymem_arena_append_file(a, FILE_OVERFLOW, &offset),
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
                    NULL);
     assert(offset == UNTOUCHED);
     expect_unchanged(a, &snap);
-    remove(FILE_ARENA);
+    remove(FILE_OVERFLOW);
     mymem_arena_destroy(a);
 
     printf("a 4 GiB - 1 arena\n");

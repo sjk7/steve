@@ -1,0 +1,132 @@
+# mymem: build and test every release variant, benchmark mystr against
+# std::string, and publish the results as mymem/perf/ci_bench.md.
+#
+# Three toolchains (Linux gcc, macOS clang, Windows MSVC) times two C++
+# standards for the benchmark (17 and 23): six Release builds. Each runs the
+# tests, the benchmark's correctness checks, then the benchmark three times.
+# A last job turns the runs into one table per toolchain, a column per
+# standard, and commits it.
+name: mymem benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mymem/**"
+      - "!mymem/perf/ci_bench.md"
+      - ".github/workflows/mymem-bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes an older run's table out of date: cancel it.
+concurrency:
+  group: mymem-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: ${{ matrix.toolchain }} C++${{ matrix.std }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [linux-gcc, macos-clang, windows-msvc]
+        std: ["17", "23"]
+        include:
+          - toolchain: linux-gcc
+            os: ubuntu-latest
+          - toolchain: macos-clang
+            os: macos-latest
+          - toolchain: windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: mymem
+    steps:
+      - uses: actions/checkout@v4
+
+      # Formatting and the naming check are left out: they pin the exact
+      # clang-format and clang-tidy the Mac build uses, and a runner's
+      # versions would format differently. They are checked on every local
+      # build instead.
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DMYMEM_BENCH_CXX_STANDARD=${{ matrix.std }}
+          -DMYMEM_FORMAT_ON_BUILD=OFF
+          -DMYMEM_ENFORCE_NAMING=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test
+        run: >
+          ctest --test-dir build -C Release --output-on-failure
+          --parallel 4 --timeout 300 -E "^format"
+
+      - name: Benchmark
+        run: |
+          exe=$(find build -type f \( -name mystr_bench_test -o -name mystr_bench_test.exe \) | head -n 1)
+          echo "benchmark: $exe"
+          mkdir -p ../runs
+          # The two sides must make the same bytes before any timing counts.
+          "$exe" --checks
+          for i in 1 2 3; do
+            "$exe" > "../runs/${{ matrix.toolchain }}-${{ matrix.std }}.$i.txt"
+          done
+          cat "../runs/${{ matrix.toolchain }}-${{ matrix.std }}.1.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.toolchain }}-${{ matrix.std }}
+          path: runs/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the table
+    needs: bench
+    # Publish whatever finished: a toolchain that failed shows as "no results".
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: bench-*
+          path: runs
+          merge-multiple: true
+
+      - name: Make the table
+        run: |
+          mkdir -p runs
+          python3 mymem/tools/ci_bench_table.py runs mymem/perf/ci_bench.md "$GITHUB_SHA"
+          cat mymem/perf/ci_bench.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Pushed with the workflow's own token, which never starts another
+      # workflow run, and marked [skip ci] as well.
+      - name: Commit it
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mymem/perf/ci_bench.md
+          if git diff --cached --quiet; then
+            echo "table unchanged"
+            exit 0
+          fi
+          git commit -m "perf: CI benchmark table for ${GITHUB_SHA::10} [skip ci]"
+          for attempt in 1 2 3; do
+            if git pull --rebase && git push; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
