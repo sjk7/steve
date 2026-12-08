@@ -6,7 +6,7 @@
  * how you find a string again after a load: by its offset, never by its
  * address.
  *
- * (Real code should check for NULL and for .success, since an arena never
+ * (Real code should check for NULL and for a 0 return, since an arena never
  * grows and a push can fail. The examples skip that to stay short.)
  */
 #include "mystr.h"
@@ -99,7 +99,7 @@ static void intern(MyArena* arena) {
 static void save_and_load(MyArena* arena) {
 
     MyStr* s = mystr_new(arena, "persisted");
-    const uint32_t offset = (uint32_t)mystr_offset_of(arena, s).value;
+    const uint32_t offset = mystr_offset_of(arena, s);
 
     mymem_arena_save(arena, FILE_NAME);
 

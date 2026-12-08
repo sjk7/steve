@@ -40,11 +40,11 @@ struct MyStr {
 #define MYSTR_MAY_ALIAS
 #endif
 struct MYSTR_MAY_ALIAS MyStrBuilder {
-    char* cur;       // where the next byte goes
-    char* end;       // end of the room claimed in the arena
-    MyArena* arena;  // NULL once finished
-    MyStr* str;      // the string being built; its bytes start the room
-    MyResult failed; // success until an add fails, then that failure
+    char* cur;      // where the next byte goes
+    char* end;      // end of the room claimed in the arena
+    MyArena* arena; // NULL once finished
+    MyStr* str;     // the string being built; its bytes start the room
+    int failed;     // 1 once an add has failed (the message is set then)
 };
 
 // The small public functions a program calls in its loops (mystr_len,

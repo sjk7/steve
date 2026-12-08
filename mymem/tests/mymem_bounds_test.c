@@ -386,8 +386,8 @@ static int same(const MyArena* a, const Snapshot* s) {
 static void reset(MyArena* a) {
 
     mymem_arena_clear(a);
-    const MyResult r = mymem_arena_write(a, contents, USED);
-    assert(r.success);
+    const int r = mymem_arena_write(a, contents, USED);
+    assert(r);
     (void)r;
 }
 
@@ -400,22 +400,26 @@ static int ends_with(const char* s, const char* end) {
 
 /* A failure: the arena is unchanged, and the message is the uint32_t one
  * exactly when the value was over the limit. */
-static void expect_failure(const char* what, MyResult r, int too_large,
+static void expect_failure(const char* what, int r, int too_large,
                            const MyArena* a, const Snapshot* before) {
 
     ++case_count;
-    if (r.success) {
+    if (r) {
         MISMATCH("%s: succeeded, model says it fails", what);
         return;
     }
     if (a != NULL && !same(a, before)) {
         MISMATCH("%s: failed but changed the arena", what);
     }
-    if (too_large && !ends_with(r.message, too_large_text)) {
-        MISMATCH("%s: message '%s' lacks the uint32_t limit", what, r.message);
+    if (too_large && !ends_with(mymem_last_error(), too_large_text)) {
+        MISMATCH("%s: message '%s' lacks the uint32_t limit",
+                 what,
+                 mymem_last_error());
     }
-    if (!too_large && strstr(r.message, "uint32 max") != NULL) {
-        MISMATCH("%s: message '%s' blames the uint32_t limit", what, r.message);
+    if (!too_large && strstr(mymem_last_error(), "uint32 max") != NULL) {
+        MISMATCH("%s: message '%s' blames the uint32_t limit",
+                 what,
+                 mymem_last_error());
     }
 }
 
@@ -428,7 +432,7 @@ static void expect_null(const char* what, const void* p, int too_large,
         MISMATCH("%s: returned a pointer, model says NULL", what);
         return;
     }
-    expect_failure(what, mymem_last_error(), too_large, a, before);
+    expect_failure(what, 0, too_large, a, before);
 }
 
 /* A size_t can hold it (always on 64-bit; on 32-bit, only uint32_t values). */
@@ -469,10 +473,10 @@ static void api_sizes(MyArena* a) {
         const Snapshot before = take(a);
 
         /* write */
-        MyResult r = mymem_arena_write(a, src, n);
+        int r = mymem_arena_write(a, src, n);
         if (v <= free_bytes) {
             ++case_count;
-            if (!r.success || mymem_arena_get_used(a) != USED + v) {
+            if (!r || mymem_arena_get_used(a) != USED + v) {
                 MISMATCH("write %llu bytes failed", (unsigned long long)v);
             }
             reset(a);
@@ -484,7 +488,7 @@ static void api_sizes(MyArena* a) {
         r = mymem_arena_pop(a, n);
         if (v <= USED) {
             ++case_count;
-            if (!r.success || mymem_arena_get_used(a) != USED - v) {
+            if (!r || mymem_arena_get_used(a) != USED - v) {
                 MISMATCH("pop %llu failed", (unsigned long long)v);
             }
             reset(a);
@@ -494,7 +498,7 @@ static void api_sizes(MyArena* a) {
         r = mymem_arena_pop_to(a, n);
         if (v <= USED) {
             ++case_count;
-            if (!r.success || mymem_arena_get_used(a) != v) {
+            if (!r || mymem_arena_get_used(a) != v) {
                 MISMATCH("pop_to %llu failed", (unsigned long long)v);
             }
             reset(a);
@@ -508,7 +512,7 @@ static void api_sizes(MyArena* a) {
         r = mymem_arena_load(a, BOUNDS_FILE);
         if (v <= CAPACITY) {
             ++case_count;
-            if (!r.success || mymem_arena_get_used(a) != v) {
+            if (!r || mymem_arena_get_used(a) != v) {
                 MISMATCH("load of %llu bytes failed", (unsigned long long)v);
             }
             reset(a);
@@ -519,8 +523,7 @@ static void api_sizes(MyArena* a) {
         r = mymem_arena_append_file(a, BOUNDS_FILE, &at);
         if (v <= free_bytes) {
             ++case_count;
-            if (!r.success || at != USED ||
-                mymem_arena_get_used(a) != USED + v) {
+            if (!r || at != USED || mymem_arena_get_used(a) != USED + v) {
                 MISMATCH("append of %llu bytes failed", (unsigned long long)v);
             }
             reset(a);
@@ -558,7 +561,7 @@ static void api_sizes(MyArena* a) {
             r = mymem_arena_get(a, (size_t)off, dst, n);
             if (ok) {
                 ++case_count;
-                if (!r.success || memcmp(dst, contents + off, (size_t)v) != 0) {
+                if (!r || memcmp(dst, contents + off, (size_t)v) != 0) {
                     MISMATCH("get(%llu, %llu)",
                              (unsigned long long)off,
                              (unsigned long long)v);
@@ -661,8 +664,8 @@ static void api_create(void) {
     assert(big != NULL);
     assert(mymem_arena_get_capacity(big) == MAX32);
     const char one = '1';
-    MyResult r = mymem_arena_write(big, &one, 1);
-    assert(r.success);
+    int r = mymem_arena_write(big, &one, 1);
+    assert(r);
     const Snapshot after_one = take(big);
 
     /* With 1 byte used, MAX32 more bytes is not over the limit: it just
@@ -710,16 +713,13 @@ static int thread_saw_clean_start = 0;
 static void thread_body(void) {
 
     /* A new thread has seen no failure yet. */
-    thread_saw_clean_start = mymem_last_error().success == 1;
+    thread_saw_clean_start = mymem_last_error()[0] == '\0';
     MyArena* a = mymem_arena_create(64);
     assert(a != NULL);
     const uchar* p = mymem_arena_read(a, 100, 1);
     assert(p == NULL);
     (void)p;
-    snprintf(thread_message,
-             sizeof(thread_message),
-             "%s",
-             mymem_last_error().message);
+    snprintf(thread_message, sizeof(thread_message), "%s", mymem_last_error());
     mymem_arena_destroy(a);
 }
 
@@ -745,7 +745,7 @@ static void per_thread_messages(void) {
     const MyArena* none = mymem_arena_create((size_t)MAX32 + 1);
     (void)none;
     char mine[256];
-    snprintf(mine, sizeof(mine), "%s", mymem_last_error().message);
+    snprintf(mine, sizeof(mine), "%s", mymem_last_error());
 #ifdef _WIN32
     HANDLE t = CreateThread(NULL, 0, thread_entry, NULL, 0, NULL);
     assert(t != NULL);
@@ -766,7 +766,7 @@ static void per_thread_messages(void) {
     if (strstr(thread_message, "offset 100") == NULL) {
         MISMATCH("other thread's message: '%s'", thread_message);
     }
-    if (strcmp(mymem_last_error().message, mine) != 0) {
+    if (strcmp(mymem_last_error(), mine) != 0) {
         MISMATCH("the other thread overwrote this thread's message");
     }
     if (mismatch_count == mismatches_before) {

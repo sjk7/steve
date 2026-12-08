@@ -198,11 +198,11 @@ static void save_and_load(void) {
     const char* file = "intern_example.bin";
     MyArena* saved = mymem_arena_create(1u << 16);
     MyStr* before = mystr_intern(saved, "content-type");
-    const uint32_t offset = mystr_offset_of(saved, before).value;
-    check(mymem_arena_save(saved, file).success != 0, "save");
+    const uint32_t offset = mystr_offset_of(saved, before);
+    check(mymem_arena_save(saved, file) != 0, "save");
 
     MyArena* loaded = mymem_arena_create(1u << 16);
-    check(mymem_arena_load(loaded, file).success != 0, "load");
+    check(mymem_arena_load(loaded, file) != 0, "load");
     const MyStr* at = mystr_at(loaded, offset);
     MyStr* again = mystr_intern(loaded, "content-type");
     printf("    after load, interning \"content-type\" returns the %s\n",

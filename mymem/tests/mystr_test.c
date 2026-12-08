@@ -121,7 +121,7 @@ static void intern_survives_pops(void) {
     const uint32_t mark = mymem_arena_get_used(ia);
     MyStr* g1 = mystr_intern(ia, "gamma");
     assert(g1 != NULL);
-    assert(mymem_arena_pop_to(ia, mark).success);
+    assert(mymem_arena_pop_to(ia, mark));
     MyStr* g2 = mystr_intern(ia, "gamma");
     assert(g2 != NULL && strcmp(mystr_cstr(g2), "gamma") == 0);
     assert(mystr_intern(ia, "gamma") == g2);
@@ -605,20 +605,20 @@ int mystr_test_main(void) {
     MyStr* in3 = mystr_intern(a, "other");
     assert(in3 != NULL && in3 != in1);
     assert(mystr_intern(a, "hello") != NULL);
-    const uint32_t in1_offset = (uint32_t)mystr_offset_of(a, in1).value;
+    const uint32_t in1_offset = mystr_offset_of(a, in1);
 
     /* Offsets: found again by offset, in this arena. Save the offset in a
      * variable: later calls (interning, here) push more and may move the
      * intern header, but never move a string that is already there. */
-    MyResult off = mystr_offset_of(a, in1);
-    assert(off.success);
-    assert(mystr_at(a, off.value) == in1);
+    const uint32_t off = mystr_offset_of(a, in1);
+    assert(off != MYMEM_NO_OFFSET);
+    assert(mystr_at(a, off) == in1);
 
     /* Save, load into a fresh arena: every offset still names its string. */
-    assert(mymem_arena_save(a, STR_FILE).success);
+    assert(mymem_arena_save(a, STR_FILE));
     MyArena* loaded = mymem_arena_create(4096);
     assert(loaded != NULL);
-    assert(mymem_arena_load(loaded, STR_FILE).success);
+    assert(mymem_arena_load(loaded, STR_FILE));
     const MyStr* reloaded = mystr_at(loaded, in1_offset);
     assert(reloaded != NULL && strcmp(mystr_cstr(reloaded), "key") == 0);
     /* The loaded copy is a new address, but the same string. */

@@ -815,7 +815,7 @@ uint64_t mystr_hash_compute(const MyStr* s) {
     return m->hash;
 }
 
-MyResult mystr_offset_of(const MyArena* arena, const MyStr* s) {
+uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s) {
 
     if (!in_arena(arena, s)) {
         // Pass a pointer that cannot be in the arena: the message says so.
@@ -1163,14 +1163,15 @@ static uint32_t offset_in(MyArena* arena, const char* p) {
     return (uint32_t)((const uchar*)p - arena->data); // a field read, no call
 }
 
-// Mark `b` failed with `r`: from now on every add takes the slow path (cur and
-// end are NULL) and reports `r`, and end() returns NULL.
-static MyResult builder_fail(MyStrBuilder* b, MyResult r) {
+// Mark `b` failed, after the failure's message is set: from now on every add
+// takes the slow path (cur and end are NULL) and returns 0, and end() returns
+// NULL. Returns 0, for `return builder_fail(b)`.
+static int builder_fail(MyStrBuilder* b) {
 
-    b->failed = r;
+    b->failed = 1;
     b->cur = NULL;
     b->end = NULL;
-    return r;
+    return 0;
 }
 
 // Give back the room after `cur`, if the builder is still at the top of its
@@ -1192,7 +1193,7 @@ static int give_back_room(MyStrBuilder* b) {
 // so the room cannot grow in place: lay down a new header and room at the top
 // of the arena and move the bytes so far there. The old copy stays behind as
 // unused space. Rare, so it is a copy and not a smarter scheme.
-static MyResult move_to_top(MyStrBuilder* b, size_t want, size_t need) {
+static int move_to_top(MyStrBuilder* b, size_t want, size_t need) {
 
     const size_t have = (size_t)(b->cur - b->str->bytes);
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
@@ -1204,7 +1205,7 @@ static MyResult move_to_top(MyStrBuilder* b, size_t want, size_t need) {
             b->arena, sizeof(MyStr) + have + want, 1, align);
     }
     if (p == NULL) {
-        return builder_fail(b, mymem_last_error());
+        return builder_fail(b); // the push set the message
     }
     MyStr* moved = (MyStr*)(void*)p;
     if (have != 0) {
@@ -1213,15 +1214,14 @@ static MyResult move_to_top(MyStrBuilder* b, size_t want, size_t need) {
     b->str = moved;
     b->cur = moved->bytes + have;
     b->end = b->cur + want;
-    const MyResult ok = {1, "", 0};
-    return ok;
+    return 1;
 }
 
 // Make room for at least `need` more bytes after cur. `data` is what the
 // caller wants to write (NULL for add_fmt and reserve): if even `need` bytes
 // cannot be had, the failure message is the one mymem_arena_write gives for
 // it, so a builder's add fails with the same words as an arena's write.
-static MyResult grow(MyStrBuilder* b, size_t need, const void* data) {
+static int grow(MyStrBuilder* b, size_t need, const void* data) {
 
     // Double: the room so far is at least the bytes so far, so growth is
     // logarithmic and the slow path is rare.
@@ -1242,20 +1242,19 @@ static MyResult grow(MyStrBuilder* b, size_t need, const void* data) {
         if (data != NULL) {
             // Fails exactly as the push did, with the write's wording; the
             // arena is unchanged either way.
-            const MyResult w = mymem_arena_write(b->arena, data, need);
-            if (w.success) { // the commit that failed above worked this time
+            if (mymem_arena_write(b->arena, data, need)) {
+                // The commit that failed above worked this time.
                 b->cur += need;
                 b->end = b->cur;
-                return w;
+                return 1;
             }
-            return builder_fail(b, w);
+            return builder_fail(b); // with the write's message
         }
-        return builder_fail(b, mymem_last_error());
+        return builder_fail(b); // the push set the message
     }
     assert(room == b->cur); // align 1 at the top: lands right after the bytes
     b->end = room + want;
-    const MyResult ok = {1, "", 0};
-    return ok;
+    return 1;
 }
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena) {
@@ -1280,9 +1279,7 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     b->arena = arena;
     b->cur = b->str->bytes;
     b->end = (char*)mymem_arena_get_data(arena) + mymem_arena_get_used(arena);
-    b->failed.success = 1;
-    b->failed.message = "";
-    b->failed.value = 0;
+    b->failed = 0;
     return b;
 }
 
@@ -1324,9 +1321,7 @@ MyStrBuilder* mystr_builder_init(MyStrBuilderSpace* space, MyArena* arena) {
     b->arena = arena;
     b->cur = b->str->bytes;
     b->end = (char*)arena->data + arena->used_bytes;
-    b->failed.success = 1;
-    b->failed.message = "";
-    b->failed.value = 0;
+    b->failed = 0;
     return b;
 }
 
@@ -1335,7 +1330,7 @@ int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
     if (b == NULL || b->arena == NULL) {
         return 0;
     }
-    if (!b->failed.success) {
+    if (b->failed) {
         return 0; // a failed builder stays failed
     }
     if (n <= (size_t)(b->end - b->cur)) { // fits after all (an empty add)
@@ -1345,10 +1340,10 @@ int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
         }
         return 1;
     }
-    const MyResult r = grow(b, n, data);
-    if (!r.success || b->end == b->cur) {
+    const int grown = grow(b, n, data);
+    if (!grown || b->end == b->cur) {
         // Failed, or the write fallback already wrote the bytes.
-        return r.success != 0;
+        return grown;
     }
     memcpy(b->cur, data, n);
     b->cur += n;
@@ -1418,24 +1413,23 @@ int mystr_builder_reserve(MyStrBuilder* b, size_t n) {
     if (b == NULL || b->arena == NULL) {
         return 0;
     }
-    if (!b->failed.success) {
+    if (b->failed) {
         return 0; // a failed builder stays failed
     }
     // Room for the n bytes and the NUL end() writes after them.
     if ((uint64_t)n >= (uint64_t)MYMEM_MAX_SIZE) {
         char text[32];
         snprintf(text, sizeof text, "%llu", (unsigned long long)n);
-        (void)builder_fail(
-            b,
-            mymem_fail("cannot reserve %s bytes in a string builder: uint32 "
-                       "max is the maximum size: 4294967295 bytes",
-                       text));
+        (void)mymem_fail("cannot reserve %s bytes in a string builder: uint32 "
+                         "max is the maximum size: 4294967295 bytes",
+                         text);
+        (void)builder_fail(b);
         return 0;
     }
     if (n + 1 <= (size_t)(b->end - b->cur)) {
         return 1;
     }
-    return grow(b, n + 1, NULL).success != 0;
+    return grow(b, n + 1, NULL);
 }
 
 int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
@@ -1443,7 +1437,7 @@ int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     if (b == NULL || b->arena == NULL) {
         return 0;
     }
-    if (!b->failed.success) {
+    if (b->failed) {
         return 0; // a failed builder stays failed
     }
     // Format straight into the room. vsnprintf writes a NUL after the text,
@@ -1467,11 +1461,10 @@ int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     va_end(once);
     if (len < 0) {
         va_end(args);
-        (void)builder_fail(
-            b,
-            mymem_fail("cannot add to a string builder: '%s' is not a valid "
-                       "format",
-                       fmt));
+        (void)mymem_fail("cannot add to a string builder: '%s' is not a valid "
+                         "format",
+                         fmt);
+        (void)builder_fail(b);
         return 0;
     }
     if ((size_t)len < room) {
@@ -1481,8 +1474,7 @@ int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     }
     // Too long for the room: grow to fit the text and its NUL, then format
     // again into the new room.
-    const MyResult r = grow(b, (size_t)len + 1, NULL);
-    if (!r.success) {
+    if (!grow(b, (size_t)len + 1, NULL)) {
         va_end(args);
         return 0;
     }
@@ -1498,12 +1490,12 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         assert(b != NULL && b->arena != NULL); /* a live builder */
         return NULL;
     }
-    if (!b->failed.success) {
+    if (b->failed) {
         b->arena = NULL;
         return NULL;
     }
     // Room for the NUL.
-    if (b->cur == b->end && !grow(b, 1, NULL).success) {
+    if (b->cur == b->end && !grow(b, 1, NULL)) {
         b->arena = NULL;
         return NULL;
     }
