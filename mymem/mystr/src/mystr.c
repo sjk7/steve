@@ -602,6 +602,61 @@ int mystr_cmp_qsort(const void* a, const void* b) {
     return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
 }
 
+// --- mystr_sort and mystr_sort_by
+// ---------------------------------------------
+//
+// qsort reaches the compare through a function pointer on every step, which
+// no compiler sees through; on MSVC that cost 1.15-1.21x against std::sort.
+// mystr_sort has the fixed order inline. mystr_sort_by takes any order (case
+// folding, a locale, a field) and pays one call per compare, as qsort does,
+// but with typed strings and no casts.
+
+enum { SORT_SHORT_RUN = 16 };
+
+static void sort_swap(MyStr** a, size_t i, size_t j) {
+
+    MyStr* const t = a[i];
+    a[i] = a[j];
+    a[j] = t;
+}
+
+static unsigned sort_depth(size_t n) {
+
+    unsigned depth = 0;
+    for (size_t m = n; m > 1; m >>= 1) {
+        depth += 2; // 2 * log2(n), as introsort's bound
+    }
+    return depth;
+}
+
+#define SORT_FN(name) sort_fixed_##name
+#define SORT_CMP(a, b) mystr_cmp((a), (b))
+#include "mystr_sort_impl.h"
+#undef SORT_FN
+#undef SORT_CMP
+
+#define SORT_FN(name) sort_by_##name
+#define SORT_CMP(a, b) cmp((a), (b))
+#include "mystr_sort_impl.h"
+#undef SORT_FN
+#undef SORT_CMP
+
+void mystr_sort(MyStr** strs, size_t n) {
+
+    if (strs == NULL || n < 2) {
+        return;
+    }
+    sort_fixed_intro(strs, n, sort_depth(n), NULL);
+}
+
+void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp) {
+
+    if (strs == NULL || n < 2 || cmp == NULL) {
+        return;
+    }
+    sort_by_intro(strs, n, sort_depth(n), cmp);
+}
+
 // The wyhash construction: each 16 bytes folded by one 64x64->128 multiply
 // (mum: the two halves of the product xored), with three independent lanes
 // past 48 bytes so the multiplies overlap. Short strings take two reads that
@@ -1180,31 +1235,32 @@ MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena) {
     return b;
 }
 
-MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
+int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
-        return mymem_last_error();
+        return 0;
     }
     if (!b->failed.success) {
-        return b->failed; // a failed builder stays failed
+        return 0; // a failed builder stays failed
     }
     if (n <= (size_t)(b->end - b->cur)) { // fits after all (an empty add)
         if (n != 0) {
             memcpy(b->cur, data, n);
             b->cur += n;
         }
-        return b->failed;
+        return 1;
     }
     const MyResult r = grow(b, n, data);
     if (!r.success || b->end == b->cur) {
-        return r; // failed, or the write fallback already wrote the bytes
+        // Failed, or the write fallback already wrote the bytes.
+        return r.success != 0;
     }
     memcpy(b->cur, data, n);
     b->cur += n;
-    return r;
+    return 1;
 }
 
-MyResult mystr_builder_add_int(MyStrBuilder* b, long long v) {
+int mystr_builder_add_int(MyStrBuilder* b, long long v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1214,7 +1270,7 @@ MyResult mystr_builder_add_int(MyStrBuilder* b, long long v) {
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
+int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1222,43 +1278,43 @@ MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
+int mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
 
     return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
 }
 
-MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n) {
+int mystr_builder_reserve(MyStrBuilder* b, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
-        return mymem_last_error();
+        return 0;
     }
     if (!b->failed.success) {
-        return b->failed;
+        return 0; // a failed builder stays failed
     }
     // Room for the n bytes and the NUL end() writes after them.
     if ((uint64_t)n >= (uint64_t)MYMEM_MAX_SIZE) {
         char text[32];
         snprintf(text, sizeof text, "%llu", (unsigned long long)n);
-        return builder_fail(
+        (void)builder_fail(
             b,
             mymem_fail("cannot reserve %s bytes in a string builder: uint32 "
                        "max is the maximum size: 4294967295 bytes",
                        text));
+        return 0;
     }
     if (n + 1 <= (size_t)(b->end - b->cur)) {
-        const MyResult ok = {1, "", 0};
-        return ok;
+        return 1;
     }
-    return grow(b, n + 1, NULL);
+    return grow(b, n + 1, NULL).success != 0;
 }
 
-MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
+int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
 
     if (b == NULL || b->arena == NULL) {
-        return mymem_last_error();
+        return 0;
     }
     if (!b->failed.success) {
-        return b->failed;
+        return 0; // a failed builder stays failed
     }
     // Format straight into the room. vsnprintf writes a NUL after the text,
     // inside the room, which the next add or end() overwrites.
@@ -1274,35 +1330,36 @@ MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     if (quick >= 0) {
         va_end(args);
         b->cur += quick;
-        return b->failed;
+        return 1;
     }
     va_copy(once, args);
     const int len = vsnprintf(b->cur, room, fmt, once);
     va_end(once);
     if (len < 0) {
         va_end(args);
-        return builder_fail(
+        (void)builder_fail(
             b,
             mymem_fail("cannot add to a string builder: '%s' is not a valid "
                        "format",
                        fmt));
+        return 0;
     }
     if ((size_t)len < room) {
         va_end(args);
         b->cur += len;
-        return b->failed;
+        return 1;
     }
     // Too long for the room: grow to fit the text and its NUL, then format
     // again into the new room.
     const MyResult r = grow(b, (size_t)len + 1, NULL);
     if (!r.success) {
         va_end(args);
-        return r;
+        return 0;
     }
     vsnprintf(b->cur, (size_t)len + 1, fmt, args);
     va_end(args);
     b->cur += len;
-    return r;
+    return 1;
 }
 
 MyStr* mystr_builder_end(MyStrBuilder* b) {

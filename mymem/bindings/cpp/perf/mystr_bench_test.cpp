@@ -22,7 +22,7 @@
 //   4. Same algorithm class where std has one: intern is a hash table on
 //      both sides (std::unordered_set), sort is std::sort on both sides in
 //      its own row. Rows that deliberately differ say so in their label:
-//      qsort (the C API) and the cached hash (a feature std lacks).
+//      mystr_sort (the C API) and the cached hash (a feature std lacks).
 //   5. Same I/O calls: fopen/fread/fwrite/fclose on both sides, no extra
 //      flush or sync on either.
 //
@@ -731,23 +731,23 @@ uint64_t sort_mystr(long n) {
     // g_mystrs pointers instead would skip the copy std pays.
     static MyArena* kept = NULL;
     MyArena* a = reuse_arena(&kept, bytes_for(n));
-    static std::vector<const MyStr*> strs;
+    static std::vector<MyStr*> strs;
     strs.clear();
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
         const std::string& text = g_pieces[(std::size_t)i];
         strs.push_back(mystr_new_exact(a, text.data(), text.size()));
     }
-    qsort(strs.data(), (std::size_t)n, sizeof(MyStr*), mystr_cmp_qsort);
+    mystr_sort(strs.data(), (std::size_t)n);
     const uint64_t sum = mystr_len(strs[0]) + (uint64_t)n;
     return sum;
 }
 
 // The like-for-like sort: the same algorithm on both sides, so the row
-// measures the strings and the comparator rather than qsort's indirection.
-// qsort is what a C caller has, and its own row keeps it honest, but it can
-// never match a template sort that inlines the comparison - that is a
-// property of the C standard library, not of these strings.
+// measures the strings and the comparator alone. The row above is what a C
+// caller has: mystr_sort, an introsort with mystr_cmp inlined, which
+// replaced qsort there (qsort calls the comparator through a pointer and
+// lost to std::sort on MSVC for that reason alone).
 uint64_t sort_inline_mystr(long n) {
 
     static MyArena* kept = NULL;
@@ -1092,7 +1092,7 @@ int main(int argc, char** argv) {
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
         {"hash cached vs std::hash", hash_hit_mystr, hash_hit_std, 0},
-        {"sort (qsort) vs std::sort", sort_mystr, sort_std, 0},
+        {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
         {"sort (std::sort+cmp) vs std::sort", sort_inline_mystr, sort_std, 0},
         {"intern vs std::unordered_set",
          intern_multi_mystr,
