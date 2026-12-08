@@ -1,6 +1,6 @@
 # mystr vs std::string — debug build
 
-**Generated 2026-12-08 04:45:16 GMT to 2026-12-08 04:52:59 GMT on Darwin arm64: 30 runs, median of 5 per configuration.**
+**Generated 2026-12-08 14:47:49 GMT to 2026-12-08 15:01:34 GMT on Darwin arm64: 30 runs, median of 5 per configuration.**
 
 50,000 calls per operation, the median of 5 timed runs after 4 warm-ups, in
 each of 5 process runs per configuration; the table shows the median of those.
@@ -66,15 +66,17 @@ What each row pairs:
 
 | row | where | by | why |
 |---|---|---|---|
-| builder vs `+=`, 64 bytes | clang | 1.05-1.14x (a tie with `reserve`) | at 8 bytes mystr now wins 1.25-1.31x on clang. A program built in Debug calls the builder's add out of line (no LTO in Debug), and at 64 bytes that call is the difference. MSVC wins 1.6-2.1x, MinGW 3.2-4.6x. |
-| `read file` | clang 1.26-1.27x; others up to 1.13x~ | | debug builds fill discarded arena memory with 0xDD to catch use-after-clear, so clearing the arena between reads writes the 1 MiB file's bytes a second time. Release builds don't, and the row ties. |
-| `write file` | a few columns | 1.04-1.10x~ | file I/O noise: every such cell is marked `~`, and other columns go to mystr. A tie. |
+| `read file` | clang 1.26-1.27x; MSVC and MinGW 1.04-1.08x | | debug builds fill discarded arena memory with 0xDD to catch use-after-clear, so clearing the arena between reads writes the 1 MiB file's bytes a second time. Release builds don't, and the row ties. |
+
+The 64-byte builder, std 1.05-1.14x on clang in the previous report, is now
+mystr 1.03-1.04x (a tie unreserved on C++23); at 8 bytes mystr wins 1.3x on
+clang, 2.0x on MSVC and 4.4-4.6x on MinGW. `write file` ties everywhere.
 
 The library is built at `-O1` in Debug on gcc and clang (`MYMEM_OPTIMIZE_IN_DEBUG`,
 on by default), as libc++ and libstdc++ are optimised even in a debug program.
 Built at `-O0`, mystr's debug builder ran at 0.96x of `+=`, because libc++'s
 `append` is precompiled optimised code and mystr's was not; at `-O1` it runs
-at 1.27x, and every other debug row about doubled. MSVC's Debug runtime checks
+at 1.3x, and every other debug row about doubled. MSVC's Debug runtime checks
 (`/RTC1`) cannot be combined with optimisation, so its library stays `/Od`; it
 wins the builder anyway.
 
@@ -102,6 +104,11 @@ These notes replace older ones that described code since rewritten:
 - `eq` and `cmp` are inline and compare 8 bytes at a time in optimised
   builds; `cmp` byte-swaps to keep `memcmp` order.
 - The builder's `add` is inline: only growing the room is a call.
+- mystr claims arena space inline whenever the room is already committed:
+  in `new`, `fmt`'s fallback, `builder_begin`, `builder_init` and a builder's
+  growth. Only a commit, a failure or a rare move calls `mymem_arena_push`.
+  Without LTO that took `builder_begin` + add + end from 23.1 to 16.6 ns and
+  a builder grown to 1 KB from 128 to 113 ns (clang, same session).
 - There is no `MyResult` any more. Everything in mymem and mystr that does
   something returns 1 or 0; pointer returns are NULL on failure; offsets are
   `MYMEM_NO_OFFSET`. `mymem_last_error()` says why, from a thread-local
@@ -120,7 +127,8 @@ These notes replace older ones that described code since rewritten:
   gcc (MinGW included, archived with `gcc-ar`), `/GL` and `/LTCG` on MSVC.
   These release tables are built that way. A same-session A/B against the
   old header-inline version found it level on almost every row. **A program
-  built without LTO gets plain calls**: on clang C++20 that measured std
+  built without LTO gets plain calls**: on clang C++20 (an earlier
+  report) that measured std
   1.67x ahead on 8-byte `new`, std 1.15x on the 64-byte builder, and mystr
   1.75x ahead on 8-byte `eq`, against a tie, mystr 1.12x and mystr 1.99x
   with LTO (same session).
@@ -132,52 +140,52 @@ These notes replace older ones that described code since rewritten:
 
 ## 8-byte pieces (SSO) — debug build
 
-| operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
+| operation | clang C++17 | clang C++23 | MSVC C++17 | MSVC C++23 | MinGW C++17 | MinGW C++23 |
 |---|---|---|---|---|---|---|
-| fmt vs `std::format` | n/a | **mystr** 31.02x (28.2/874.7) | n/a | **mystr** 17.84x~ | n/a | **mystr** 13.26x |
-| concat vs `+ to_string +` | **mystr** 10.08x (22.9/230.9) | **mystr** 10.01x (23.7/237.2) | **mystr** 20.12x~ | **mystr** 21.42x | **mystr** 14.68x | **mystr** 13.85x |
-| from_i32 vs `to_string(int)` | **mystr** 9.58x (12.0/114.9) | **mystr** 9.85x (12.0/118.2) | **mystr** 18.62x | **mystr** 18.96x | **mystr** 9.90x | **mystr** 10.47x~ |
-| from_i64 vs `to_string(long long)` | **mystr** 9.33x (12.2/113.8) | **mystr** 9.61x (12.2/117.2) | **mystr** 16.78x | **mystr** 17.59x | **mystr** 9.88x | **mystr** 10.12x~ |
-| from_u32 vs `to_string(unsigned)` | **mystr** 7.88x (14.6/115.1) | **mystr** 8.12x (14.5/117.7) | **mystr** 14.87x | **mystr** 16.03x | **mystr** 10.14x~ | **mystr** 9.56x~ |
-| sort (`mystr_sort`, C API) vs `std::sort` | **mystr** 7.21x (89.0/641.4) | **mystr** 8.50x (90.4/768.8) | **mystr** 5.76x | **mystr** 6.42x | **mystr** 16.17x | **mystr** 13.70x |
-| push_str vs `string()` | **mystr** 4.67x (13.7/64.0) | **mystr** 4.72x (13.8/65.1) | **mystr** 16.87x | **mystr** 17.25x | **mystr** 5.67x | **mystr** 6.15x |
-| cmp vs `compare` | **mystr** 11.58x (2.6/30.1) | **mystr** 12.00x~ (2.6/31.2) | **mystr** 2.39x | **mystr** 2.43x | **mystr** 12.50x | **mystr** 11.60x |
-| **hash again (cached)** vs `std::hash` | **mystr** 13.52x (2.3/31.1) | **mystr** 13.52x (2.3/31.1) | **mystr** 6.39x | **mystr** 6.50x | **mystr** 3.46x | **mystr** 3.26x |
-| hash (make + hash) vs `std::hash` | **mystr** 6.18x (13.0/80.4) | **mystr** 6.38x (12.4/79.1) | **mystr** 8.66x | **mystr** 8.55x | **mystr** 4.72x | **mystr** 5.44x |
-| new vs `std::string` | **mystr** 3.11x~ (14.0/43.5) | **mystr** 3.22x~ (12.9/41.5) | **mystr** 16.11x | **mystr** 16.66x | **mystr** 4.26x | **mystr** 4.96x |
-| eq vs `==` | **mystr** 7.33x (2.7/19.8) | **mystr** 7.07x~ (2.8/19.8) | **mystr** 2.41x | **mystr** 2.43x | **mystr** 14.29x | **mystr** 12.61x |
-| sort (`std::sort`) vs `std::sort` | **mystr** 5.88x (111.3/654.2) | **mystr** 6.63x (114.3/757.7) | **mystr** 4.00x | **mystr** 4.90x | **mystr** 7.55x | **mystr** 6.45x |
-| fmt vs `snprintf` | **mystr** 3.87x (28.8/111.4) | **mystr** 4.03x (28.1/113.2) | **mystr** 7.07x | **mystr** 7.18x~ | **mystr** 3.27x | **mystr** 3.60x |
-| intern vs `std::unordered_set` | **mystr** 5.39x (46.8/252.3) | **mystr** 5.46x (46.0/251.3) | **mystr** 3.25x~ | **mystr** 3.30x | **mystr** 4.68x | **mystr** 4.65x |
-| builder (reserved) vs `+=` (reserved) | **mystr** 1.31x~ (10.6/13.9) | **mystr** 1.27x~ (10.9/13.8) | **mystr** 2.08x~ | **mystr** 2.14x | **mystr** 4.56x | **mystr** 4.41x |
-| builder vs `+=` | **mystr** 1.25x~ (11.0/13.8) | **mystr** 1.27x~ (10.9/13.8) | **mystr** 2.07x~ | **mystr** 2.12x | **mystr** 4.51x | **mystr** 4.33x |
-| read file vs `std::string` | std 1.26x (5.221e+04/4.133e+04) | std 1.27x (5.233e+04/4.126e+04) | std 1.13x~ | tie | std 1.07x~ | std 1.09x~ |
-| write file vs `std::string` | **mystr** 1.06x~ (5.253e+05/5.582e+05) | tie~ | tie~ | tie~ | std 1.04x~ | tie~ |
+| fmt vs `std::format` | n/a | **mystr** 30.64x (45.6/1397.3) | n/a | **mystr** 18.37x | n/a | **mystr** 21.82x |
+| concat vs `+ to_string +` | **mystr** 8.92x (41.5/370.0) | **mystr** 9.14x (41.6/380.4) | **mystr** 20.50x | **mystr** 20.30x | **mystr** 14.82x | **mystr** 12.73x~ |
+| from_i32 vs `to_string(int)` | **mystr** 9.59x (19.3/185.1) | **mystr** 9.97x (19.2/191.5) | **mystr** 18.00x | **mystr** 19.24x | **mystr** 11.11x~ | **mystr** 10.60x~ |
+| from_i64 vs `to_string(long long)` | **mystr** 9.37x (19.5/182.7) | **mystr** 9.49x (19.7/186.9) | **mystr** 17.01x | **mystr** 17.03x | **mystr** 10.78x | **mystr** 10.62x |
+| from_u32 vs `to_string(unsigned)` | **mystr** 7.88x (23.4/184.3) | **mystr** 8.12x (23.6/191.6) | **mystr** 15.31x | **mystr** 15.76x | **mystr** 10.92x~ | **mystr** 10.66x~ |
+| sort (`mystr_sort`, C API) vs `std::sort` | **mystr** 7.16x (143.9/1030.9) | **mystr** 8.71x (139.5/1215.0) | **mystr** 5.87x | **mystr** 6.49x~ | **mystr** 13.91x | **mystr** 13.73x |
+| push_str vs `string()` | **mystr** 4.65x (22.3/103.8) | **mystr** 4.80x (22.0/105.5) | **mystr** 16.57x | **mystr** 18.10x | **mystr** 6.55x | **mystr** 6.13x |
+| cmp vs `compare` | **mystr** 11.83x (4.1/48.5) | **mystr** 11.80x (4.1/48.4) | **mystr** 2.39x | **mystr** 2.39x | **mystr** 12.48x | **mystr** 11.65x~ |
+| **hash again (cached)** vs `std::hash` | **mystr** 13.43x (3.7/49.7) | **mystr** 13.46x (3.7/49.8) | **mystr** 6.66x | **mystr** 6.09x | **mystr** 3.43x | **mystr** 3.25x |
+| hash (make + hash) vs `std::hash` | **mystr** 6.16x (19.4/119.6) | **mystr** 6.19x (19.7/121.9) | **mystr** 8.38x | **mystr** 8.61x | **mystr** 5.29x | **mystr** 5.48x~ |
+| new vs `std::string` | **mystr** 3.19x (20.6/65.8) | **mystr** 3.19x (20.9/66.6) | **mystr** 16.03x | **mystr** 17.22x | **mystr** 4.83x | **mystr** 4.93x |
+| eq vs `==` | **mystr** 7.20x (4.4/31.7) | **mystr** 7.68x (4.4/33.8) | **mystr** 2.45x | **mystr** 2.39x | **mystr** 14.45x | **mystr** 12.84x~ |
+| sort (`std::sort`) vs `std::sort` | **mystr** 5.54x~ (183.9/1019.2) | **mystr** 6.94x (178.0/1235.6) | **mystr** 4.04x | **mystr** 4.97x~ | **mystr** 7.17x | **mystr** 6.47x |
+| fmt vs `snprintf` | **mystr** 3.94x (45.6/179.7) | **mystr** 3.99x~ (45.7/182.2) | **mystr** 7.10x | **mystr** 7.33x | **mystr** 3.72x | **mystr** 3.49x |
+| intern vs `std::unordered_set` | **mystr** 5.42x~ (75.0/406.3) | **mystr** 5.43x~ (75.2/408.2) | **mystr** 3.28x | **mystr** 3.28x~ | **mystr** 4.71x | **mystr** 4.72x |
+| builder vs `+=` | **mystr** 1.30x (16.9/22.0) | **mystr** 1.30x (16.9/22.0) | **mystr** 2.00x | **mystr** 2.03x~ | **mystr** 4.59x | **mystr** 4.42x |
+| builder (reserved) vs `+=` (reserved) | **mystr** 1.31x (16.8/22.0) | **mystr** 1.28x (17.2/22.0) | **mystr** 1.99x | **mystr** 2.01x | **mystr** 4.64x | **mystr** 4.44x |
+| read file vs `std::string` | std 1.27x~ (8.408e+04/6.626e+04) | std 1.27x (8.409e+04/6.631e+04) | tie~ | std 1.08x | std 1.08x~ | std 1.07x~ |
+| write file vs `std::string` | tie | tie | tie | tie~ | tie | tie |
 
 Debug build. Winner over the loser; ns in parentheses for clang, mystr/std. Rows are sorted by the size of the difference, averaged over the columns, largest first, whichever side wins.
 
 ## 64-byte pieces (non-SSO / heap) — debug build
 
-| operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 | MinGW C++11 | MinGW C++20 |
+| operation | clang C++17 | clang C++23 | MSVC C++17 | MSVC C++23 | MinGW C++17 | MinGW C++23 |
 |---|---|---|---|---|---|---|
-| fmt vs `std::format` | n/a | **mystr** 30.44x (28.9/879.7) | n/a | **mystr** 17.60x~ | n/a | **mystr** 13.35x~ |
-| **hash again (cached)** vs `std::hash` | **mystr** 21.33x (2.4/51.2) | **mystr** 21.33x (2.4/51.2) | **mystr** 40.02x | **mystr** 40.84x | **mystr** 4.32x | **mystr** 4.23x |
-| concat vs `+ to_string +` | **mystr** 10.25x (22.5/230.7) | **mystr** 10.40x (22.7/236.1) | **mystr** 20.10x | **mystr** 21.82x | **mystr** 14.76x | **mystr** 13.60x |
-| from_i32 vs `to_string(int)` | **mystr** 9.57x (12.0/114.8) | **mystr** 9.82x (12.0/117.8) | **mystr** 18.22x | **mystr** 18.93x | **mystr** 10.48x | **mystr** 11.06x~ |
-| from_i64 vs `to_string(long long)` | **mystr** 9.30x (12.2/113.4) | **mystr** 9.53x (12.2/116.3) | **mystr** 16.97x | **mystr** 17.65x | **mystr** 10.01x | **mystr** 9.79x~ |
-| from_u32 vs `to_string(unsigned)` | **mystr** 7.94x (14.5/115.2) | **mystr** 8.08x~ (14.6/117.9) | **mystr** 15.06x | **mystr** 15.93x | **mystr** 10.17x | **mystr** 10.18x~ |
-| new vs `std::string` | **mystr** 4.61x (16.8/77.4) | **mystr** 4.57x (16.7/76.3) | **mystr** 21.90x~ | **mystr** 21.64x | **mystr** 5.23x | **mystr** 5.74x |
-| push_str vs `string()` | **mystr** 4.92x~ (18.5/91.1) | **mystr** 4.94x (18.5/91.4) | **mystr** 20.20x | **mystr** 21.12x | **mystr** 3.98x | **mystr** 4.15x |
-| cmp vs `compare` | **mystr** 9.31x (3.2/29.8) | **mystr** 9.31x (3.2/29.8) | **mystr** 2.93x~ | **mystr** 2.78x~ | **mystr** 11.39x | **mystr** 10.52x |
-| eq vs `==` | **mystr** 6.85x (2.7/18.5) | **mystr** 6.81x (2.7/18.4) | **mystr** 2.78x | **mystr** 2.81x~ | **mystr** 15.31x | **mystr** 13.83x |
-| sort (`mystr_sort`, C API) vs `std::sort` | **mystr** 5.10x (108.4/553.2) | **mystr** 5.79x (116.3/672.9) | **mystr** 5.78x | **mystr** 6.37x | **mystr** 8.56x | **mystr** 7.85x |
-| hash (make + hash) vs `std::hash` | **mystr** 7.36x (18.5/136.2) | **mystr** 7.49x (18.7/140.1) | **mystr** 5.28x | **mystr** 5.29x | **mystr** 5.34x | **mystr** 5.63x |
-| sort (`std::sort`) vs `std::sort` | **mystr** 4.34x (127.4/553.0) | **mystr** 5.22x (127.8/667.2) | **mystr** 4.19x | **mystr** 4.97x | **mystr** 5.17x | **mystr** 4.56x |
-| fmt vs `snprintf` | **mystr** 3.87x (28.8/111.6) | **mystr** 4.00x (28.1/112.5) | **mystr** 7.17x~ | **mystr** 7.17x~ | **mystr** 3.21x | **mystr** 3.32x |
-| intern vs `std::unordered_set` | **mystr** 4.90x (59.1/289.5) | **mystr** 4.98x (58.5/291.1) | **mystr** 2.28x | **mystr** 2.24x | **mystr** 3.48x | **mystr** 3.39x |
-| builder (reserved) vs `+=` (reserved) | tie~ | tie | **mystr** 1.67x~ | **mystr** 1.70x | **mystr** 4.01x | **mystr** 3.80x |
-| builder vs `+=` | std 1.14x~ (16.5/14.5) | std 1.05x (14.5/13.8) | **mystr** 1.61x~ | **mystr** 1.64x | **mystr** 3.32x | **mystr** 3.19x~ |
-| read file vs `std::string` | std 1.27x (5.237e+04/4.129e+04) | std 1.27x (5.255e+04/4.151e+04) | std 1.08x | std 1.07x~ | std 1.06x~ | tie |
-| write file vs `std::string` | std 1.10x~ (5.821e+05/5.275e+05) | **mystr** 1.05x (5.067e+05/5.327e+05) | tie~ | tie~ | tie~ | std 1.06x~ |
+| fmt vs `std::format` | n/a | **mystr** 30.69x (45.6/1399.6) | n/a | **mystr** 18.81x~ | n/a | **mystr** 21.87x~ |
+| **hash again (cached)** vs `std::hash` | **mystr** 21.05x (3.9/82.1) | **mystr** 21.41x (3.9/83.5) | **mystr** 40.97x | **mystr** 38.59x | **mystr** 4.44x | **mystr** 4.27x |
+| concat vs `+ to_string +` | **mystr** 8.94x (41.8/373.9) | **mystr** 9.20x (41.4/381.0) | **mystr** 20.24x | **mystr** 21.45x~ | **mystr** 14.81x | **mystr** 13.50x~ |
+| from_i32 vs `to_string(int)` | **mystr** 9.56x (19.3/184.6) | **mystr** 9.98x (19.2/191.6) | **mystr** 18.15x | **mystr** 16.21x~ | **mystr** 10.97x~ | **mystr** 10.85x |
+| from_i64 vs `to_string(long long)` | **mystr** 9.30x~ (19.8/184.2) | **mystr** 9.60x (19.6/188.2) | **mystr** 17.10x | **mystr** 17.62x~ | **mystr** 10.20x | **mystr** 10.42x |
+| from_u32 vs `to_string(unsigned)` | **mystr** 7.89x (23.4/184.6) | **mystr** 8.12x (23.5/190.9) | **mystr** 15.39x | **mystr** 15.79x~ | **mystr** 9.51x~ | **mystr** 10.48x~ |
+| new vs `std::string` | **mystr** 4.51x (27.5/123.9) | **mystr** 4.58x (26.7/122.4) | **mystr** 22.31x | **mystr** 21.39x | **mystr** 5.38x | **mystr** 5.77x |
+| push_str vs `string()` | **mystr** 4.82x (29.9/144.1) | **mystr** 4.83x (30.1/145.3) | **mystr** 20.29x | **mystr** 20.91x | **mystr** 4.20x | **mystr** 4.03x |
+| cmp vs `compare` | **mystr** 9.33x (5.1/47.6) | **mystr** 9.41x (5.1/48.0) | **mystr** 2.74x | **mystr** 2.89x | **mystr** 11.36x | **mystr** 10.51x |
+| eq vs `==` | **mystr** 6.88x (4.3/29.6) | **mystr** 7.28x (4.3/31.3) | **mystr** 2.76x | **mystr** 2.88x | **mystr** 15.11x | **mystr** 13.68x |
+| sort (`mystr_sort`, C API) vs `std::sort` | **mystr** 4.90x (175.3/858.5) | **mystr** 6.14x (175.6/1078.5) | **mystr** 5.94x | **mystr** 6.38x | **mystr** 7.85x | **mystr** 7.83x |
+| hash (make + hash) vs `std::hash` | **mystr** 7.31x (29.8/217.9) | **mystr** 7.49x (29.4/220.3) | **mystr** 5.18x | **mystr** 5.30x | **mystr** 5.26x | **mystr** 5.63x |
+| fmt vs `snprintf` | **mystr** 4.07x (45.6/185.4) | **mystr** 3.98x~ (45.7/181.7) | **mystr** 7.00x | **mystr** 7.47x | **mystr** 3.77x | **mystr** 3.49x |
+| sort (`std::sort`) vs `std::sort` | **mystr** 4.20x (203.6/855.1) | **mystr** 5.21x (205.8/1072.9) | **mystr** 4.24x | **mystr** 4.99x | **mystr** 4.87x | **mystr** 4.56x |
+| intern vs `std::unordered_set` | **mystr** 5.00x (93.0/464.8) | **mystr** 4.98x (94.1/468.7) | **mystr** 2.26x | **mystr** 2.27x | **mystr** 3.54x | **mystr** 3.47x |
+| builder (reserved) vs `+=` (reserved) | **mystr** 1.04x (21.2/22.1) | **mystr** 1.03x (21.4/22.1) | **mystr** 1.89x | **mystr** 1.82x | **mystr** 4.22x | **mystr** 4.11x |
+| builder vs `+=` | **mystr** 1.04x (21.8/22.7) | tie | **mystr** 1.86x | **mystr** 1.78x | **mystr** 4.19x | **mystr** 4.00x |
+| read file vs `std::string` | std 1.27x (8.408e+04/6.632e+04) | std 1.26x (8.373e+04/6.628e+04) | std 1.04x | std 1.07x~ | std 1.05x | std 1.05x |
+| write file vs `std::string` | tie | tie | tie | tie~ | tie | tie |
 
 Debug build. Winner over the loser; ns in parentheses for clang, mystr/std. Rows are sorted by the size of the difference, averaged over the columns, largest first, whichever side wins.

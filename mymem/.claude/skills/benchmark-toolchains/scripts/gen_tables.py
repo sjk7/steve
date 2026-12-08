@@ -10,7 +10,7 @@ Each input is one run of mystr_bench_test. Give several per configuration and
 the row is the *median* of them: a single run is not a measurement, and the
 best-of rule cherry-picks whichever run happened to hit a warm cache.
 
-Files are named <cut><std>.txt, e.g. clang20.txt, msvc11.txt, mingw20.txt.
+Files are named <cut><std>.txt, e.g. clang23.txt, msvc17.txt, mingw23.txt.
 Rows whose two runs disagree by more than 1.5x are reported as `unstable`
 instead of a number - see UNSTABLE below.
 """
@@ -22,9 +22,9 @@ import statistics
 import sys
 
 CONFIGS = [
-    ("clang", "11"), ("clang", "20"),
-    ("MSVC", "11"), ("MSVC", "20"),
-    ("MinGW", "11"), ("MinGW", "20"),
+    ("clang", "17"), ("clang", "23"),
+    ("MSVC", "17"), ("MSVC", "23"),
+    ("MinGW", "17"), ("MinGW", "23"),
 ]
 TAG = {"clang": "clang", "MSVC": "msvc", "MinGW": "mingw"}
 
@@ -190,8 +190,8 @@ def main(dirs, build):
     ]:
         print(label)
         print()
-        print("| operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 "
-              "| MinGW C++11 | MinGW C++20 |")
+        print("| operation | clang C++17 | clang C++23 | MSVC C++17 | MSVC C++23 "
+              "| MinGW C++17 | MinGW C++23 |")
         print("|---|---|---|---|---|---|---|")
         # Largest difference first (see gap); ties keep the ORDER above.
         ops = sorted(ORDER, key=lambda o: -gap(data, section, o))

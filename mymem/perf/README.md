@@ -11,7 +11,7 @@ Two files, because the two builds answer different questions:
   runs, just slower on both sides.
 
 Both come from `bindings/cpp/perf/mystr_bench_test.cpp`, run on
-{clang, MSVC, MinGW} x {C++11, C++20}, with 8-byte (SSO) and 64-byte (heap)
+{clang, MSVC, MinGW} x {C++17, C++23}, with 8-byte (SSO) and 64-byte (heap)
 pieces.
 
 Each page states its build next to every table, lists the rows std still

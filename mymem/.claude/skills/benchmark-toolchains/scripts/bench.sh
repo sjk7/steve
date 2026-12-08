@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the mystr benchmark for one toolchain, cut, and standard.
 #
-#   bench.sh [--release|--debug] <clang|msvc|mingw> <11|20> [outfile]
+#   bench.sh [--release|--debug] <clang|msvc|mingw> <17|23> [outfile]
 #
 # Cut defaults to release, which is all the numbers in perf/ use now. Pass
 # --debug only when you specifically want the unoptimised comparison.
@@ -29,7 +29,7 @@ esac
 build_type=Release
 [ "$kind" = debug ] && build_type=Debug
 
-usage="usage: bench.sh [--release|--debug] <clang|msvc|mingw> <11|20> [outfile]"
+usage="usage: bench.sh [--release|--debug] <clang|msvc|mingw> <17|23> [outfile]"
 cut=${1:?$usage}
 std=${2:?$usage}
 out=${3:-}
@@ -76,9 +76,8 @@ stamp() {
 
 emit() {
     if [ -n "$out" ]; then
-        { stamp; cat; } | tee "$out" >/dev/null
-        stamp >&2
-        cat "$out"
+        # Shown as each row lands, not after the run: the user watches it.
+        { stamp; cat; } | tee "$out"
     else
         { stamp; cat; }
     fi
