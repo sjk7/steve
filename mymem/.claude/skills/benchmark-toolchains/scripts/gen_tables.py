@@ -27,10 +27,12 @@ CONFIGS = [
 ]
 TAG = {"clang": "clang", "MSVC": "msvc", "MinGW": "mingw"}
 
-# Rows that are noise, not a result. `write file` varied up to 4x between
-# runs of the same binary on an idle machine: that is the filesystem
-# flushing, and publishing a winner from it would be a lie.
-UNSTABLE = {"write file vs std::string"}
+# Rows that are noise, not a result: reported `unstable`, never a winner.
+# `write file` was here while it varied up to 4x between runs of the same
+# binary (the filesystem flushing on one side's turn). The bench now times
+# the two sides of a file row alternately, 50 runs each, and ten runs of it
+# agreed within 0.90-1.09x, so it is measured again.
+UNSTABLE = set()
 
 TITLE = {
     "builder vs +=": "builder vs `+=`",
