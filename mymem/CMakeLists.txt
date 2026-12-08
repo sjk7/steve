@@ -165,6 +165,22 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     endif()
 endif()
 
+# The library itself is built at -O1 in Debug, as a C++ standard library is:
+# libc++'s std::string::append is optimised code even in a debug program, so
+# an unoptimised mystr lost to it (the debug builder ran at 0.96x of +=; at
+# -O1 it ran at 1.27x, and every other debug row about doubled). Debug keeps
+# everything it is for: -g, asserts, the 0xCD/0xDD fills and ASan, which
+# depend on NDEBUG and the sanitizer flags, not on -O. Only the library's
+# own sources are affected; a program built in Debug is still -O0. Turn it
+# off to step through the library's code line by line, with every variable
+# visible. gcc and clang only: MSVC's Debug runtime checks (/RTC1) cannot be
+# combined with optimisation, and its debug builder already wins 1.7-2.2x.
+option(MYMEM_OPTIMIZE_IN_DEBUG "Build mymem and mystr at -O1 in Debug" ON)
+if(MYMEM_OPTIMIZE_IN_DEBUG AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(mymem PRIVATE $<$<CONFIG:Debug>:-O1>)
+    target_compile_options(mystr PRIVATE $<$<CONFIG:Debug>:-O1>)
+endif()
+
 # --- Formatting --------------------------------------------------------------
 # Every build first formats all C files in place: clang-format with the repo's
 # .clang-format, then tools/blank_line_after_brace.py, which adds the blank
