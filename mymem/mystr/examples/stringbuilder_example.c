@@ -10,8 +10,8 @@
  * wrote. If nothing else is pushed between begin and end, no piece is
  * copied twice.
  *
- * (Real code should check for NULL and .success. The examples skip that to
- * stay short.)
+ * (Real code should check for NULL, and for adds that return 0. The
+ * examples skip that to stay short.)
  */
 #include "mystr.h"
 
