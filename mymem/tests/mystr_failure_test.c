@@ -106,6 +106,19 @@ int mystr_failure_test_main(void) {
                        "available");
     expect_unchanged(a, &snap);
 
+    /* Longer than any arena can hold. A length near SIZE_MAX once wrapped
+     * the size sum to a few bytes, passed the room check, and copied far
+     * past the arena: it must fail before reading a byte of `too_long`. */
+    expect_null_saying("new a string over the 4 GiB limit",
+                       mystr_new_exact(a, too_long, (size_t)0xFFFFFFFFu),
+                       "cannot make a string",
+                       "4294967295");
+    expect_null_saying("new a string whose size sum would wrap",
+                       mystr_new_exact(a, too_long, (size_t)-1 - 4),
+                       "cannot make a string",
+                       "4294967295");
+    expect_unchanged(a, &snap);
+
     printf("\nmystr: looking up what is not a string\n");
 
     /* Past the used bytes: mymem's message. */

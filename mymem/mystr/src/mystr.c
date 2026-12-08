@@ -47,13 +47,32 @@ static int in_arena(const MyArena* arena, const MyStr* s) {
     return nul == '\0';
 }
 
+// The longest string an arena can hold: its header, its bytes, its NUL and
+// up to 3 bytes of rounding (see new_exact) must all fit in MYMEM_MAX_SIZE.
+// Checked before any size arithmetic, which a longer `n` could wrap: a
+// length near SIZE_MAX made new_exact's sum small, so it passed the room
+// check and copied far past the arena.
+#define MYSTR_MAX_LEN ((uint64_t)MYMEM_MAX_SIZE - sizeof(MyStr) - 1 - 3)
+
+// Fails for a string longer than MYSTR_MAX_LEN, with a message in the
+// arena's words for sizes over the limit.
+static MYMEM_COLD MyStr* too_long(size_t n) {
+
+    char text[32];
+    snprintf(text, sizeof text, "%llu", (unsigned long long)n);
+    (void)mymem_fail("cannot make a string of %s bytes: with its header it "
+                     "is over 4294967295 bytes, the maximum size",
+                     text);
+    return NULL;
+}
+
 // Room for the header, `n` bytes, and the NUL, aligned for the header.
 // Reserves a string of exactly `n` bytes. The caller fills the bytes and
 // calls finish.
 static MyStr* alloc(MyArena* arena, size_t n) {
 
-    if ((uint64_t)n > (uint64_t)MYMEM_MAX_SIZE - sizeof(MyStr) - 1) {
-        return NULL;
+    if ((uint64_t)n > MYSTR_MAX_LEN) {
+        return too_long(n);
     }
     return (MyStr*)mymem_arena_push(
         arena, sizeof(MyStr) + n + 1, 1, (uint32_t)MYMEM_ALIGNOF(MyStr));
@@ -148,6 +167,9 @@ typedef struct MyStrHotFunctions {
 // already knew about.
 static MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
 
+    if ((uint64_t)len > MYSTR_MAX_LEN) {
+        return too_long(len); // before the sum below, which it could wrap
+    }
     // One push, then the bytes and the header written in place. The space is
     // pushed uninitialised and filled below, so the inline fast path (which
     // skips the commit check, alignment padding and error formatting when the
@@ -527,7 +549,9 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     }
     if (short_len < 0) {
         va_end(args);
-        return NULL; // malformed format
+        (void)mymem_fail("cannot format a string: '%s' is not a valid format",
+                         fmt);
+        return NULL;
     }
 
     // Long path: it did not fit, so measure with the original args and format
@@ -539,6 +563,8 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     va_end(measure);
     if (len < 0) {
         va_end(args);
+        (void)mymem_fail("cannot format a string: '%s' is not a valid format",
+                         fmt);
         return NULL;
     }
     MyStr* out = alloc(arena, (size_t)len);
