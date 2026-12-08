@@ -403,8 +403,8 @@ uint64_t concat_mystr(long n) {
     MyArena* a = reuse_arena(&kept, bytes_for(n) + 512);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        MyStrBuilderSpace space; // on the stack, as std's temporaries are
-        MyStrBuilder* b = mystr_builder_init(&space, a);
+        MyStrBuilderStorage storage; // on the stack, as std's temporaries are
+        MyStrBuilder* b = mystr_builder_init(&storage, a);
         mystr_builder_add(b, "item ", 5);
         mystr_builder_add_int(b, i % kPieceMax);
         mystr_builder_add_char(b, ';');
