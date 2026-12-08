@@ -8,16 +8,12 @@ set(MINGW_PREFIX "x86_64-w64-mingw32" CACHE STRING "MinGW tool prefix")
 find_program(CMAKE_C_COMPILER NAMES ${MINGW_PREFIX}-gcc REQUIRED)
 find_program(CMAKE_CXX_COMPILER NAMES ${MINGW_PREFIX}-g++ REQUIRED)
 find_program(CMAKE_RC_COMPILER NAMES ${MINGW_PREFIX}-windres REQUIRED)
-set(CMAKE_AR ${MINGW_PREFIX}-ar)
-set(CMAKE_RANLIB ${MINGW_PREFIX}-ranlib)
-
-# No LTO. With -flto, MinGW-w64's gcc leaves only the .gnu.lto_* IR in each
-# archive member - no .text symbol - and GNU ld for PE/COFF does not run the
-# LTO plugin over archive members here, so every library symbol comes out
-# undefined at link time. The native macOS and MSVC builds do use LTO; this is
-# the one toolchain that cannot, and it is the compiler's limitation, not a
-# setting worth working around.
-set(MYMEM_LTO OFF CACHE BOOL "Link-time optimisation (unavailable for MinGW)" FORCE)
+# gcc-ar and gcc-ranlib, not plain ar and ranlib: with -flto the objects hold
+# only gcc's LTO IR, and the plain tools write an archive index with none of
+# their symbols in it, so the linker found nothing and reported every library
+# symbol undefined. The gcc- wrappers load the LTO plugin and index them.
+set(CMAKE_AR ${MINGW_PREFIX}-gcc-ar)
+set(CMAKE_RANLIB ${MINGW_PREFIX}-gcc-ranlib)
 
 # Static libstdc++/libgcc/winpthread, so the .exe needs no MinGW runtime DLLs
 # and runs on any Windows (and under any Wine prefix) without DLL hunting.

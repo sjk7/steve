@@ -52,6 +52,13 @@ if [ "$kind" = debug ]; then
 fi
 
 tree=build/bench-$cut-$kind-$std
+# MYMEM_BENCH_NO_LTO=1 times the build without link-time optimisation, in
+# its own tree, to see what LTO is worth (mystr's accessors are only inlined
+# into the program by it).
+if [ -n "${MYMEM_BENCH_NO_LTO:-}" ]; then
+    cpp_flags+=(-DMYMEM_LTO=OFF)
+    tree=$tree-nolto
+fi
 
 run_exe() {
     # Reuse the live wineserver's prefix; WINEDEBUG=-all drops its chatter.

@@ -82,6 +82,65 @@ static size_t bounded_len(const char* s, size_t n) {
     return nul != NULL ? (size_t)(nul - s) : n;
 }
 
+// --- The small accessors -----------------------------------------------------
+//
+// Out of line, so the layout stays private (see mystr_private.h). A program
+// built with link-time optimisation gets them inlined into its loops; the
+// library's own calls inline here regardless, being in the same file.
+
+MYSTR_HOT const char* mystr_cstr(const MyStr* s) { return s->bytes; }
+
+MYSTR_HOT uint32_t mystr_len(const MyStr* s) { return s->len; }
+
+MYSTR_HOT int mystr_eq(const MyStr* a, const MyStr* b) {
+
+    if (a == b) {
+        return 1;
+    }
+    return a->len == b->len && mystr_bytes_equal(a->bytes, b->bytes, a->len);
+}
+
+MYSTR_HOT int mystr_cmp(const MyStr* a, const MyStr* b) {
+
+    if (a->len != b->len) {
+        return a->len < b->len ? -1 : 1;
+    }
+    if (a == b) {
+        return 0;
+    }
+    return mystr_bytes_order(a->bytes, b->bytes, a->len);
+}
+
+MYSTR_HOT uint64_t mystr_hash(const MyStr* s) {
+
+    if (s->hash != 0) {
+        return s->hash;
+    }
+    MyStr* m = (MyStr*)s; // the hash is a cache: fill it in once
+    m->hash = s->len <= 16 ? mystr_hash_short(s->bytes, s->len)
+                           : mystr_hash_long(s->bytes, s->len);
+    return m->hash;
+}
+
+// Under MSVC, MYSTR_HOT is __forceinline, which in C makes these functions
+// inline-only: none of them would be emitted, and a program calling one
+// would fail to link. Their addresses, taken here in a table the linker
+// must keep, make MSVC emit the callable copy as well. /LTCG still inlines
+// them into a program's loops, which is what __forceinline is for.
+#if defined(_MSC_VER) && !defined(__clang__)
+typedef struct MyStrHotFunctions {
+    const char* (*cstr)(const MyStr*);
+    uint32_t (*len)(const MyStr*);
+    int (*eq)(const MyStr*, const MyStr*);
+    int (*cmp)(const MyStr*, const MyStr*);
+    uint64_t (*hash)(const MyStr*);
+    int (*add)(MyStrBuilder*, const void*, size_t);
+    int (*add_cstr)(MyStrBuilder*, const char*);
+    int (*add_str)(MyStrBuilder*, const MyStr*);
+    int (*add_char)(MyStrBuilder*, char);
+} MyStrHotFunctions;
+#endif
+
 // Store `len` bytes that are known to contain no NUL, so nothing is scanned.
 // This is the whole body of new_n; the scan that decides `len` lives in the
 // callers. Measured at 8 bytes: scanning with memchr cost 2.05 ns of a 3.95 ns
@@ -1201,8 +1260,18 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     return b;
 }
 
-MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena) {
+// The caller's space must hold a builder. A negative array size fails the
+// compile if a member is ever added that does not fit.
+typedef char
+    MyStrBuilderSpaceFits[sizeof(MyStrBuilder) <= sizeof(MyStrBuilderSpace) &&
+                                  MYMEM_ALIGNOF(MyStrBuilder) <=
+                                      MYMEM_ALIGNOF(MyStrBuilderSpace)
+                              ? 1
+                              : -1];
 
+MyStrBuilder* mystr_builder_init(MyStrBuilderSpace* space, MyArena* arena) {
+
+    MyStrBuilder* b = (MyStrBuilder*)(void*)space;
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
     const size_t want = sizeof(MyStr) + BUILDER_FIRST_ROOM;
     const uint32_t at = arena->used_bytes;
@@ -1258,6 +1327,41 @@ int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
     memcpy(b->cur, data, n);
     b->cur += n;
     return 1;
+}
+
+MYSTR_HOT int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+
+    if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
+#ifdef MYSTR_WORD_PATHS
+        mystr_copy_small(b->cur, data, n);
+#else
+        if (n != 0) {
+            memcpy(b->cur, data, n); // one call fewer when nothing inlines
+        }
+#endif
+        b->cur += n;
+        return 1;
+    }
+    return mystr_builder_add_slow(b, data, n);
+}
+
+MYSTR_HOT int mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
+
+    return mystr_builder_add(b, s, strlen(s));
+}
+
+MYSTR_HOT int mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
+
+    return mystr_builder_add(b, s->bytes, s->len);
+}
+
+MYSTR_HOT int mystr_builder_add_char(MyStrBuilder* b, char c) {
+
+    if (b != NULL && b->cur != b->end) {
+        *b->cur++ = c;
+        return 1;
+    }
+    return mystr_builder_add_slow(b, &c, 1);
 }
 
 int mystr_builder_add_int(MyStrBuilder* b, long long v) {
@@ -1398,3 +1502,16 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
     b->end = NULL;
     return out;
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+// See MyStrHotFunctions: external, so the linker cannot prove it unused.
+const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
+                                               mystr_len,
+                                               mystr_eq,
+                                               mystr_cmp,
+                                               mystr_hash,
+                                               mystr_builder_add,
+                                               mystr_builder_add_cstr,
+                                               mystr_builder_add_str,
+                                               mystr_builder_add_char};
+#endif
