@@ -16,6 +16,7 @@ instead of a number - see UNSTABLE below.
 """
 
 import glob
+import math
 import re
 import statistics
 import sys
@@ -103,6 +104,19 @@ def cell(value, cut, op):
     return body
 
 
+def gap(data, section, op):
+    """How far apart the two sides are on a row, whoever wins: the mean of
+    |log(std / mystr)| over the columns that measured it. A 2x win either way
+    counts the same, and 0 is a tie everywhere. Rows sort on it, largest
+    first, so the biggest differences head each table."""
+    logs = []
+    for c, s in CONFIGS:
+        v = data[(c, s)].get((section, op))
+        if v is not None and v[0] > 0 and v[1] > 0 and op not in UNSTABLE:
+            logs.append(abs(math.log(v[1] / v[0])))
+    return sum(logs) / len(logs) if logs else 0.0
+
+
 def stamps(dirs):
     """The run headers bench.sh writes, so a table carries its own provenance."""
     seen = []
@@ -179,12 +193,16 @@ def main(dirs, build):
         print("| operation | clang C++11 | clang C++20 | MSVC C++11 | MSVC C++20 "
               "| MinGW C++11 | MinGW C++20 |")
         print("|---|---|---|---|---|---|---|")
-        for op in ORDER:
+        # Largest difference first (see gap); ties keep the ORDER above.
+        ops = sorted(ORDER, key=lambda o: -gap(data, section, o))
+        for op in ops:
             cells = [cell(data[(c, s)].get((section, op)), c, op) for c, s in CONFIGS]
             print(f"| {TITLE[op]} | " + " | ".join(cells) + " |")
         print()
         print(f"{build.capitalize() + ' build. ' if build else ''}"
-              "Winner over the loser; ns in parentheses for clang, mystr/std.")
+              "Winner over the loser; ns in parentheses for clang, mystr/std. "
+              "Rows are sorted by the size of the difference, averaged over "
+              "the columns, largest first, whichever side wins.")
         print()
 
 
