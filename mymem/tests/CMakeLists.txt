@@ -14,7 +14,9 @@ add_executable(mymem_test
 target_link_libraries(mymem_test PRIVATE mystr::mystr)
 # The bounds test checks the library's size arithmetic directly
 # (mymem_private.h), and starts a thread.
-target_include_directories(mymem_test PRIVATE ${PROJECT_SOURCE_DIR}/include/private)
+# mystr_test checks mystr's private byte helpers the same way.
+target_include_directories(mymem_test PRIVATE ${PROJECT_SOURCE_DIR}/include/private
+                                              ${PROJECT_SOURCE_DIR}/mystr/include/private)
 find_package(Threads REQUIRED)
 target_link_libraries(mymem_test PRIVATE Threads::Threads)
 

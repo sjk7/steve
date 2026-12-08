@@ -147,6 +147,15 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # that link mymem inherit it.
         target_compile_options(mymem PUBLIC -flto)
         target_link_options(mymem PUBLIC -flto)
+    elseif(MSVC)
+        # MSVC's form: /GL compiles to code the linker can still optimise, and
+        # /LTCG links it. PUBLIC, so mystr and every program linking these
+        # libraries are compiled the same way: mystr's MyStr and MyStrBuilder
+        # are opaque, and its small accessors only inline into a program's
+        # loops this way. lib.exe needs /LTCG too to archive /GL objects.
+        target_compile_options(mymem PUBLIC /GL)
+        target_link_options(mymem PUBLIC /LTCG)
+        set_target_properties(mymem mystr PROPERTIES STATIC_LIBRARY_OPTIONS /LTCG)
     endif()
 endif()
 

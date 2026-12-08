@@ -2,6 +2,7 @@
  * and that everything survives a save and load.
  */
 #include "mystr.h"
+#include "mystr_private.h" /* the byte helpers, tested directly */
 
 #include <limits.h>
 #include <stddef.h>
@@ -271,12 +272,13 @@ static void compares_match_memcmp(void) {
     }
 
     /* A builder on the stack makes the same string as one in the arena. */
-    MyStrBuilder sb;
-    assert(mystr_builder_init(&sb, ca) == &sb);
-    mystr_builder_add_cstr(&sb, "item ");
-    mystr_builder_add_int(&sb, 42);
-    mystr_builder_add_char(&sb, ';');
-    MyStr* built = mystr_builder_end(&sb);
+    MyStrBuilderSpace space;
+    MyStrBuilder* sb = mystr_builder_init(&space, ca);
+    assert(sb != NULL);
+    mystr_builder_add_cstr(sb, "item ");
+    mystr_builder_add_int(sb, 42);
+    mystr_builder_add_char(sb, ';');
+    MyStr* built = mystr_builder_end(sb);
     assert(built != NULL && strcmp(mystr_cstr(built), "item 42;") == 0);
     assert(mymem_arena_get_used(ca) % 4u == 0); /* end leaves it aligned */
     mymem_arena_destroy(ca);
