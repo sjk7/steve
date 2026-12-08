@@ -47,28 +47,25 @@ static void expect_unchanged(const MyArena* a, const Snapshot* s) {
 
 /* A failure whose message contains each non-NULL part. Printed only after
  * every check passed, so each line is a passing test of a failure. */
-static void expect_failure(const char* what, MyResult r, const char* part1,
+static void expect_failure(const char* what, int r, const char* part1,
                            const char* part2, const char* part3) {
 
-    assert(r.success == 0);
-    assert(r.message != NULL && r.message[0] != '\0');
-    assert(part1 == NULL || strstr(r.message, part1) != NULL);
-    assert(part2 == NULL || strstr(r.message, part2) != NULL);
-    assert(part3 == NULL || strstr(r.message, part3) != NULL);
-    printf("  %s -> failed\n      ** AS EXPECTED **\n      %s\n\n",
-           what,
-           r.message);
+    assert(r == 0);
+    const char* why = mymem_last_error();
+    assert(why[0] != '\0');
+    assert(part1 == NULL || strstr(why, part1) != NULL);
+    assert(part2 == NULL || strstr(why, part2) != NULL);
+    assert(part3 == NULL || strstr(why, part3) != NULL);
+    printf("  %s -> failed\n      ** AS EXPECTED **\n      %s\n\n", what, why);
 }
 
 /* A call that must return NULL; mymem_last_error says why. */
 static void expect_null(const char* what, const void* p) {
 
     assert(p == NULL);
-    const MyResult why = mymem_last_error();
-    assert(why.success == 0 && why.message[0] != '\0');
-    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n",
-           what,
-           why.message);
+    const char* why = mymem_last_error();
+    assert(why[0] != '\0');
+    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n", what, why);
 }
 
 /* A call that must return NULL, with a message that names the problem. */
@@ -77,14 +74,12 @@ static void expect_null_saying(const char* what, const void* p,
                                const char* part3) {
 
     assert(p == NULL);
-    const MyResult why = mymem_last_error();
-    assert(why.success == 0 && why.message[0] != '\0');
-    assert(part1 == NULL || strstr(why.message, part1) != NULL);
-    assert(part2 == NULL || strstr(why.message, part2) != NULL);
-    assert(part3 == NULL || strstr(why.message, part3) != NULL);
-    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n",
-           what,
-           why.message);
+    const char* why = mymem_last_error();
+    assert(why[0] != '\0');
+    assert(part1 == NULL || strstr(why, part1) != NULL);
+    assert(part2 == NULL || strstr(why, part2) != NULL);
+    assert(part3 == NULL || strstr(why, part3) != NULL);
+    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n", what, why);
 }
 
 /* Says, before a test's output, that its failures are deliberate. */
@@ -132,8 +127,8 @@ int mymem_failure_test_main(void) {
     MyArena* a = mymem_arena_create(16);
     MyArena* empty_arena = mymem_arena_create(16);
     Snapshot snap;
-    MyResult r;
-    MyResult r2;
+    int r = 0;
+    int r2 = 0;
     char first_message[512];
     MyArena* both[2];
     MyArenaTemp s1;
@@ -145,7 +140,7 @@ int mymem_failure_test_main(void) {
     expect_null("create(0)", mymem_arena_create(0));
 
     /* Every test below starts from this: 10 known bytes, 6 free. */
-    assert(mymem_arena_write(a, "0123456789", 10).success);
+    assert(mymem_arena_write(a, "0123456789", 10));
     snap = take_snapshot(a);
 
     printf("write\n");
@@ -330,7 +325,7 @@ int mymem_failure_test_main(void) {
                    NULL);
     assert(mymem_arena_get_used(a) == 0);
 
-    assert(mymem_arena_write(a, "0123456789", 10).success);
+    assert(mymem_arena_write(a, "0123456789", 10));
     write_arena_file(FILE_ARENA, ARENA_MAGIC, 2, 3, "abcdefgh", 8);
     expect_failure("load: header says 3, file has 8",
                    mymem_arena_load(a, FILE_ARENA),
@@ -340,7 +335,7 @@ int mymem_failure_test_main(void) {
     assert(mymem_arena_get_used(a) == 0);
 
     /* Back to the 10 known bytes for the appends. */
-    assert(mymem_arena_write(a, "0123456789", 10).success);
+    assert(mymem_arena_write(a, "0123456789", 10));
     expect_unchanged(a, &snap);
 
     printf("append_file (unchanged, offset not written)\n");
@@ -399,7 +394,7 @@ int mymem_failure_test_main(void) {
 
     /* The edge: exactly the free space fits; then nothing more does. */
     write_bytes(FILE_RAW, "abcdef", 6);
-    assert(mymem_arena_append_raw_file(a, FILE_RAW, &offset).success);
+    assert(mymem_arena_append_raw_file(a, FILE_RAW, &offset));
     assert(offset == 10 && mymem_arena_get_used(a) == 16);
     write_bytes(FILE_RAW, "z", 1);
     offset = UNTOUCHED;
@@ -438,19 +433,18 @@ int mymem_failure_test_main(void) {
     mymem_scratch_end(s1);
     mymem_scratch_release();
 
-    printf("result messages\n");
-    /* Success: success == 1 and an empty message, never NULL. */
-    r = mymem_arena_save(empty_arena, FILE_ARENA);
-    assert(r.success == 1 && r.message != NULL && r.message[0] == '\0');
-    /* Each thread has one message buffer: a later failure on the same
-     * thread replaces the text an earlier result points to (documented on
-     * MyResult), and mymem_last_error points at it too. Copy to keep. */
+    printf("last error\n");
+    /* Each thread has one message buffer, written only on failure: a
+     * success leaves the last failure's text alone, and a later failure on
+     * the same thread replaces it. Copy a message to keep it. */
     r = mymem_arena_load(a, FILE_MISSING);
-    strcpy(first_message, r.message);
+    assert(r == 0);
+    strcpy(first_message, mymem_last_error());
+    r = mymem_arena_save(empty_arena, FILE_ARENA);
+    assert(r == 1 && strcmp(mymem_last_error(), first_message) == 0);
     r2 = mymem_arena_write(a, "abcdefg", 7);
-    assert(r.message == r2.message);
-    assert(mymem_last_error().message == r2.message);
-    assert(strcmp(r.message, first_message) != 0);
+    assert(r2 == 0);
+    assert(strcmp(mymem_last_error(), first_message) != 0);
     assert(strstr(first_message, FILE_MISSING) != NULL);
     printf("  this thread's buffer: copied message kept\n"
            "      ** AS EXPECTED **\n      %s\n\n",
@@ -480,7 +474,7 @@ int mymem_overflow_test_main(void) {
     uint32_t offset = UNTOUCHED;
     assert(a != NULL);
     explain_expected_failures("mymem_overflow_test_main");
-    assert(mymem_arena_write(a, "0123456789", 10).success); /* 6 free */
+    assert(mymem_arena_write(a, "0123456789", 10)); /* 6 free */
     snap = take_snapshot(a);
 
     printf("write: used + size\n");
@@ -608,7 +602,7 @@ int mymem_overflow_test_main(void) {
     }
     assert(mymem_arena_get_capacity(big) == max);
     assert(mymem_arena_get_committed(big) == 0);
-    assert(mymem_arena_write(big, "x", 1).success);
+    assert(mymem_arena_write(big, "x", 1));
     assert(mymem_arena_get_committed(big) == 64u * 1024u);
     /* This arena is already the largest a uint32_t size allows, so "create a
      * larger arena" would be useless advice: the message says so and offers

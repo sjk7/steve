@@ -107,19 +107,20 @@ static int commit_to(MyArena* arena, uint32_t end) {
     return 1;
 }
 
-// The text of this thread's most recent failure: every failed MyResult's
-// message points here, and mymem_last_error returns it. One per thread, so
-// threads never overwrite each other's messages (see MyResult in mytypes.h).
+// The text of this thread's most recent failure, which mymem_last_error
+// returns. One per thread, so threads never overwrite each other's messages.
+// Written only when something fails: a call that succeeds never touches it,
+// so being thread-local costs the success path nothing.
 static MYMEM_THREAD_LOCAL char last_error_message[512];
 
 // The end of every message about a size or offset over MYMEM_MAX_SIZE.
 #define TOO_LARGE ": uint32 max is the maximum size: 4294967295 bytes"
 
-// Build a failed MyResult. The message is printf-style `fmt`, followed by
+// Record a failure and return 0, for `return fail(...)` in a function that
+// returns 1 or 0. The message is printf-style `fmt`, followed by
 // ": <strerror(err)>" when `err` is non-zero.
-static MYMEM_COLD MyResult fail(int err, const char* fmt, ...) {
+static MYMEM_COLD int fail(int err, const char* fmt, ...) {
 
-    const MyResult result = {0, last_error_message, 0};
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
@@ -133,20 +134,19 @@ static MYMEM_COLD MyResult fail(int err, const char* fmt, ...) {
                  ": %s",
                  strerror(err));
     }
-    return result;
+    return 0;
 }
 
 // fail() for the other libraries built on the arena (mystr): the same
 // thread-local message buffer, so mymem_last_error returns it too.
-MYMEM_COLD MyResult mymem_fail(const char* fmt, ...) {
+MYMEM_COLD int mymem_fail(const char* fmt, ...) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
     va_start(args, fmt);
     vsnprintf(last_error_message, sizeof(last_error_message), fmt, args);
     va_end(args);
-    const MyResult result = {0, last_error_message, 0};
-    return result;
+    return 0;
 }
 
 // "N" followed by `one` or `many` (" byte" / " bytes"), exact for any uint64_t:
@@ -184,25 +184,7 @@ static const char* number_text(uint64_t n, char* buf) {
     return count_text(n, "", "", buf);
 }
 
-static MyResult ok(void) {
-
-    const MyResult result = {1, "", 0};
-    return result;
-}
-
-// A successful MyResult carrying a value: an offset or a count.
-static MyResult ok_with(uint32_t value) {
-
-    const MyResult result = {1, "", value};
-    return result;
-}
-
-MyResult mymem_last_error(void) {
-
-    const MyResult result = {
-        last_error_message[0] == '\0' ? 1u : 0u, last_error_message, 0};
-    return result;
-}
+const char* mymem_last_error(void) { return last_error_message; }
 
 // One id per arena, unique in practice for the life of the process (see
 // MyArena). Two arenas can share a capacity or an address after one is
@@ -288,18 +270,19 @@ uint32_t mymem_arena_id(const MyArena* arena) {
     return arena->id;
 }
 
-MyResult mymem_arena_offset_of(const MyArena* arena, const void* p) {
+uint32_t mymem_arena_offset_of(const MyArena* arena, const void* p) {
 
     ASSERT_ARENA(arena);
     const uintptr_t base = (uintptr_t)arena->data;
     const uintptr_t at = (uintptr_t)p;
     if (at < base || at > base + arena->used_bytes) {
         char have[TEXT_MAX];
-        return fail(0,
-                    "the pointer is not inside this arena: it uses %s",
-                    bytes_text(arena->used_bytes, have));
+        (void)fail(0,
+                   "the pointer is not inside this arena: it uses %s",
+                   bytes_text(arena->used_bytes, have));
+        return MYMEM_NO_OFFSET;
     }
-    return ok_with((uint32_t)(at - base));
+    return (uint32_t)(at - base);
 }
 
 const void* mymem_arena_at(const MyArena* arena, uint32_t offset) {
@@ -348,7 +331,7 @@ uint32_t mymem_arena_get_committed(const MyArena* arena) {
     return arena->committed_bytes;
 }
 
-MyResult mymem_arena_pop(MyArena* arena, size_t size) {
+int mymem_arena_pop(MyArena* arena, size_t size) {
 
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
@@ -363,10 +346,10 @@ MyResult mymem_arena_pop(MyArena* arena, size_t size) {
                     bytes_text(arena->used_bytes, have));
     }
     discard(arena, arena->used_bytes - (uint32_t)size);
-    return ok();
+    return 1;
 }
 
-MyResult mymem_arena_pop_to(MyArena* arena, size_t mark) {
+int mymem_arena_pop_to(MyArena* arena, size_t mark) {
 
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
@@ -382,7 +365,7 @@ MyResult mymem_arena_pop_to(MyArena* arena, size_t mark) {
                     bytes_text(arena->used_bytes, have));
     }
     discard(arena, (uint32_t)mark);
-    return ok();
+    return 1;
 }
 
 MyArenaTemp mymem_arena_temp_begin(MyArena* arena) {
@@ -399,9 +382,9 @@ void mymem_arena_temp_end(MyArenaTemp temp) {
     assert(temp.arena == NULL || temp.id == temp.arena->id);
     // The mark came from temp_begin, so this fails only if scopes were
     // ended out of order (or the arena cleared in between): a bug.
-    const MyResult r = mymem_arena_pop_to(temp.arena, temp.mark);
-    assert(r.success);
-    (void)r;
+    const int popped = mymem_arena_pop_to(temp.arena, temp.mark);
+    assert(popped);
+    (void)popped;
 }
 
 uchar* mymem_arena_get_data(const MyArena* arena) {
@@ -410,7 +393,7 @@ uchar* mymem_arena_get_data(const MyArena* arena) {
     return arena->data;
 }
 
-MyResult mymem_arena_reserve(MyArena* arena, size_t size) {
+int mymem_arena_reserve(MyArena* arena, size_t size) {
 
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
@@ -428,10 +411,10 @@ MyResult mymem_arena_reserve(MyArena* arena, size_t size) {
         return fail(
             0, "Out of memory: cannot commit %s more", bytes_text(size, text));
     }
-    return ok();
+    return 1;
 }
 
-MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size) {
+int mymem_arena_write(MyArena* arena, const void* data, size_t size) {
 
     ASSERT_ARENA(arena);
     assert(data != NULL || size == 0);
@@ -457,16 +440,16 @@ MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size) {
         memcpy(arena->data + arena->used_bytes, data, size);
     }
     arena->used_bytes += (uint32_t)size;
-    return ok();
+    return 1;
 }
 
 // Check that `size` bytes at `offset` are used bytes of the arena, for read
 // and get (`verb` names which in the message).
-static MyResult check_range(const MyArena* arena, const char* verb,
-                            size_t offset, size_t size) {
+static int check_range(const MyArena* arena, const char* verb, size_t offset,
+                       size_t size) {
 
     if (mymem_range_ok(arena->used_bytes, offset, size)) {
-        return ok();
+        return 1;
     }
     char want[TEXT_MAX];
     char at[TEXT_MAX];
@@ -489,26 +472,25 @@ static MyResult check_range(const MyArena* arena, const char* verb,
 uchar* mymem_arena_read(const MyArena* arena, size_t offset, size_t size) {
 
     ASSERT_ARENA(arena);
-    if (!check_range(arena, "read", offset, size).success) {
+    if (!check_range(arena, "read", offset, size)) {
         return NULL;
     }
     return arena->data + offset;
 }
 
-MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
-                         size_t size) {
+int mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
+                    size_t size) {
 
     ASSERT_ARENA(arena);
     assert(dst != NULL || size == 0);
 
-    const MyResult r = check_range(arena, "get", offset, size);
-    if (!r.success) {
-        return r;
+    if (!check_range(arena, "get", offset, size)) {
+        return 0;
     }
     if (size != 0) {
         memcpy(dst, arena->data + offset, size);
     }
-    return ok();
+    return 1;
 }
 
 // What a push asked for, for messages: "N bytes" when size is 1, else
@@ -891,8 +873,8 @@ static uint64_t get_le(const uchar* in, int n_bytes) {
     return value;
 }
 
-MyResult mymem_arena_save(const MyArena* arena,
-                          const char* MYMEM_RESTRICT filename) {
+int mymem_arena_save(const MyArena* arena,
+                     const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -929,13 +911,13 @@ MyResult mymem_arena_save(const MyArena* arena,
     if (fclose(file) != 0) {
         return fail(errno, "Failed to close '%s'", filename);
     }
-    return ok();
+    return 1;
 }
 
 // Open an arena file and check its header. On success, `*file` is
 // positioned at the data and `*length` is the data length from the header.
-static MyResult open_arena_file(const char* filename, FILE** file,
-                                uint64_t* length) {
+static int open_arena_file(const char* filename, FILE** file,
+                           uint64_t* length) {
 
     errno = 0;
     *file = fopen(filename, "rb");
@@ -977,15 +959,14 @@ static MyResult open_arena_file(const char* filename, FILE** file,
                     (unsigned long)version,
                     (unsigned long)MYMEM_ARENA_VERSION);
     }
-    return ok();
+    return 1;
 }
 
 // Append the `length` data bytes of an opened arena file, then close it.
 // The arena never grows: if the data does not fit in the free space, this
 // fails and the arena is unchanged. On any failure, used_bytes is as it was.
-static MyResult append_arena_data(MyArena* arena, FILE* file,
-                                  const char* filename, uint64_t length,
-                                  uint32_t* offset) {
+static int append_arena_data(MyArena* arena, FILE* file, const char* filename,
+                             uint64_t length, uint32_t* offset) {
 
     const uint32_t start = arena->used_bytes;
     const uint32_t free_bytes = arena->capacity_bytes - start;
@@ -1039,20 +1020,19 @@ static MyResult append_arena_data(MyArena* arena, FILE* file,
     if (offset != NULL) {
         *offset = start;
     }
-    return ok();
+    return 1;
 }
 
-MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
-                          const char* MYMEM_RESTRICT filename) {
+int mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
+                     const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
 
     FILE* file = NULL;
     uint64_t length = 0;
-    const MyResult r = open_arena_file(filename, &file, &length);
-    if (!r.success) {
-        return r; // arena unchanged
+    if (!open_arena_file(filename, &file, &length)) {
+        return 0; // arena unchanged
     }
     // Check the fit before discarding anything, so a file that is too big
     // leaves the arena unchanged.
@@ -1068,9 +1048,8 @@ MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
     }
     // Replace the contents: from here, a failure leaves the arena empty.
     discard(arena, 0);
-    const MyResult loaded = append_arena_data(
-        arena, file, filename, length, NULL);
-    if (loaded.success) {
+    const int loaded = append_arena_data(arena, file, filename, length, NULL);
+    if (loaded) {
         // The data now holds ids and pointers-as-offsets written under the
         // source arena's id (strings, intern tables). Change this arena's id
         // so nothing recorded under the old id can be mistaken for this
@@ -1091,23 +1070,22 @@ MyResult mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
     return loaded;
 }
 
-MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
-                                 uint32_t* offset) {
+int mymem_arena_append_file(MyArena* arena, const char* filename,
+                            uint32_t* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
 
     FILE* file = NULL;
     uint64_t length = 0;
-    const MyResult r = open_arena_file(filename, &file, &length);
-    if (!r.success) {
-        return r;
+    if (!open_arena_file(filename, &file, &length)) {
+        return 0;
     }
     return append_arena_data(arena, file, filename, length, offset);
 }
 
-MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                     uint32_t* offset) {
+int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
+                                uint32_t* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1176,16 +1154,16 @@ MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
     if (offset != NULL) {
         *offset = start;
     }
-    return ok();
+    return 1;
 }
 
 // The whole file, read straight in (a raw read of file contents, no arena
 // header): the bytes land at the arena's current top, and *offset (if given)
 // is where they start. A thin, clearly named front for the raw append used on
 // its own, for "pull the whole file into the arena".
-MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
-                               const char* MYMEM_RESTRICT filename,
-                               uint32_t* MYMEM_RESTRICT offset) {
+int mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
+                          const char* MYMEM_RESTRICT filename,
+                          uint32_t* MYMEM_RESTRICT offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1248,14 +1226,14 @@ MyResult mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
     if (offset != NULL) {
         *offset = start;
     }
-    return ok();
+    return 1;
 }
 
 // Write the arena's used bytes to `filename` exactly as they are: no header,
 // the complement of mymem_arena_read_file / append_raw_file. Fails, writing
 // nothing that can be trusted, if the file cannot be opened or written.
-MyResult mymem_arena_write_file(const MyArena* arena,
-                                const char* MYMEM_RESTRICT filename) {
+int mymem_arena_write_file(const MyArena* arena,
+                           const char* MYMEM_RESTRICT filename) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1279,5 +1257,5 @@ MyResult mymem_arena_write_file(const MyArena* arena,
     if (err != 0) {
         return fail(err, "Failed to write '%s'", filename);
     }
-    return ok();
+    return 1;
 }

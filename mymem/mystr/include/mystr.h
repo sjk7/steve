@@ -113,9 +113,9 @@ void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp);
 uint64_t mystr_hash(const MyStr* s);
 
 // Where `s` starts in `arena`: the uint32_t to save if a position is needed
-// later. Fails, with a message, if `s` is not in `arena` (a pointer from
-// another arena, or one that has been popped).
-MyResult mystr_offset_of(const MyArena* arena, const MyStr* s);
+// later. MYMEM_NO_OFFSET (see mymem_last_error) if `s` is not in `arena` (a
+// pointer from another arena, or one that has been popped).
+uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s);
 
 // The string at `offset` in `arena`, or NULL (see mymem_last_error) if no
 // string starts there. Use this after mymem_arena_load, where the address
@@ -152,11 +152,9 @@ MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n);
 // Builders nest: each starts at the arena's used size when it begins.
 //
 // Every add, and reserve, returns 1 on success and 0 on failure, when
-// mymem_last_error() says why. A plain int rather than a MyResult, because
-// adds are called in tight loops and an unoptimised build copies a returned
-// struct on every call. A builder that fails stays failed: later adds return
-// 0 without changing the message, and end returns NULL. So it is enough to
-// check end's result.
+// mymem_last_error() says why, as everywhere in mymem and mystr. A builder that
+// fails stays failed: later adds return 0 without changing the message, and end
+// returns NULL. So it is enough to check end's result.
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena);
 

@@ -58,7 +58,7 @@ static int is_aligned(const void* p, uint32_t align) {
 static int save_particles(const char* filename) {
 
     MyArena* arena = mymem_arena_create(64 * 1024);
-    MyResult r;
+    int r = 0;
 
     if (arena == NULL) {
         return 0;
@@ -82,16 +82,16 @@ static int save_particles(const char* filename) {
            (unsigned long)((uchar*)ps - mymem_arena_get_data(arena)));
 
     r = mymem_arena_save(arena, filename);
-    if (!r.success) {
-        printf("save failed: %s\n", r.message);
+    if (!r) {
+        printf("save failed: %s\n", mymem_last_error());
     }
     mymem_arena_destroy(arena);
-    return (int)r.success;
+    return (int)r;
 }
 
 int main(void) {
 
-    MyResult r;
+    int r = 0;
     Particle first;
     uint32_t offset = particles_offset();
 
@@ -106,8 +106,8 @@ int main(void) {
     }
     r = mymem_arena_load(arena, SAVE_FILE);
     remove(SAVE_FILE);
-    if (!r.success) {
-        printf("load failed: %s\n", r.message);
+    if (!r) {
+        printf("load failed: %s\n", mymem_last_error());
         mymem_arena_destroy(arena);
         return 1;
     }
@@ -168,7 +168,7 @@ int main(void) {
 
     /* The alternative when you only want to read one: copy it out (the
      * arena's PUN). Bounds-checked, any offset, no cast at all. */
-    if (!MYMEM_GET(arena, offset, first).success) {
+    if (!MYMEM_GET(arena, offset, first)) {
         mymem_arena_destroy(arena);
         return 1;
     }

@@ -39,35 +39,32 @@ static void expect_null_saying(const char* what, const void* p,
                                const char* part1, const char* part2) {
 
     assert(p == NULL);
-    const MyResult why = mymem_last_error();
-    assert(why.success == 0 && why.message[0] != '\0');
-    assert(part1 == NULL || strstr(why.message, part1) != NULL);
-    assert(part2 == NULL || strstr(why.message, part2) != NULL);
-    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n",
-           what,
-           why.message);
+    const char* why = mymem_last_error();
+    assert(why[0] != '\0');
+    assert(part1 == NULL || strstr(why, part1) != NULL);
+    assert(part2 == NULL || strstr(why, part2) != NULL);
+    printf("  %s -> NULL\n      ** AS EXPECTED **\n      %s\n\n", what, why);
 }
 
 /* A call that must fail, with a message that names the problem. */
-static void expect_failed(const char* what, MyResult r, const char* part1,
+static void expect_failed(const char* what, int r, const char* part1,
                           const char* part2) {
 
-    assert(r.success == 0);
-    assert(r.message != NULL && r.message[0] != '\0');
-    assert(part1 == NULL || strstr(r.message, part1) != NULL);
-    assert(part2 == NULL || strstr(r.message, part2) != NULL);
-    printf("  %s -> failed\n      ** AS EXPECTED **\n      %s\n\n",
-           what,
-           r.message);
+    assert(r == 0);
+    const char* why = mymem_last_error();
+    assert(why[0] != '\0');
+    assert(part1 == NULL || strstr(why, part1) != NULL);
+    assert(part2 == NULL || strstr(why, part2) != NULL);
+    printf("  %s -> failed\n      ** AS EXPECTED **\n      %s\n\n", what, why);
 }
 
 /* A builder call that must return 0, with mymem_last_error naming the
- * problem: the builder's adds return a plain int, not a MyResult. */
+ * problem. */
 static void expect_zero_saying(const char* what, int ok, const char* part1,
                                const char* part2) {
 
     assert(ok == 0);
-    expect_failed(what, mymem_last_error(), part1, part2);
+    expect_failed(what, ok, part1, part2);
 }
 
 /* --- The test ---------------------------------------------------------------
@@ -136,19 +133,19 @@ int mystr_failure_test_main(void) {
     printf("\nmystr: an offset from another arena\n");
     const MyStr* hello = mystr_at(a, 0);
     assert(hello != NULL);
-    MyResult off = mystr_offset_of(a, hello);
-    assert(off.success);
+    const uint32_t off = mystr_offset_of(a, hello);
+    assert(off != MYMEM_NO_OFFSET);
     /* The same offset in `other` is not a string there: the whole thing
      * is inside its used bytes, but not where a string starts. */
-    assert(mymem_arena_write(other, "0123456789abcdef", 16).success);
+    assert(mymem_arena_write(other, "0123456789abcdef", 16));
     expect_null_saying("at an offset that is not a string in this arena",
-                       mystr_at(other, off.value + 1),
+                       mystr_at(other, off + 1),
                        NULL,
                        NULL);
     /* A string from `a` is not found in `other` at all: offset_of must
      * refuse it rather than compute a wrong offset from the other base. */
     expect_failed("offset_of a string from another arena",
-                  mystr_offset_of(other, hello),
+                  mystr_offset_of(other, hello) != MYMEM_NO_OFFSET,
                   "not inside",
                   NULL);
 
@@ -188,14 +185,14 @@ int mystr_failure_test_main(void) {
     printf("\nmystr: save and load\n");
 
     /* Load into too small an arena: fails, and leaves it unchanged. */
-    assert(mymem_arena_save(a, "mystr_fail_arena.bin").success);
+    assert(mymem_arena_save(a, "mystr_fail_arena.bin"));
     MyArena* too_small = mymem_arena_create(8);
     assert(too_small != NULL);
-    const MyResult loaded = mymem_arena_load(too_small, "mystr_fail_arena.bin");
-    assert(!loaded.success);
+    const int loaded = mymem_arena_load(too_small, "mystr_fail_arena.bin");
+    assert(!loaded);
     printf("  load into too small an arena -> failed\n      ** AS EXPECTED "
            "**\n      %s\n\n",
-           loaded.message);
+           mymem_last_error());
     remove("mystr_fail_arena.bin");
     mymem_arena_destroy(too_small);
 
@@ -319,13 +316,13 @@ int mystr_failure_test_main(void) {
     assert(source != NULL);
     MyStr* saved = mystr_intern(source, "saved");
     assert(saved != NULL);
-    const MyResult saved_at = mystr_offset_of(source, saved);
-    assert(saved_at.success);
-    assert(mymem_arena_save(source, "mystr_fail_reload.bin").success);
+    const uint32_t saved_at = mystr_offset_of(source, saved);
+    assert(saved_at != MYMEM_NO_OFFSET);
+    assert(mymem_arena_save(source, "mystr_fail_reload.bin"));
     MyArena* target = mymem_arena_create(4096);
     assert(target != NULL);
-    assert(mymem_arena_load(target, "mystr_fail_reload.bin").success);
-    const MyStr* reloaded = mystr_at(target, (uint32_t)saved_at.value);
+    assert(mymem_arena_load(target, "mystr_fail_reload.bin"));
+    const MyStr* reloaded = mystr_at(target, saved_at);
     assert(reloaded != NULL);
     assert(mystr_intern(target, "saved") == reloaded);
     printf("  intern after load returns the loaded string -> ** AS EXPECTED "

@@ -99,9 +99,9 @@ struct MySlice {
 // Size arithmetic (src/common/myarena_bounds.c). Pure functions, so they
 // can be tested with any values. None of them can overflow or truncate.
 
-// Set this thread's failure message (printf-style) and return a failed
-// MyResult pointing at it, as the arena's own failures do. For mystr.
-MyResult mymem_fail(const char* fmt, ...);
+// Set this thread's failure message (printf-style), which mymem_last_error
+// returns, and return 0, as the arena's own failures do. For mystr.
+int mymem_fail(const char* fmt, ...);
 
 // Do `size` bytes at `offset` lie within the first `used` bytes?
 int mymem_range_ok(uint32_t used, uint64_t offset, uint64_t size);
@@ -192,7 +192,7 @@ static inline int mymem_arena_write_fast(MyArena* arena, const void* data,
     // size <= committed - used, in one comparison (used <= committed always),
     // so no addition can wrap.
     if (size > (size_t)(arena->committed_bytes - arena->used_bytes)) {
-        return mymem_arena_write(arena, data, size).success != 0;
+        return mymem_arena_write(arena, data, size);
     }
 #ifdef MYMEM_ASAN
     ASAN_UNPOISON_MEMORY_REGION(arena->data + arena->used_bytes, size);

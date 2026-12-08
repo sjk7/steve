@@ -269,8 +269,7 @@ MyArena* start_arena(std::size_t bytes) {
 
     MyArena* a = mymem_arena_create(bytes + 64);
     if (a == NULL) {
-        std::fprintf(
-            stderr, "mystr_bench_test: %s\n", mymem_last_error().message);
+        std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
         std::exit(2);
     }
     return a;
@@ -876,7 +875,7 @@ uint64_t readfile_mystr(long n) {
     for (long i = 0; i < n; ++i) {
         mymem_arena_clear(a);
         uint32_t at = 0;
-        if (!mymem_arena_read_file(a, kBigFile, &at).success) {
+        if (!mymem_arena_read_file(a, kBigFile, &at)) {
             return 0;
         }
         sum += (uint64_t)mymem_arena_get_used(a) +
@@ -903,12 +902,12 @@ uint64_t writefile_mystr(long n) {
     static MyArena* kept = NULL;
     MyArena* a = reuse_arena(&kept, (std::size_t)kBigFileBytes + 64);
     uint32_t at = 0;
-    if (!mymem_arena_read_file(a, kBigFile, &at).success) {
+    if (!mymem_arena_read_file(a, kBigFile, &at)) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        if (!mymem_arena_write_file(a, kOutFile).success) {
+        if (!mymem_arena_write_file(a, kOutFile)) {
             return 0;
         }
         sum += (uint64_t)mymem_arena_get_used(a);
@@ -955,8 +954,7 @@ int run_checks() {
 
     MyArena* a = mymem_arena_create(1 << 16);
     if (a == NULL) {
-        std::fprintf(
-            stderr, "mystr_bench_test: %s\n", mymem_last_error().message);
+        std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
         return 2;
     }
     int fails = 0;

@@ -59,7 +59,7 @@ int mymem_test_main(void) {
 
     /* The whole capacity is writable, first byte to last. */
     memset(fill, 0xAB, sizeof(fill));
-    assert(mymem_arena_write(a, fill, sizeof(fill)).success);
+    assert(mymem_arena_write(a, fill, sizeof(fill)));
     assert(mymem_arena_get_used(a) == 1024);
     assert(mymem_arena_get_data(a)[0] == 0xAB);
     assert(mymem_arena_get_data(a)[1023] == 0xAB);
@@ -84,20 +84,22 @@ int mymem_test_main(void) {
     MyArena* third = mymem_arena_create(64); /* may reuse the address */
     assert(third != NULL && mymem_arena_id(third) != first_id);
 
-    assert(mymem_arena_write(second, "abcdef", 6).success);
+    assert(mymem_arena_write(second, "abcdef", 6));
     uchar* data = mymem_arena_get_data(second);
-    MyResult r = mymem_arena_offset_of(second, data + 2);
-    assert(r.success && r.value == 2);
+    uint32_t r = mymem_arena_offset_of(second, data + 2);
+    assert(r == 2);
     assert(mymem_arena_at(second, 2) == data + 2);
     assert(mymem_arena_at(second, 6) == data + 6); /* the end is allowed */
     assert(mymem_arena_at(second, 7) == NULL);     /* past it is not */
 
     /* Past the used bytes, or not in an arena at all: refused. */
     r = mymem_arena_offset_of(second, data + 7);
-    assert(!r.success && strstr(r.message, "not inside") != NULL);
+    assert(r == MYMEM_NO_OFFSET &&
+           strstr(mymem_last_error(), "not inside") != NULL);
     const int not_in_any_arena = 0;
     r = mymem_arena_offset_of(second, &not_in_any_arena);
-    assert(!r.success && strstr(r.message, "not inside") != NULL);
+    assert(r == MYMEM_NO_OFFSET &&
+           strstr(mymem_last_error(), "not inside") != NULL);
 
     mymem_arena_destroy(second);
     mymem_arena_destroy(third);
@@ -107,21 +109,21 @@ int mymem_test_main(void) {
 int mymem_write_read_test_main(void) {
 
     MyArena* a = mymem_arena_create(8);
-    MyResult r;
+    int r = 0;
     assert(a != NULL);
 
     r = mymem_arena_write(a, "abcde", 5);
-    assert(r.success && r.message[0] == '\0');
+    assert(r);
     assert(mymem_arena_get_used(a) == 5);
 
     /* Too big for the 3 bytes left: fails and writes nothing. */
     r = mymem_arena_write(a, "wxyz", 4);
-    assert(!r.success && strstr(r.message, "full") != NULL);
+    assert(!r && strstr(mymem_last_error(), "full") != NULL);
     assert(mymem_arena_get_used(a) == 5);
 
     /* Exactly filling the arena is fine; so is writing nothing. */
-    assert(mymem_arena_write(a, "fgh", 3).success);
-    assert(mymem_arena_write(a, NULL, 0).success);
+    assert(mymem_arena_write(a, "fgh", 3));
+    assert(mymem_arena_write(a, NULL, 0));
     assert(mymem_arena_get_used(a) == 8);
 
     assert(memcmp(mymem_arena_read(a, 0, 8), "abcdefgh", 8) == 0);
@@ -136,7 +138,7 @@ int mymem_write_read_test_main(void) {
      * writes, a failed write and a clear. */
     uchar* data = mymem_arena_get_data(a);
     assert(mymem_arena_get_capacity(a) == 8);
-    assert(!mymem_arena_write(a, "x", 1).success); /* full */
+    assert(!mymem_arena_write(a, "x", 1)); /* full */
     mymem_arena_clear(a);
     assert(mymem_arena_get_data(a) == data);
     assert(mymem_arena_get_capacity(a) == 8);
@@ -144,7 +146,7 @@ int mymem_write_read_test_main(void) {
     expect_unused(data);
 
     /* Writes open up exactly the bytes they use. */
-    assert(mymem_arena_write(a, "xyz", 3).success);
+    assert(mymem_arena_write(a, "xyz", 3));
     assert(memcmp(mymem_arena_get_data(a), "xyz", 3) == 0);
     expect_unused(mymem_arena_get_data(a) + 3);
 
@@ -199,16 +201,16 @@ int mymem_save_load_test_main(void) {
     MyArena* a = mymem_arena_create(64);
     MyArena* b = mymem_arena_create(16);
     MyArena* c = mymem_arena_create(1000);
-    MyResult r;
+    int r = 0;
     char big[1000];
     uchar file[64];
     uchar expected[16];
     assert(a != NULL && b != NULL && c != NULL);
 
     /* Round trip: contents and used size come back exactly. */
-    assert(mymem_arena_write(a, "hello", 5).success);
+    assert(mymem_arena_write(a, "hello", 5));
     r = mymem_arena_save(a, ARENA_FILE);
-    assert(r.success && r.message[0] == '\0');
+    assert(r);
 
     /* The bytes on disk are the documented little-endian layout, whatever
      * this machine's byte order: magic, version 2, length 5, then data. */
@@ -218,65 +220,65 @@ int mymem_save_load_test_main(void) {
     assert(memcmp(file, expected, 16) == 0);
     assert(memcmp(file + 16, "hello", 5) == 0);
 
-    assert(mymem_arena_write(b, "old", 3).success);
+    assert(mymem_arena_write(b, "old", 3));
     r = mymem_arena_load(b, ARENA_FILE);
-    assert(r.success);
+    assert(r);
     assert(mymem_arena_get_used(b) == 5);
     assert(memcmp(mymem_arena_get_data(b), "hello", 5) == 0);
 
     /* An empty arena round-trips too. */
     mymem_arena_clear(a);
-    assert(mymem_arena_save(a, ARENA_FILE).success);
-    assert(mymem_arena_load(b, ARENA_FILE).success);
+    assert(mymem_arena_save(a, ARENA_FILE));
+    assert(mymem_arena_load(b, ARENA_FILE));
     assert(mymem_arena_get_used(b) == 0);
 
     /* A file bigger than the arena fails, and the arena is untouched: same
      * contents, same capacity (it never grows). */
     memset(big, 'x', sizeof(big));
-    assert(mymem_arena_write(c, big, sizeof(big)).success);
-    assert(mymem_arena_save(c, ARENA_FILE).success);
-    assert(mymem_arena_write(b, "keep", 4).success);
+    assert(mymem_arena_write(c, big, sizeof(big)));
+    assert(mymem_arena_save(c, ARENA_FILE));
+    assert(mymem_arena_write(b, "keep", 4));
     r = mymem_arena_load(b, ARENA_FILE);
-    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(!r && strstr(mymem_last_error(), "does not fit") != NULL);
     assert(mymem_arena_get_capacity(b) == 16);
     assert(mymem_arena_get_used(b) == 4);
     assert(memcmp(mymem_arena_get_data(b), "keep", 4) == 0);
 
     /* The same file loads into an arena big enough for it. */
     mymem_arena_clear(c);
-    assert(mymem_arena_load(c, ARENA_FILE).success);
+    assert(mymem_arena_load(c, ARENA_FILE));
     assert(mymem_arena_get_used(c) == sizeof(big));
     assert(memcmp(mymem_arena_get_data(c), big, sizeof(big)) == 0);
 
     /* Missing file: the message includes the system's reason. */
     r = mymem_arena_load(b, "no/such/dir/" ARENA_FILE);
-    assert(!r.success);
-    assert(strstr(r.message, "Failed to open") != NULL);
-    assert(strstr(r.message, ": ") != NULL);
+    assert(!r);
+    assert(strstr(mymem_last_error(), "Failed to open") != NULL);
+    assert(strstr(mymem_last_error(), ": ") != NULL);
     assert(mymem_arena_get_used(b) == 4); /* untouched */
 
     /* Too short to hold a header. */
     write_file(OTHER_FILE, "ab", 2);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "too short") != NULL);
+    assert(!r && strstr(mymem_last_error(), "too short") != NULL);
 
     /* Not an arena file. */
     write_file(OTHER_FILE, "this is not an arena", 20);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "not an arena file") != NULL);
+    assert(!r && strstr(mymem_last_error(), "not an arena file") != NULL);
 
     /* Right magic, wrong version. */
     make_header(file, ARENA_MAGIC, 999, 0);
     write_file(OTHER_FILE, file, 16);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "version 999") != NULL);
+    assert(!r && strstr(mymem_last_error(), "version 999") != NULL);
 
     /* Header says 10 bytes, only 4 follow. */
     make_header(file, ARENA_MAGIC, 2, 10);
     memcpy(file + 16, "abcd", 4);
     write_file(OTHER_FILE, file, 16 + 4);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "cut short") != NULL);
+    assert(!r && strstr(mymem_last_error(), "cut short") != NULL);
     assert(mymem_arena_get_used(b) == 0); /* emptied, not half-loaded */
     expect_discarded(mymem_arena_get_data(b), 10); /* the partial read too */
 
@@ -284,19 +286,19 @@ int mymem_save_load_test_main(void) {
     make_header(file, ARENA_MAGIC, 2, 2);
     write_file(OTHER_FILE, file, 16 + 4);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success && strstr(r.message, "more data than") != NULL);
+    assert(!r && strstr(mymem_last_error(), "more data than") != NULL);
 
     /* A length that is valid in the format but too big for an arena. */
     make_header(file, ARENA_MAGIC, 2, (uint64_t)1 << 40);
     write_file(OTHER_FILE, file, 16);
     r = mymem_arena_load(b, OTHER_FILE);
-    assert(!r.success &&
-           strstr(r.message,
+    assert(!r &&
+           strstr(mymem_last_error(),
                   "uint32 max is the maximum size: 4294967295 bytes") != NULL);
 
     /* Saving somewhere that cannot be written. */
     r = mymem_arena_save(a, "no/such/dir/" ARENA_FILE);
-    assert(!r.success && strstr(r.message, "for writing") != NULL);
+    assert(!r && strstr(mymem_last_error(), "for writing") != NULL);
 
     remove(ARENA_FILE);
     remove(OTHER_FILE);
@@ -316,23 +318,23 @@ int mymem_append_test_main(void) {
     uchar file[64];
     MyArena* a = mymem_arena_create(64);
     MyArena* src = mymem_arena_create(16);
-    MyResult r;
+    int r = 0;
     uint32_t offset = 12345;
     assert(a != NULL && src != NULL);
 
-    assert(mymem_arena_write(a, "abc", 3).success);
-    assert(mymem_arena_write(src, "hello", 5).success);
-    assert(mymem_arena_save(src, APPEND_ARENA_FILE).success);
+    assert(mymem_arena_write(a, "abc", 3));
+    assert(mymem_arena_write(src, "hello", 5));
+    assert(mymem_arena_save(src, APPEND_ARENA_FILE));
 
     /* An arena file goes after the existing data; old offsets still work. */
     r = mymem_arena_append_file(a, APPEND_ARENA_FILE, &offset);
-    assert(r.success);
+    assert(r);
     assert(offset == 3);
     assert(mymem_arena_get_used(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "abchello", 8) == 0);
 
     /* Again; offset may be NULL. */
-    assert(mymem_arena_append_file(a, APPEND_ARENA_FILE, NULL).success);
+    assert(mymem_arena_append_file(a, APPEND_ARENA_FILE, NULL));
     assert(mymem_arena_get_used(a) == 13);
     assert(memcmp(mymem_arena_read(a, 0, 13), "abchellohello", 13) == 0);
 
@@ -342,7 +344,7 @@ int mymem_append_test_main(void) {
     write_file(APPEND_OTHER_FILE, file, 16 + 4);
     offset = 12345;
     r = mymem_arena_append_file(a, APPEND_OTHER_FILE, &offset);
-    assert(!r.success && strstr(r.message, "cut short") != NULL);
+    assert(!r && strstr(mymem_last_error(), "cut short") != NULL);
     assert(offset == 12345); /* not written on failure */
     assert(mymem_arena_get_used(a) == 13);
     expect_discarded(mymem_arena_get_data(a) + 13, 10); /* partial read */
@@ -350,19 +352,19 @@ int mymem_append_test_main(void) {
 
     write_file(APPEND_OTHER_FILE, "not an arena file", 17);
     r = mymem_arena_append_file(a, APPEND_OTHER_FILE, NULL);
-    assert(!r.success && strstr(r.message, "not an arena file") != NULL);
+    assert(!r && strstr(mymem_last_error(), "not an arena file") != NULL);
     assert(mymem_arena_get_used(a) == 13);
 
     /* Raw append takes any file's bytes, header and all. */
     r = mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset);
-    assert(r.success);
+    assert(r);
     assert(offset == 13);
     assert(mymem_arena_get_used(a) == 13 + 17);
     assert(memcmp(mymem_arena_read(a, 13, 17), "not an arena file", 17) == 0);
 
     /* An empty file appends nothing. */
     write_file(APPEND_OTHER_FILE, "", 0);
-    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset));
     assert(offset == 30);
     assert(mymem_arena_get_used(a) == 30);
 
@@ -370,9 +372,9 @@ int mymem_append_test_main(void) {
     mymem_arena_destroy(a);
     a = mymem_arena_create(8);
     assert(a != NULL);
-    assert(mymem_arena_write(a, "1234", 4).success);
+    assert(mymem_arena_write(a, "1234", 4));
     write_file(APPEND_OTHER_FILE, "5678", 4);
-    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset));
     assert(offset == 4);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
@@ -384,9 +386,9 @@ int mymem_append_test_main(void) {
     }
     write_file(APPEND_OTHER_FILE, big, sizeof(big));
     r = mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset);
-    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(!r && strstr(mymem_last_error(), "does not fit") != NULL);
     r = mymem_arena_append_file(a, APPEND_ARENA_FILE, &offset);
-    assert(!r.success && strstr(r.message, "does not fit") != NULL);
+    assert(!r && strstr(mymem_last_error(), "does not fit") != NULL);
     assert(mymem_arena_get_capacity(a) == 8);
     assert(mymem_arena_get_used(a) == 8);
     assert(memcmp(mymem_arena_read(a, 0, 8), "12345678", 8) == 0);
@@ -395,15 +397,15 @@ int mymem_append_test_main(void) {
     mymem_arena_destroy(a);
     a = mymem_arena_create(8 + sizeof(big));
     assert(a != NULL);
-    assert(mymem_arena_write(a, "12345678", 8).success);
-    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset).success);
+    assert(mymem_arena_write(a, "12345678", 8));
+    assert(mymem_arena_append_raw_file(a, APPEND_OTHER_FILE, &offset));
     assert(offset == 8);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
     assert(memcmp(mymem_arena_read(a, 8, sizeof(big)), big, sizeof(big)) == 0);
 
     /* Missing file: arena unchanged. */
     r = mymem_arena_append_raw_file(a, "no/such/dir/x.bin", &offset);
-    assert(!r.success && strstr(r.message, "Failed to open") != NULL);
+    assert(!r && strstr(mymem_last_error(), "Failed to open") != NULL);
     assert(mymem_arena_get_used(a) == 8 + sizeof(big));
 
     /* The raw whole-file pair: write_file writes used bytes with no header,
@@ -412,12 +414,12 @@ int mymem_append_test_main(void) {
     for (size_t i = 0; i < sizeof(big); ++i) {
         big[i] = (uchar)(i * 31 + 7); /* 0x00..0xFF, mixed */
     }
-    assert(mymem_arena_write(a, big, sizeof(big)).success);
-    assert(mymem_arena_write_file(a, APPEND_OTHER_FILE).success);
+    assert(mymem_arena_write(a, big, sizeof(big)));
+    assert(mymem_arena_write_file(a, APPEND_OTHER_FILE));
     MyArena* back = mymem_arena_create(sizeof(big));
     assert(back != NULL);
     uint32_t at = 0;
-    assert(mymem_arena_read_file(back, APPEND_OTHER_FILE, &at).success);
+    assert(mymem_arena_read_file(back, APPEND_OTHER_FILE, &at));
     assert(at == 0);
     assert(mymem_arena_get_used(back) == sizeof(big));
     assert(memcmp(mymem_arena_read(back, 0, sizeof(big)), big, sizeof(big)) ==
@@ -427,13 +429,13 @@ int mymem_append_test_main(void) {
     /* read_file into an arena too small fails and changes nothing. */
     MyArena* tiny = mymem_arena_create(8);
     assert(tiny != NULL);
-    assert(!mymem_arena_read_file(tiny, APPEND_OTHER_FILE, &at).success);
+    assert(!mymem_arena_read_file(tiny, APPEND_OTHER_FILE, &at));
     assert(mymem_arena_get_used(tiny) == 0);
     mymem_arena_destroy(tiny);
 
     /* write_file to a bad path reports the failure. */
     r = mymem_arena_write_file(a, "no/such/dir/out.bin");
-    assert(!r.success && strstr(r.message, "Failed to open") != NULL);
+    assert(!r && strstr(mymem_last_error(), "Failed to open") != NULL);
 
     remove(APPEND_ARENA_FILE);
     remove(APPEND_OTHER_FILE);
@@ -469,7 +471,7 @@ int mymem_push_test_main(void) {
 
     /* After 3 bytes, a double array is pushed at the next multiple of its
      * alignment; the 5 bytes skipped are zeroed and count as used. */
-    assert(mymem_arena_write(a, "abc", 3).success);
+    assert(mymem_arena_write(a, "abc", 3));
     double* xs = MYMEM_PUSH_ARRAY(a, double, 4);
     assert(xs != NULL);
     assert((uintptr_t)xs % MYMEM_ALIGNOF(double) == 0);
@@ -517,8 +519,8 @@ int mymem_push_test_main(void) {
 
     /* Saving includes the zeroed padding (ASan must not see it as unused),
      * and loading gives the same bytes back. */
-    assert(mymem_arena_save(a, PUSH_FILE).success);
-    assert(mymem_arena_load(b, PUSH_FILE).success);
+    assert(mymem_arena_save(a, PUSH_FILE));
+    assert(mymem_arena_load(b, PUSH_FILE));
     assert(mymem_arena_get_used(b) == used);
     assert(memcmp(mymem_arena_get_data(b), mymem_arena_get_data(a), used) == 0);
     remove(PUSH_FILE);
@@ -529,7 +531,7 @@ int mymem_push_test_main(void) {
     expect_discarded(p, 4 * sizeof(double));
 
     /* Large alignments are honoured by address, not just by offset. */
-    assert(mymem_arena_write(big, "x", 1).success);
+    assert(mymem_arena_write(big, "x", 1));
     p = (uchar*)mymem_arena_push(big, 16, 1, 4096);
     assert(p != NULL);
     assert((uintptr_t)p % 4096 == 0);
@@ -554,29 +556,29 @@ int mymem_get_test_main(void) {
     double d_out = 0.0;
     char name[3];
     MyArena* a = mymem_arena_create(64);
-    MyResult r;
+    int r = 0;
     assert(a != NULL);
 
     /* Bytes put in with write, at offsets no double or struct could be
      * aligned to (3 and 3 + sizeof(double)). */
-    assert(mymem_arena_write(a, "abc", 3).success);
-    assert(mymem_arena_write(a, &d, sizeof(d)).success);
-    assert(mymem_arena_write(a, &in, sizeof(in)).success);
+    assert(mymem_arena_write(a, "abc", 3));
+    assert(mymem_arena_write(a, &d, sizeof(d)));
+    assert(mymem_arena_write(a, &in, sizeof(in)));
 
-    assert(MYMEM_GET(a, 3, d_out).success);
+    assert(MYMEM_GET(a, 3, d_out));
     assert(d_out == 1.25);
-    assert(MYMEM_GET(a, 3 + (uint32_t)sizeof(double), out).success);
+    assert(MYMEM_GET(a, 3 + (uint32_t)sizeof(double), out));
     assert(out.a == 7 && out.b == 2.5);
-    assert(MYMEM_GET(a, 0, name).success); /* an array: all 3 bytes */
+    assert(MYMEM_GET(a, 0, name)); /* an array: all 3 bytes */
     assert(memcmp(name, "abc", 3) == 0);
 
     /* Past the used bytes: fails and leaves the variable alone. */
     d_out = -1.0;
     r = MYMEM_GET(a, mymem_arena_get_used(a) - 4, d_out);
-    assert(!r.success);
-    assert(strstr(r.message, "only") != NULL);
+    assert(!r);
+    assert(strstr(mymem_last_error(), "only") != NULL);
     assert(d_out == -1.0);
-    assert(!MYMEM_GET(a, 0xFFFFFFFFu, d_out).success); /* no wrap-around */
+    assert(!MYMEM_GET(a, 0xFFFFFFFFu, d_out)); /* no wrap-around */
     assert(d_out == -1.0);
 
     mymem_arena_destroy(a);
@@ -598,7 +600,7 @@ int mymem_pop_test_main(void) {
 
     /* pop_to a mark drops exactly what came after it, padding included. */
     uint32_t mark = mymem_arena_get_used(a);
-    assert(mymem_arena_write(a, "x", 1).success);
+    assert(mymem_arena_write(a, "x", 1));
     int* tmp = MYMEM_PUSH_ARRAY(a, int, 100);
     assert(tmp != NULL);
     mymem_arena_pop_to(a, mark);
@@ -608,7 +610,7 @@ int mymem_pop_test_main(void) {
     assert(keep[0] == 42); /* earlier data untouched */
 
     /* pop drops a byte count from the end. */
-    assert(mymem_arena_write(a, "abcdef", 6).success);
+    assert(mymem_arena_write(a, "abcdef", 6));
     mymem_arena_pop(a, 4);
     assert(mymem_arena_get_used(a) == mark + 2);
     assert(memcmp(mymem_arena_read(a, mark, 2), "ab", 2) == 0);
@@ -650,7 +652,7 @@ int mymem_commit_test_main(void) {
     assert(mymem_arena_get_committed(a) == 0);
 
     /* The first byte commits one step; filling it exactly commits no more. */
-    assert(mymem_arena_write(a, "x", 1).success);
+    assert(mymem_arena_write(a, "x", 1));
     assert(mymem_arena_get_committed(a) == step);
     uchar* p = MYMEM_PUSH_ARRAY(a, uchar, step - 1);
     assert(p != NULL);
@@ -658,7 +660,7 @@ int mymem_commit_test_main(void) {
     assert(mymem_arena_get_committed(a) == step);
 
     /* One more byte: the next step. A big push: whole steps, rounded up. */
-    assert(mymem_arena_write(a, "y", 1).success);
+    assert(mymem_arena_write(a, "y", 1));
     assert(mymem_arena_get_committed(a) == 2 * step);
     p = MYMEM_PUSH_ARRAY(a, uchar, 8 * step + 5);
     assert(p != NULL);
@@ -674,7 +676,7 @@ int mymem_commit_test_main(void) {
     assert(mymem_arena_get_committed(a) == 10 * step);
 
     /* The last commit stops at the capacity, not a whole step past it. */
-    assert(mymem_arena_write(small, "z", 1).success);
+    assert(mymem_arena_write(small, "z", 1));
     assert(mymem_arena_get_committed(small) == 1000);
 
     mymem_arena_destroy(a);

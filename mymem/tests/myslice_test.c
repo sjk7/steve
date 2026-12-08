@@ -17,7 +17,7 @@ int mymem_slice_test_main(void) {
      * are made first and checked in range afterwards. */
     MyArena* a = mymem_arena_create(256);
     assert(a != NULL);
-    assert(mymem_arena_write(a, "hello, world", 12).success);
+    assert(mymem_arena_write(a, "hello, world", 12));
 
     /* A view of nothing is not a failure: used bytes are zero and in
      * range. */
@@ -71,11 +71,11 @@ int mymem_slice_test_main(void) {
     /* Out of range, wrapping, or over the size limit: NULL, nothing used. */
     uint32_t before = mymem_arena_get_used(a);
     assert(mymem_slice_at(a, mymem_arena_get_used(a), 5) == NULL);
-    assert(strstr(mymem_last_error().message, "uses only") != NULL);
+    assert(strstr(mymem_last_error(), "uses only") != NULL);
     assert(mymem_slice_at(a, 0xFFFFFFFFu, 2) == NULL); /* offset + len wraps */
     assert(mymem_slice_sub(a, world, 4, 2) == NULL);   /* past the slice */
     assert(mymem_slice_view(a, "x", (size_t)0xFFFFFFFFu + 1) == NULL);
-    assert(strstr(mymem_last_error().message, "uint32 max") != NULL);
+    assert(strstr(mymem_last_error(), "uint32 max") != NULL);
     assert(mymem_arena_get_used(a) == before);
 
     mymem_arena_destroy(a);

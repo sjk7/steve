@@ -19,7 +19,7 @@ typedef struct MySlice MySlice;
 //
 // The capacity is fixed: an arena never grows or moves, so pointers into it
 // stay valid until mymem_arena_clear or mymem_arena_destroy. Anything that
-// does not fit in the free space fails (with a MyResult or NULL) instead.
+// does not fit in the free space fails (returning 0 or NULL) instead.
 //
 // Only the used bytes (the first mymem_arena_get_used) are yours to touch,
 // and only write/append add to them. The space after them is not:
@@ -42,16 +42,27 @@ typedef struct MySlice MySlice;
 // is 64-bit), and load and append_file fail on them the same way.
 MyArena* mymem_arena_create(size_t size);
 
-// Why the most recent failure on this thread happened. Functions that
-// return a MyResult carry their message already; the ones that return a
-// pointer (create, read, the pushes) return NULL instead, and this says why:
+// Failing, everywhere in mymem and mystr: a function that does something
+// returns 1 if it worked and 0 if not; one that returns a pointer returns
+// NULL; one that returns an offset returns MYMEM_NO_OFFSET. Either way this
+// says why the most recent failure on this thread happened:
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, n);
 //   if (xs == NULL) {
-//       puts(mymem_last_error().message);
+//       puts(mymem_last_error());
 //   }
-// Only failures set it, so read it straight after the NULL. Before any
-// failure on this thread it has success 1 and an empty message.
-MyResult mymem_last_error(void);
+//   if (!mymem_arena_save(arena, "data.bin")) {
+//       puts(mymem_last_error());
+//   }
+// Only failures set it, so read it straight after the failure: the thread's
+// next failure overwrites it. Each thread has its own; success never touches
+// it, so that costs nothing. "" before any failure on this thread. Owned by
+// the library: copy it to keep it, or to hand it to another thread.
+const char* mymem_last_error(void);
+
+// What the offset functions return when there is no offset to give. Never a
+// real offset: an arena holds at most 0xFFFFFFFF bytes, so the last byte's
+// offset is one less.
+#define MYMEM_NO_OFFSET 0xFFFFFFFFu
 
 // 'blow away' the arena, and free the memory. `arena` may be NULL.
 void mymem_arena_destroy(MyArena* arena);
@@ -78,12 +89,12 @@ uint32_t mymem_arena_get_committed(const MyArena* arena);
 uint32_t mymem_arena_id(const MyArena* arena);
 
 // The offset of `p` from the arena's start, if `p` points inside the used
-// bytes: `r.success` is 1 and `r.value` is the offset. Otherwise 0, with
-// the message. This is how to store a position that outlives the arena's
-// address (save, load, another process): save the offset, not the pointer.
-//   MyResult r = mymem_arena_offset_of(arena, p);
-//   uint32_t offset = r.success ? (uint32_t)r.value : 0;
-MyResult mymem_arena_offset_of(const MyArena* arena, const void* p);
+// bytes; otherwise MYMEM_NO_OFFSET (see mymem_last_error). This is how to
+// store a position that outlives the arena's address (save, load, another
+// process): save the offset, not the pointer.
+//   uint32_t offset = mymem_arena_offset_of(arena, p);
+//   if (offset == MYMEM_NO_OFFSET) { ... }
+uint32_t mymem_arena_offset_of(const MyArena* arena, const void* p);
 
 // The address of `offset` used bytes into the arena, or NULL (see
 // mymem_last_error) if `offset` is past the used bytes. Rebuilds a pointer
@@ -98,14 +109,14 @@ const void* mymem_arena_at(const MyArena* arena, uint32_t offset);
 
 // Drop the last `size` used bytes. To undo pushes exactly (alignment
 // padding included), prefer a mark or a temp scope.
-MyResult mymem_arena_pop(MyArena* arena, size_t size);
+int mymem_arena_pop(MyArena* arena, size_t size);
 
 // Roll back to `mark`, a value mymem_arena_get_used returned earlier.
 //   uint32_t mark = mymem_arena_get_used(arena);
 //   ... pushes ...
 //   mymem_arena_pop_to(arena, mark);
 // Both fail, changing nothing, if the size or mark is past the used bytes.
-MyResult mymem_arena_pop_to(MyArena* arena, size_t mark);
+int mymem_arena_pop_to(MyArena* arena, size_t mark);
 
 // A scope of temporary memory: everything pushed between begin and end is
 // dropped at end. Scopes nest; end them in reverse order of beginning.
@@ -148,14 +159,14 @@ void mymem_scratch_release(void);
 
 // Append `size` bytes from `data`. Fails, writing nothing, if the arena
 // does not have `size` bytes free.
-MyResult mymem_arena_write(MyArena* arena, const void* data, size_t size);
+int mymem_arena_write(MyArena* arena, const void* data, size_t size);
 
 // Commit room for `size` bytes above the current top, without using them: the
 // space stays free for writes that follow. Committing is the expensive part of
 // growing an arena (one system call per MYMEM_COMMIT_STEP), so a caller that
 // knows how much it is about to write can pay for it once here instead of in
 // steps as the bytes arrive. Fails, changing nothing, if it does not fit.
-MyResult mymem_arena_reserve(MyArena* arena, size_t size);
+int mymem_arena_reserve(MyArena* arena, size_t size);
 
 // Pointer to `size` used bytes starting at `offset`, or NULL (see
 // mymem_last_error) if that range is not inside the used part of the arena.
@@ -166,14 +177,14 @@ uchar* mymem_arena_read(const MyArena* arena, size_t offset, size_t size);
 // Copy `size` used bytes starting at `offset` into `dst`. Fails, leaving
 // `dst` unchanged, if that range is not inside the used part of the arena.
 // Usually called through MYMEM_GET.
-MyResult mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
-                         size_t size);
+int mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
+                    size_t size);
 
 // Read a value of x's type from `offset` into the variable `x` (which may be
-// a struct or an array); evaluates to a MyResult. Works at any offset,
-// aligned or not.
+// a struct or an array); evaluates to 1, or 0 if the range is not used bytes.
+// Works at any offset, aligned or not.
 //   MyHeader h;
-//   if (!MYMEM_GET(arena, off, h).success) { ... }
+//   if (!MYMEM_GET(arena, off, h)) { ... }
 //
 // This is the arena's version of PUN (mypun.h): the bytes are copied into a
 // real object of the type, never read through a cast pointer, so it is
@@ -348,12 +359,12 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...)
 // Write the arena's used bytes to `filename`, after a header identifying the
 // file and giving the data length. The format is the same on every machine
 // (little-endian, fixed-width fields), so a file loads anywhere.
-MyResult mymem_arena_save(const MyArena* arena, const char* filename);
+int mymem_arena_save(const MyArena* arena, const char* filename);
 
 // Replace the arena's contents with a file written by mymem_arena_save.
 // Fails, leaving the arena unchanged, if the data is larger than the
 // arena's capacity. On other failures the arena is left empty.
-MyResult mymem_arena_load(MyArena* arena, const char* filename);
+int mymem_arena_load(MyArena* arena, const char* filename);
 
 // The two append functions add a file's bytes after the arena's used bytes,
 // keeping what is already there. They fail if the file does not fit in the
@@ -363,32 +374,32 @@ MyResult mymem_arena_load(MyArena* arena, const char* filename);
 
 // Append the data from a file written by mymem_arena_save. The file's header
 // is checked as mymem_arena_load does.
-MyResult mymem_arena_append_file(MyArena* arena, const char* filename,
-                                 uint32_t* offset);
+int mymem_arena_append_file(MyArena* arena, const char* filename,
+                            uint32_t* offset);
 
 // Append the raw bytes of any file, such as an image or a text file. No
 // header is expected or checked. Reads in committed chunks as the bytes
 // arrive, for a file of unknown or unbounded size; mymem_arena_read_file
 // sizes the file first and reads it in one call, and is the one to prefer
 // when the whole file is wanted at once.
-MyResult mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                     uint32_t* offset);
+int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
+                                uint32_t* offset);
 
 // Read the whole of any file into the arena, raw, at its current top (no
 // header); *offset, if given, is where the bytes start. Use this and
 // mymem_arena_write_file to move file contents in and out without a header:
 //   uint32_t at = 0;
-//   if (!mymem_arena_read_file(arena, "image.png", &at).success) ...
+//   if (!mymem_arena_read_file(arena, "image.png", &at)) ...
 //   const uchar* bytes = mymem_arena_at(arena, at);
 // Fails, changing nothing, if the file does not fit in the free space.
-MyResult mymem_arena_read_file(MyArena* arena, const char* filename,
-                               uint32_t* offset);
+int mymem_arena_read_file(MyArena* arena, const char* filename,
+                          uint32_t* offset);
 
 // Write the arena's used bytes to `filename` exactly as they are: no header,
 // the complement of mymem_arena_read_file. (mymem_arena_save is the framed
 // form that mymem_arena_load reads back; this raw form is for handing bytes to
 // something that expects just the bytes.)
-MyResult mymem_arena_write_file(const MyArena* arena, const char* filename);
+int mymem_arena_write_file(const MyArena* arena, const char* filename);
 
 #ifdef __cplusplus
 }
