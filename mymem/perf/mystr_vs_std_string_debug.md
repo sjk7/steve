@@ -95,7 +95,7 @@ These notes replace older ones that described code since rewritten:
   `qsort`, but typed.
 - `MyArena`, `MyStr` and `MyStrBuilder` are all opaque: their layouts are in
   the libraries' private headers, so they can change without touching the
-  public ones. A stack builder is declared as `MyStrBuilderSpace` (plain
+  public ones. A stack builder is declared as `MyStrBuilderStorage` (plain
   storage) and `mystr_builder_init` returns the builder inside it.
 - So `mystr_len`, `mystr_eq`, `mystr_cmp`, `mystr_hash` and the builder adds
   are library functions. They are marked for forced inlining, and link-time

@@ -272,8 +272,8 @@ static void compares_match_memcmp(void) {
     }
 
     /* A builder on the stack makes the same string as one in the arena. */
-    MyStrBuilderSpace space;
-    MyStrBuilder* sb = mystr_builder_init(&space, ca);
+    MyStrBuilderStorage storage;
+    MyStrBuilder* sb = mystr_builder_init(&storage, ca);
     assert(sb != NULL);
     mystr_builder_add_cstr(sb, "item ");
     mystr_builder_add_int(sb, 42);

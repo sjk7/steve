@@ -26,13 +26,13 @@ struct MyStr {
 };
 
 // A builder: begin pushes one into the arena; init places one in the
-// caller's MyStrBuilderSpace. A failed or finished builder has cur and end
+// caller's MyStrBuilderStorage. A failed or finished builder has cur and end
 // NULL, so every add goes to the slow path, which reports it.
 //
-// may_alias: a builder may live in a MyStrBuilderSpace, storage declared as
+// may_alias: a builder may live in a MyStrBuilderStorage, storage declared as
 // another type. Without it gcc and clang may assume the two never overlap,
 // which with link-time optimisation could reorder the program's use of the
-// space past the library's writes to the builder. MSVC does no type-based
+// storage past the library's writes to the builder. MSVC does no type-based
 // alias analysis.
 #if defined(__GNUC__) || defined(__clang__)
 #define MYSTR_MAY_ALIAS __attribute__((__may_alias__))

@@ -1283,18 +1283,17 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     return b;
 }
 
-// The caller's space must hold a builder. A negative array size fails the
+// The caller's storage must hold a builder. A negative array size fails the
 // compile if a member is ever added that does not fit.
-typedef char
-    MyStrBuilderSpaceFits[sizeof(MyStrBuilder) <= sizeof(MyStrBuilderSpace) &&
-                                  MYMEM_ALIGNOF(MyStrBuilder) <=
-                                      MYMEM_ALIGNOF(MyStrBuilderSpace)
-                              ? 1
-                              : -1];
+typedef char MyStrBuilderStorageFits
+    [sizeof(MyStrBuilder) <= sizeof(MyStrBuilderStorage) &&
+             MYMEM_ALIGNOF(MyStrBuilder) <= MYMEM_ALIGNOF(MyStrBuilderStorage)
+         ? 1
+         : -1];
 
-MyStrBuilder* mystr_builder_init(MyStrBuilderSpace* space, MyArena* arena) {
+MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage, MyArena* arena) {
 
-    MyStrBuilder* b = (MyStrBuilder*)(void*)space;
+    MyStrBuilder* b = (MyStrBuilder*)(void*)storage;
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
     const size_t want = sizeof(MyStr) + BUILDER_FIRST_ROOM;
     const uint32_t at = arena->used_bytes;

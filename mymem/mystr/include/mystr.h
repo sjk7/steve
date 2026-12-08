@@ -161,21 +161,21 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena);
 // Storage for a builder the caller owns, usually on the stack. Its contents
 // are private: pass it to mystr_builder_init and use the builder that
 // returns. Big enough, and aligned enough, for the builder on any platform.
-typedef struct MyStrBuilderSpace {
+typedef struct MyStrBuilderStorage {
     uint64_t opaque[8];
-} MyStrBuilderSpace;
+} MyStrBuilderStorage;
 
 // A builder in storage the caller owns, instead of in the arena: the same as
 // begin, but only the string is pushed, so a short string costs its header,
 // bytes and NUL and nothing else. Returns the builder, which lives in
-// `space`, or NULL (see mymem_last_error) if the arena cannot hold even the
+// `storage`, or NULL (see mymem_last_error) if the arena cannot hold even the
 // header.
-//   MyStrBuilderSpace space;
-//   MyStrBuilder* b = mystr_builder_init(&space, arena);
+//   MyStrBuilderStorage storage;
+//   MyStrBuilder* b = mystr_builder_init(&storage, arena);
 //   mystr_builder_add_cstr(b, "id=");
 //   mystr_builder_add_int(b, n);
 //   MyStr* s = mystr_builder_end(b);
-MyStrBuilder* mystr_builder_init(MyStrBuilderSpace* space, MyArena* arena);
+MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage, MyArena* arena);
 
 int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
 int mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
