@@ -21,6 +21,19 @@ explicit and visible in the code/build). A clean build is part of "done";
 - This matters most for DeepSeek models, which otherwise stream their
   whole reasoning into the chat.
 
+## Always show progress
+
+The user sees only the text messages between commands, never tool output,
+and a command's output appears only when it finishes. A long command is
+therefore indistinguishable from a hung one.
+
+- Run long work (builds, benchmarks, test loops, anything under Wine) one
+  step per command: one configuration, one preset, one benchmark run.
+- Say what is starting before each step and what came out after it, e.g.
+  "MSVC C++23 debug run 3/5: ok, 38 rows, 52 s".
+- Never loop over several configurations inside one command.
+- Put a timeout on every step that can hang.
+
 ## No dependencies outside this repo
 
 mymem and mystr use nothing but the C standard library, the OS APIs they
