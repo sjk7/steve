@@ -45,7 +45,7 @@ target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # /Zc:__cplusplus or __cplusplus stays 199711 and the C++20 rows vanish
 # silently, so that is set below for the whole target.
 set(MYMEM_BENCH_CXX_STANDARD "20" CACHE STRING
-    "C++ standard to build the mystr benchmark at (11 or 20)")
+    "C++ standard to build the mystr benchmark at (11 or later: 11, 17, 20, 23)")
 set_target_properties(mystr_bench_test PROPERTIES
     CXX_STANDARD ${MYMEM_BENCH_CXX_STANDARD}
     CXX_STANDARD_REQUIRED ON)
