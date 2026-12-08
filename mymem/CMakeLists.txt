@@ -15,6 +15,12 @@ project(mymem
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(MYMEM_BUILD_TESTS "Build the mymem runtime test executable" ON)
+# Before any add_subdirectory: a directory's tests are recorded only if
+# testing is already on when CMake reaches it, and mystr (with its example
+# tests) is added well before the Tests section below.
+if(MYMEM_BUILD_TESTS)
+    enable_testing()
+endif()
 option(MYMEM_STRICT_WARNINGS "Enable -Wall -Wextra style warnings (never -Werror)" ON)
 option(MYMEM_SIZE_MISMATCH_WARNINGS
        "Enable -Wconversion so PUN() reports size mismatches at compile time" OFF)
@@ -196,7 +202,6 @@ endif()
 
 # --- Tests -------------------------------------------------------------------
 if(MYMEM_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 
     # Fail if any C file is not formatted (see Formatting above).
