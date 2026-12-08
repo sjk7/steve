@@ -61,6 +61,15 @@ static void expect_failed(const char* what, MyResult r, const char* part1,
            r.message);
 }
 
+/* A builder call that must return 0, with mymem_last_error naming the
+ * problem: the builder's adds return a plain int, not a MyResult. */
+static void expect_zero_saying(const char* what, int ok, const char* part1,
+                               const char* part2) {
+
+    assert(ok == 0);
+    expect_failed(what, mymem_last_error(), part1, part2);
+}
+
 /* --- The test ---------------------------------------------------------------
  */
 
@@ -136,21 +145,21 @@ int mystr_failure_test_main(void) {
      * the arena is back where the builder began. */
     MyStrBuilder* b = mystr_builder_begin(a);
     assert(b != NULL);
-    assert(mystr_builder_add(b, "short", 5).success);
-    expect_failed("add past the free space",
-                  mystr_builder_add(b, "x", 4096),
-                  "cannot write",
-                  "free");
+    assert(mystr_builder_add(b, "short", 5));
+    expect_zero_saying("add past the free space",
+                       mystr_builder_add(b, "x", 4096),
+                       "cannot write",
+                       "free");
     expect_null_saying(
         "end after a failed add", mystr_builder_end(b), "cannot write", NULL);
 
     /* A format that cannot fit. */
     b = mystr_builder_begin(a);
     assert(b != NULL);
-    expect_failed("add_fmt past the free space",
-                  mystr_builder_add_fmt(b, "%0400d", 1),
-                  "cannot push",
-                  "available");
+    expect_zero_saying("add_fmt past the free space",
+                       mystr_builder_add_fmt(b, "%0400d", 1),
+                       "cannot push",
+                       "available");
     assert(mystr_builder_end(b) == NULL);
 
     /* A failed builder stays failed: later adds report failure rather than
@@ -159,8 +168,8 @@ int mystr_failure_test_main(void) {
      * success/failure is stable, which is what this checks.) */
     b = mystr_builder_begin(a);
     assert(b != NULL);
-    assert(!mystr_builder_add(b, "x", 4096).success);
-    assert(!mystr_builder_add(b, "y", 4096).success);
+    assert(!mystr_builder_add(b, "x", 4096));
+    assert(!mystr_builder_add(b, "y", 4096));
     assert(mystr_builder_end(b) == NULL);
 
     printf("\nmystr: save and load\n");

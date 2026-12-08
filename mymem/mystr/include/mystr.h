@@ -356,6 +356,25 @@ static inline int mystr_cmp(const MyStr* a, const MyStr* b) {
 //   qsort(strs, n, sizeof strs[0], mystr_cmp_qsort);
 int mystr_cmp_qsort(const void* a, const void* b);
 
+// A string order for mystr_sort_by: negative, 0 or positive as `a` sorts
+// before, equal to, or after `b`. mystr_cmp is one.
+typedef int (*MyStrCmp)(const MyStr* a, const MyStr* b);
+
+// Sorts `n` strings in place into mystr_cmp order (length first, then bytes).
+// The same order as qsort with mystr_cmp_qsort, but faster: the compare is
+// inlined into an introsort instead of called through a pointer each time.
+// O(n log n) worst case, not stable, no allocation. Does nothing for a NULL
+// `strs` or n < 2.
+void mystr_sort(MyStr** strs, size_t n);
+
+// The same sort in any order the caller chooses: case-insensitive, by a
+// locale, by a field inside the string. Each compare is a call through
+// `cmp`, as with qsort, but typed, so no void* casts. Does nothing if `cmp`
+// is NULL.
+//   static int by_nocase(const MyStr* a, const MyStr* b) { ... }
+//   mystr_sort_by(strs, n, by_nocase);
+void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp);
+
 // --- The hash's short path, inline -------------------------------------------
 //
 // The wyhash construction (see mystr.c): one 64x64->128 multiply, folded.
@@ -491,12 +510,18 @@ MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n);
 // twice: the pieces are already where the string will be.
 //
 //   MyStrBuilder* b = mystr_builder_begin(arena);
-//   mystr_builder_add(b, "id=");
+//   mystr_builder_add_cstr(b, "id=");
 //   mystr_builder_add_fmt(b, "%d", n);
 //   MyStr* s = mystr_builder_end(b);
 //
 // Builders nest: each starts at the arena's used size when it begins.
-// A builder that fails to add keeps going and end fails too.
+//
+// Every add, and reserve, returns 1 on success and 0 on failure, when
+// mymem_last_error() says why. A plain int rather than a MyResult, because
+// adds are called in tight loops and an unoptimised build copies a returned
+// struct on every call. A builder that fails stays failed: later adds return
+// 0 without changing the message, and end returns NULL. So it is enough to
+// check end's result.
 
 // The builder's layout is published so the adds can inline: an add that fits
 // the room is a bounds check, a memcpy and a pointer bump, with no call. Read
@@ -524,10 +549,10 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena);
 MyStrBuilder* mystr_builder_init(MyStrBuilder* b, MyArena* arena);
 
 // The out-of-line part of every add: growing the room, and the failures.
-MyResult mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
+int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 
-static inline MyResult mystr_builder_add(MyStrBuilder* b, const void* data,
-                                         size_t n) {
+static inline int mystr_builder_add(MyStrBuilder* b, const void* data,
+                                    size_t n) {
 
     if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
 #ifdef MYSTR_WORD_PATHS
@@ -538,37 +563,35 @@ static inline MyResult mystr_builder_add(MyStrBuilder* b, const void* data,
         }
 #endif
         b->cur += n;
-        const MyResult ok = {1, "", 0};
-        return ok;
+        return 1;
     }
     return mystr_builder_add_slow(b, data, n);
 }
 
-static inline MyResult mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
+static inline int mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
 
     return mystr_builder_add(b, s, strlen(s));
 }
 
-static inline MyResult mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
+static inline int mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
 
     return mystr_builder_add(b, s->bytes, s->len);
 }
 
-static inline MyResult mystr_builder_add_char(MyStrBuilder* b, char c) {
+static inline int mystr_builder_add_char(MyStrBuilder* b, char c) {
 
     if (b != NULL && b->cur != b->end) {
         *b->cur++ = c;
-        const MyResult ok = {1, "", 0};
-        return ok;
+        return 1;
     }
     return mystr_builder_add_slow(b, &c, 1);
 }
 
-MyResult mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
+int mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 
 // A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
-MyResult mystr_builder_add_int(MyStrBuilder* b, long long v);
-MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
+int mystr_builder_add_int(MyStrBuilder* b, long long v);
+int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set
@@ -581,9 +604,9 @@ MyResult mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
 // spent. So an over-estimate costs nothing but the commit it asks for, and
 // reserving slightly too little is not an error.
 //
-// Fails, with a message, if the room cannot be committed.
-MyResult mystr_builder_reserve(MyStrBuilder* b, size_t n);
-MyResult mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
+// Returns 0 (see mymem_last_error) if the room cannot be committed.
+int mystr_builder_reserve(MyStrBuilder* b, size_t n);
+int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
     MYMEM_PRINTF_LIKE(2, 3);
 
 // The bytes added so far, as a string (NUL-terminated in place). NULL, with

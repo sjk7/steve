@@ -47,7 +47,7 @@ TITLE = {
     "cmp vs compare": "cmp vs `compare`",
     "hash vs std::hash": "hash (make + hash) vs `std::hash`",
     "hash cached vs std::hash": "**hash again (cached)** vs `std::hash`",
-    "sort (qsort) vs std::sort": "sort (`qsort`, C API) vs `std::sort`",
+    "sort (mystr_sort) vs std::sort": "sort (`mystr_sort`, C API) vs `std::sort`",
     "sort (std::sort+cmp) vs std::sort": "sort (`std::sort`) vs `std::sort`",
     "intern vs std::unordered_set": "intern vs `std::unordered_set`",
     "read file vs std::string": "read file vs `std::string`",

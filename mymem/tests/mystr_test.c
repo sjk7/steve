@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -281,9 +282,129 @@ static void compares_match_memcmp(void) {
     mymem_arena_destroy(ca);
 }
 
+/* mystr_sort against qsort + mystr_cmp_qsort, on inputs that break a
+ * careless quicksort: random, few distinct keys (long runs of equals), already
+ * sorted, reversed, all equal, and organ-pipe. Sizes cross the insertion-sort
+ * cutoff and are big enough to reach the heapsort fallback's checks. */
+static void sort_matches_qsort(void) {
+
+    MyArena* sa = mymem_arena_create(1u << 22);
+    assert(sa != NULL);
+    enum { MAXN = 3000 };
+    static MyStr* want[MAXN];
+    static MyStr* got[MAXN];
+    static const size_t sizes[] = {0, 1, 2, 3, 15, 16, 17, 33, 100, 1000, MAXN};
+    uint32_t seed = 777u;
+    for (int shape = 0; shape < 6; ++shape) {
+        for (size_t si = 0; si < sizeof sizes / sizeof sizes[0]; ++si) {
+            const size_t n = sizes[si];
+            mymem_arena_clear(sa);
+            for (size_t i = 0; i < n; ++i) {
+                char text[16];
+                uint32_t key = 0;
+                seed = seed * 1103515245u + 12345u;
+                switch (shape) {
+                case 0:
+                    key = seed >> 8;
+                    break; /* random */
+                case 1:
+                    key = (seed >> 16) % 5u;
+                    break; /* few keys */
+                case 2:
+                    key = (uint32_t)i;
+                    break; /* sorted */
+                case 3:
+                    key = (uint32_t)(n - i);
+                    break; /* reversed */
+                case 4:
+                    key = 7u;
+                    break; /* all equal */
+                default:   /* organ pipe */
+                    key = (uint32_t)(i < n / 2 ? i : n - i);
+                    break;
+                }
+                /* Mixed lengths, so both the length and byte orders count. */
+                const int len = snprintf(
+                    text, sizeof text, "%u", key % 2u ? key : key * 1000u);
+                want[i] = mystr_new_exact(sa, text, (size_t)len);
+                assert(want[i] != NULL);
+                got[i] = want[i];
+            }
+            qsort(want, n, sizeof want[0], mystr_cmp_qsort);
+            mystr_sort(got, n);
+            for (size_t i = 0; i < n; ++i) {
+                assert(mystr_cmp(want[i], got[i]) == 0);
+            }
+            for (size_t i = 1; i < n; ++i) {
+                assert(mystr_cmp(got[i - 1], got[i]) <= 0);
+            }
+        }
+    }
+    mystr_sort(NULL, 0);
+    mymem_arena_destroy(sa);
+}
+
+/* A caller's own order for mystr_sort_by: case-insensitive, by bytes. */
+static int by_nocase(const MyStr* a, const MyStr* b) {
+
+    const size_t n = mystr_len(a) < mystr_len(b) ? mystr_len(a) : mystr_len(b);
+    for (size_t i = 0; i < n; ++i) {
+        const int x = tolower((uchar)mystr_cstr(a)[i]);
+        const int y = tolower((uchar)mystr_cstr(b)[i]);
+        if (x != y) {
+            return x - y;
+        }
+    }
+    return (mystr_len(a) > n) - (mystr_len(b) > n);
+}
+
+static int by_nocase_qsort(const void* a, const void* b) {
+
+    return by_nocase(*(const MyStr* const*)a, *(const MyStr* const*)b);
+}
+
+/* mystr_sort_by against qsort with the same order, on mixed-case words with
+ * many case-only duplicates, at sizes either side of the insertion cutoff. */
+static void sort_by_matches_qsort(void) {
+
+    MyArena* sa = mymem_arena_create(1u << 20);
+    assert(sa != NULL);
+    enum { MAXN = 2000 };
+    static MyStr* want[MAXN];
+    static MyStr* got[MAXN];
+    static const size_t sizes[] = {0, 1, 2, 16, 17, 200, MAXN};
+    uint32_t seed = 99u;
+    for (size_t si = 0; si < sizeof sizes / sizeof sizes[0]; ++si) {
+        const size_t n = sizes[si];
+        mymem_arena_clear(sa);
+        for (size_t i = 0; i < n; ++i) {
+            char word[8];
+            seed = seed * 1103515245u + 12345u;
+            const size_t len = 1 + (seed >> 28) % 4u;
+            for (size_t k = 0; k < len; ++k) {
+                seed = seed * 1103515245u + 12345u;
+                const char c = (char)('a' + (seed >> 16) % 3u);
+                word[k] = (seed >> 24) & 1u ? (char)toupper((uchar)c) : c;
+            }
+            want[i] = mystr_new_exact(sa, word, len);
+            assert(want[i] != NULL);
+            got[i] = want[i];
+        }
+        qsort(want, n, sizeof want[0], by_nocase_qsort);
+        mystr_sort_by(got, n, by_nocase);
+        for (size_t i = 0; i < n; ++i) {
+            assert(by_nocase(want[i], got[i]) == 0);
+        }
+    }
+    mystr_sort_by(NULL, 0, by_nocase);
+    mymem_arena_destroy(sa);
+}
+
 int mystr_test_main(void) {
 
     compares_match_memcmp();
+    sort_matches_qsort();
+    sort_by_matches_qsort();
     fmt_matches_printf();
     numbers_match_printf();
     intern_survives_pops();
@@ -404,11 +525,11 @@ int mystr_test_main(void) {
      * bytes when nothing else pushed. */
     MyStrBuilder* b = mystr_builder_begin(a);
     assert(b != NULL);
-    assert(mystr_builder_add(b, "id=", 3).success);
-    assert(mystr_builder_add_fmt(b, "%d", 42).success);
-    assert(mystr_builder_add_char(b, ':').success);
-    assert(mystr_builder_add_str(b, hello).success);
-    assert(mystr_builder_add_slice(b, view).success);
+    assert(mystr_builder_add(b, "id=", 3));
+    assert(mystr_builder_add_fmt(b, "%d", 42));
+    assert(mystr_builder_add_char(b, ':'));
+    assert(mystr_builder_add_str(b, hello));
+    assert(mystr_builder_add_slice(b, view));
     MyStr* built = mystr_builder_end(b);
     assert(built != NULL);
     assert(strcmp(mystr_cstr(built), "id=42:hellohello") == 0);
@@ -423,10 +544,10 @@ int mystr_test_main(void) {
      * ends without the arena having to grow. */
     MyStrBuilder* rb = mystr_builder_begin(a);
     assert(rb != NULL);
-    const MyResult rres = mystr_builder_reserve(rb, 8);
-    assert(rres.success);
-    assert(mystr_builder_add(rb, "abcd", 4).success);
-    assert(mystr_builder_add(rb, "efgh", 4).success);
+    const int rres = mystr_builder_reserve(rb, 8);
+    assert(rres);
+    assert(mystr_builder_add(rb, "abcd", 4));
+    assert(mystr_builder_add(rb, "efgh", 4));
     MyStr* rbuilt = mystr_builder_end(rb);
     assert(rbuilt != NULL);
     assert(strcmp(mystr_cstr(rbuilt), "abcdefgh") == 0);
@@ -439,10 +560,10 @@ int mystr_test_main(void) {
     assert(small != NULL);
     MyStrBuilder* ob = mystr_builder_begin(small);
     assert(ob != NULL);
-    assert(mystr_builder_reserve(ob, 4).success);
-    assert(mystr_builder_add(ob, "abcd", 4).success);
-    assert(mystr_builder_add(ob, "ef", 2).success); /* past the reservation */
-    assert(mystr_builder_add(ob, "ghijklmnop", 10).success);
+    assert(mystr_builder_reserve(ob, 4));
+    assert(mystr_builder_add(ob, "abcd", 4));
+    assert(mystr_builder_add(ob, "ef", 2)); /* past the reservation */
+    assert(mystr_builder_add(ob, "ghijklmnop", 10));
     MyStr* obuilt = mystr_builder_end(ob);
     assert(obuilt != NULL);
     assert(strcmp(mystr_cstr(obuilt), "abcdefghijklmnop") == 0);
@@ -453,11 +574,11 @@ int mystr_test_main(void) {
     assert(roomy != NULL);
     MyStrBuilder* lb = mystr_builder_begin(roomy);
     assert(lb != NULL);
-    assert(mystr_builder_reserve(lb, 1).success);
+    assert(mystr_builder_reserve(lb, 1));
     char big[200];
     memset(big, 'z', sizeof(big));
     big[sizeof(big) - 1] = '\0';
-    assert(mystr_builder_add(lb, big, sizeof(big) - 1).success);
+    assert(mystr_builder_add(lb, big, sizeof(big) - 1));
     MyStr* lbuilt = mystr_builder_end(lb);
     assert(lbuilt != NULL && mystr_len(lbuilt) == sizeof(big) - 1);
     assert(strcmp(mystr_cstr(lbuilt), big) == 0);
@@ -470,8 +591,8 @@ int mystr_test_main(void) {
     assert(tiny != NULL);
     MyStrBuilder* tb = mystr_builder_begin(tiny);
     assert(tb != NULL);
-    assert(!mystr_builder_reserve(tb, 1u << 20).success);
-    assert(!mystr_builder_add(tb, "x", 1).success);
+    assert(!mystr_builder_reserve(tb, 1u << 20));
+    assert(!mystr_builder_add(tb, "x", 1));
     assert(mystr_builder_end(tb) == NULL);
     mymem_arena_destroy(tiny);
 
