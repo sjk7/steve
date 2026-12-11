@@ -1760,7 +1760,7 @@ int run_checks() {
                     const MyStr* p = g_mystrs[i - 1];
                     const std::string& u = g_pieces[i - 1];
                     bad += (mystr_cmp_lex(p, s) < 0) != (u.compare(t) < 0);
-                    bad += mystr_eq_cstr(p, t.c_str()) != (u == t);
+                    bad += mystr_eq_cstr(p, t.c_str()) != (u == t ? 1 : 0);
                 }
                 const MyStr* up = mystr_to_upper(a, s);
                 std::string want = t;
