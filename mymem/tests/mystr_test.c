@@ -788,7 +788,11 @@ static void string_functions(void) {
     assert(!mystr_to_double(mystr_new(a, "1.5 "), &d));
     assert(!mystr_to_double(mystr_new(a, " 1.5"), &d));
     assert(!mystr_to_double(e, &d));
-    assert(!mystr_to_double(mystr_new_exact(a, "1\0002", 3), &d));
+    assert(!mystr_to_double(mystr_new_exact(a,
+                                            "1\0"
+                                            "2",
+                                            3),
+                            &d));
     assert(d == -2e-3 || d == 16.0);
 
     /* The slice forms, on fields straight out of a split. */
