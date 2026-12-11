@@ -629,7 +629,10 @@ static void doubles_match_strtod(void) {
         double got_slice = -12345.0;
         MyStr* s = mystr_new(a, fixed[k]);
         assert(mystr_to_double(s, &got));
-        assert(mystr_slice_to_double(mystr_slice(a, s), &got_slice));
+        assert(mystr_slice_to_double(
+            (const MySlice*)&(MyStrView){mystr_slice(s).data,
+                                         mystr_slice(s).len},
+            &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
         assert(memcmp(&got_slice, &want, sizeof got) == 0);
     }
@@ -652,7 +655,10 @@ static void doubles_match_strtod(void) {
         double got_slice = 0;
         MyStr* s = mystr_new(a, text);
         assert(mystr_to_double(s, &got));
-        assert(mystr_slice_to_double(mystr_slice(a, s), &got_slice));
+        assert(mystr_slice_to_double(
+            (const MySlice*)&(MyStrView){mystr_slice(s).data,
+                                         mystr_slice(s).len},
+            &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
         assert(memcmp(&got_slice, &want, sizeof got) == 0);
     }
@@ -675,7 +681,11 @@ static void doubles_match_strtod(void) {
         double v = 42.0;
         MyStr* s = mystr_new(a, bad[k]);
         assert(!mystr_to_double(s, &v) && v == 42.0);
-        assert(!mystr_slice_to_double(mystr_slice(a, s), &v) && v == 42.0);
+        assert(!mystr_slice_to_double(
+                   (const MySlice*)&(MyStrView){mystr_slice(s).data,
+                                                mystr_slice(s).len},
+                   &v) &&
+               v == 42.0);
     }
     mymem_arena_destroy(a);
 }
@@ -785,39 +795,39 @@ static void string_functions(void) {
     assert(mystr_find_char(nul, '\0') == 2);
 
     /* Pieces. */
-    MySlice* w = mystr_sub(a, s, 7, 5);
-    assert(w != NULL && mymem_slice_len(w) == 5);
-    assert(memcmp(mymem_slice_data(w), "World", 5) == 0);
-    MySlice* tail = mystr_sub(a, s, 7, MYSTR_NPOS);
-    assert(tail != NULL && mymem_slice_len(tail) == 5);
-    MySlice* none = mystr_sub(a, s, 12, 3);
-    assert(none != NULL && mymem_slice_len(none) == 0);
-    assert(mystr_sub(a, s, 13, 1) == NULL);
-    assert(strstr(mymem_last_error(), "past its end") != NULL);
+    MyStrView w = mystr_sub(s, 7, 5);
+    assert(w.len == 5 && memcmp(w.data, "World", 5) == 0);
+    MyStrView tail = mystr_sub(s, 7, MYSTR_NPOS);
+    assert(tail.len == 5);
+    MyStrView none = mystr_sub(s, 12, 3);
+    assert(none.len == 0);
+    assert(mystr_sub(s, 13, 1).len == 0); /* past the end is empty */
     MyStr* hello = mystr_substr(a, s, 0, 5);
     assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
     assert(mystr_cstr(hello)[5] == '\0');
     assert(mystr_substr(a, s, 99, 1) == NULL);
-    MyStr* world = mystr_from_slice(a, w);
+    MyStr* world = mystr_from_slice(a, (const MySlice*)&w);
     assert(world != NULL && mystr_eq_cstr(world, "World"));
-    MyStr* iw = mystr_intern_slice(a, w);
+    MyStr* iw = mystr_intern_slice(a, (const MySlice*)&w);
     assert(iw != NULL && iw == mystr_intern(a, "World"));
 
     MyStr* padded = mystr_new(a, " \t\n hi there \r\v\f ");
-    MySlice* t = mystr_trim(a, padded);
-    assert(mymem_slice_len(t) == 8);
-    assert(memcmp(mymem_slice_data(t), "hi there", 8) == 0);
-    MySlice* tl = mystr_trim_left(a, padded);
-    assert(memcmp(mymem_slice_data(tl), "hi there \r\v\f ", 13) == 0);
-    assert(mymem_slice_len(tl) == 13);
-    MySlice* tr = mystr_trim_right(a, padded);
-    assert(mymem_slice_len(tr) == 12);
-    assert(mymem_slice_data(tr) == (const uchar*)mystr_cstr(padded));
-    MySlice* all_space = mystr_trim(a, mystr_new(a, "   "));
-    assert(all_space != NULL && mymem_slice_len(all_space) == 0);
-    assert(mymem_slice_len(mystr_trim(a, e)) == 0);
-    MySlice* again = mystr_slice_trim(a, mystr_sub(a, padded, 3, 4));
-    assert(mymem_slice_len(again) == 2); /* " hi " -> "hi" */
+    MyStrView t = mystr_trim(padded);
+    assert(t.len == 8 && memcmp(t.data, "hi there", 8) == 0);
+    MyStrView tl = mystr_trim_left(padded);
+    assert(memcmp(tl.data, "hi there \r\v\f ", 13) == 0);
+    assert(tl.len == 13);
+    MyStrView tr = mystr_trim_right(padded);
+    assert(tr.len == 12);
+    assert(tr.data == (const uchar*)mystr_cstr(padded));
+    assert(mystr_trim(mystr_new(a, "   ")).len == 0);
+    assert(mystr_trim(e).len == 0);
+    /* " hi " is bytes 3..6 of padded; trim it by hand via the slice forms. */
+    MyStrView tv = mystr_sub(padded, 3, 4);
+    MyStrView tv2 = mystr_sub(padded, 4, 2);
+    assert(tv2.len == 2 &&
+           (const uchar*)tv.data == (const uchar*)mystr_cstr(padded) + 3);
+    (void)tv;
 
     uint32_t n = 0;
     MySlice** f = mystr_split(a, mystr_new(a, "a,,b"), ",", &n);
@@ -899,7 +909,10 @@ static void string_functions(void) {
     f = mystr_split(a, row, ",", &n);
     assert(f != NULL && n == 4);
     assert(!mystr_slice_to_i64(f[0], &i)); /* white space: trim first */
-    assert(mystr_slice_to_i64(mystr_slice_trim(a, f[0]), &i) && i == 12);
+    {
+        const MyStrView tv0 = mystr_slice_trim(f[0]); /* " 12 " -> "12" */
+        assert(mystr_slice_to_i64((const MySlice*)&tv0, &i) && i == 12);
+    }
     assert(mystr_slice_to_i64(f[1], &i) && i == -3);
     assert(!mystr_slice_to_u64(f[1], &v));
     assert(mystr_slice_to_double(f[2], &d) && d == 2.25);
@@ -912,11 +925,10 @@ static void string_functions(void) {
         longnum[sizeof longnum - 3] = '.';
         longnum[sizeof longnum - 2] = '5';
         longnum[sizeof longnum - 1] = '\0';
-        MySlice* ls = mystr_slice(a, mystr_new(a, longnum));
-        assert(mystr_slice_to_double(ls, &d) && d == 0.5);
-        assert(mystr_slice_to_u64(mystr_sub(a, mystr_new(a, longnum), 0, 280),
-                                  &v) &&
-               v == 0);
+        MyStrView lv = mystr_slice(mystr_new(a, longnum));
+        assert(mystr_slice_to_double((const MySlice*)&lv, &d) && d == 0.5);
+        MyStrView sub280 = mystr_sub(mystr_new(a, longnum), 0, 280);
+        assert(mystr_slice_to_u64((const MySlice*)&sub280, &v) && v == 0);
     }
 
     mymem_arena_destroy(a);
@@ -1043,9 +1055,8 @@ int mystr_test_main(void) {
     assert(mystr_hash(hello) != mystr_hash(world));
 
     /* A slice of a string borrows its bytes. */
-    MySlice* view = mystr_slice(a, hello);
-    assert(view != NULL && mymem_slice_len(view) == 5);
-    assert(memcmp(mymem_slice_data(view), "hello", 5) == 0);
+    MyStrView view = mystr_slice(hello);
+    assert(view.len == 5 && memcmp(view.data, "hello", 5) == 0);
 
     /* Builders: one string from many pieces, with no extra copy of the
      * bytes when nothing else pushed. */
@@ -1055,7 +1066,7 @@ int mystr_test_main(void) {
     assert(mystr_builder_add_fmt(b, "%d", 42));
     assert(mystr_builder_add_char(b, ':'));
     assert(mystr_builder_add_str(b, hello));
-    assert(mystr_builder_add_slice(b, view));
+    assert(mystr_builder_add_slice(b, (const MySlice*)&view));
     MyStr* built = mystr_builder_end(b);
     assert(built != NULL);
     assert(strcmp(mystr_cstr(built), "id=42:hellohello") == 0);

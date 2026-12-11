@@ -82,9 +82,18 @@ typedef struct MyStrHead {
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_len(s) (MYSTR_HEAD(s)->len)
 
-// A borrowed view of `s`, without copying. The view itself costs
-// sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.
-MySlice* mystr_slice(MyArena* arena, const MyStr* s);
+// A view of a string's bytes: the slice's pointer and length, returned by
+// value as std::string_view is. A slice owns nothing; it points into an
+// arena, so it is valid while the string it came from is.
+typedef struct MyStrView {
+    const uchar* data;
+    uint32_t len;
+} MyStrView;
+
+// A view of `s`, without copying: two words by value, no arena push and so
+// no failure, as cheap as std::string_view::substr. Valid while the arena
+// holding `s` lives (or forever, if `s` is interned).
+MyStrView mystr_slice(const MyStr* s);
 
 // The length of a slice, read in place like mystr_len: a slice is a borrowed
 // range, a pointer and a uint32_t at offset sizeof(void*) in its 16-byte
@@ -230,8 +239,7 @@ uint32_t mystr_count(const MyStr* s, const char* needle);
 // npos does. NULL (see mymem_last_error) if `start` is past the end, or the
 // view does not fit in `arena`.
 //   MySlice* ext = mystr_sub(arena, name, dot + 1, MYSTR_NPOS);
-MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
-                   uint32_t len);
+MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len);
 
 // The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
 MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
@@ -244,12 +252,12 @@ MyStr* mystr_intern_slice(MyArena* arena, const MySlice* slice);
 // A view of `s` without its leading and trailing ASCII white space (space,
 // \t, \n, \v, \f, \r): both ends, the front only, or the back only. NULL (see
 // mymem_last_error) if the view does not fit in `arena`.
-MySlice* mystr_trim(MyArena* arena, const MyStr* s);
-MySlice* mystr_trim_left(MyArena* arena, const MyStr* s);
-MySlice* mystr_trim_right(MyArena* arena, const MyStr* s);
+MyStrView mystr_trim(const MyStr* s);
+MyStrView mystr_trim_left(const MyStr* s);
+MyStrView mystr_trim_right(const MyStr* s);
 
 // mystr_trim of a slice, such as a field from mystr_split.
-MySlice* mystr_slice_trim(MyArena* arena, const MySlice* slice);
+MyStrView mystr_slice_trim(const MySlice* slice);
 
 // Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
 // is "a", "" and "b". A string with no `sep` is one piece, itself, and the

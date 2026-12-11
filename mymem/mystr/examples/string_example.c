@@ -61,17 +61,17 @@ static void compare(MyArena* arena) {
 
 /* --- 3. Borrowing the bytes ----------------------------------------------
  *
- * mystr_slice makes a MySlice, a pointer-and-length view, without copying
+ * mystr_slice makes a MyStrView, a pointer-and-length view, without copying
  * the string. Use it to pass a string anywhere that takes bytes. */
 static void borrow(MyArena* arena) {
 
     MyStr* s = mystr_new(arena, "borrowed");
-    MySlice* view = mystr_slice(arena, s);
+    MyStrView view = mystr_slice(s);
 
     printf("    view of \"%.*s\": %u bytes\n",
-           (int)mymem_slice_len(view),
-           (const char*)mymem_slice_data(view),
-           mymem_slice_len(view));
+           (int)view.len,
+           (const char*)view.data,
+           view.len);
 }
 
 /* --- 4. Interning --------------------------------------------------------

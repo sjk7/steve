@@ -1028,18 +1028,18 @@ uint64_t writefile_std(long n) {
 static MyArena* g_extra_arena = NULL;
 static std::vector<std::string> g_padded; // "  " + piece + " \n"
 static std::vector<const MyStr*> g_padded_mystrs;
-static std::vector<MySlice*> g_padded_slices; // each whole, for slice_trim
+static std::vector<MyStrView> g_padded_slices; // each whole, for slice_trim
 static std::vector<std::string> g_csv; // the piece with every 4th byte a ','
 static std::vector<const MyStr*> g_csv_mystrs;
 static std::vector<std::string> g_ints; // number_for(i) as text
 static std::vector<const MyStr*> g_int_mystrs;
-static std::vector<MySlice*> g_int_slices;
+static std::vector<MyStrView> g_int_slices;
 static std::vector<std::string> g_uints; // its magnitude: no sign
 static std::vector<const MyStr*> g_uint_mystrs;
-static std::vector<MySlice*> g_uint_slices;
+static std::vector<MyStrView> g_uint_slices;
 static std::vector<std::string> g_doubles; // number_for(i) / 1000, "%.3f"
 static std::vector<const MyStr*> g_double_mystrs;
-static std::vector<MySlice*> g_double_slices;
+static std::vector<MyStrView> g_double_slices;
 
 void fill_extras(long n) {
 
@@ -1087,19 +1087,19 @@ void fill_extras(long n) {
     // their vector: slice_trim reads them in order.
     for (long i = 0; i < n; ++i) {
         const std::size_t k = (std::size_t)i;
-        g_padded_slices.push_back(mystr_slice(a, g_padded_mystrs[k]));
+        g_padded_slices.push_back(mystr_slice(g_padded_mystrs[k]));
     }
     for (long i = 0; i < n; ++i) {
         const std::size_t k = (std::size_t)i;
-        g_int_slices.push_back(mystr_slice(a, g_int_mystrs[k]));
+        g_int_slices.push_back(mystr_slice(g_int_mystrs[k]));
     }
     for (long i = 0; i < n; ++i) {
         const std::size_t k = (std::size_t)i;
-        g_uint_slices.push_back(mystr_slice(a, g_uint_mystrs[k]));
+        g_uint_slices.push_back(mystr_slice(g_uint_mystrs[k]));
     }
     for (long i = 0; i < n; ++i) {
         const std::size_t k = (std::size_t)i;
-        g_double_slices.push_back(mystr_slice(a, g_double_mystrs[k]));
+        g_double_slices.push_back(mystr_slice(g_double_mystrs[k]));
     }
 }
 
@@ -1409,18 +1409,20 @@ PARSE_ROW(to_u64_from_chars, uint64_t,
           mystr_to_u64(g_uint_mystrs[(std::size_t)i], &v),
           std_parse(g_uints[(std::size_t)i], &v))
 PARSE_ROW(slice_to_i64, int64_t,
-          mystr_slice_to_i64(g_int_slices[(std::size_t)i], &v),
+          mystr_slice_to_i64((const MySlice*)&g_int_slices[(std::size_t)i], &v),
           std_parse(g_ints[(std::size_t)i], &v))
 PARSE_ROW(slice_to_u64, uint64_t,
-          mystr_slice_to_u64(g_uint_slices[(std::size_t)i], &v),
+          mystr_slice_to_u64((const MySlice*)&g_uint_slices[(std::size_t)i],
+                             &v),
           std_parse(g_uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
 PARSE_ROW(to_double_from_chars, double,
           mystr_to_double(g_double_mystrs[(std::size_t)i], &v),
           std_parse(g_doubles[(std::size_t)i], &v))
-PARSE_ROW(slice_to_double, double,
-          mystr_slice_to_double(g_double_slices[(std::size_t)i], &v),
-          std_parse(g_doubles[(std::size_t)i], &v))
+PARSE_ROW(
+    slice_to_double, double,
+    mystr_slice_to_double((const MySlice*)&g_double_slices[(std::size_t)i], &v),
+    std_parse(g_doubles[(std::size_t)i], &v))
 #endif
 
 // --- Views: sub, trim, split, against std::string_view -----------------------
@@ -1429,18 +1431,13 @@ PARSE_ROW(slice_to_double, double,
 // someone else owns. Both sides keep every view: mystr's in its arena (16
 // bytes each), std's in a vector (rule 1).
 
-inline uint64_t slice_sum(const MySlice* v) {
-
-    return v == NULL ? 1 : 1 + (uint64_t)mystr_slice_len(v);
-}
+inline uint64_t slice_sum(MyStrView v) { return 1 + (uint64_t)v.len; }
 
 inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
 
 #define VIEW_ROW(name, mystrs, strs, mystr_expr, std_expr)                     \
     uint64_t name##_mystr(long n) {                                            \
                                                                                \
-        static MyArena* kept = NULL;                                           \
-        MyArena* a = reuse_arena(&kept, (std::size_t)n * 16);                  \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
             const MyStr* s = mystrs[(std::size_t)i];                           \
@@ -1478,25 +1475,23 @@ std::string_view std_trim(std::string_view v, bool left, bool right) {
     return v;
 }
 
-VIEW_ROW(sub, g_mystrs, g_pieces,
-         mystr_sub(a, s, 2, (uint32_t)g_piece_size / 2),
+VIEW_ROW(sub, g_mystrs, g_pieces, mystr_sub(s, 2, (uint32_t)g_piece_size / 2),
          s.substr(2, (std::size_t)g_piece_size / 2))
-VIEW_ROW(trim, g_padded_mystrs, g_padded, mystr_trim(a, s),
+VIEW_ROW(trim, g_padded_mystrs, g_padded, mystr_trim(s),
          std_trim(s, true, true))
-VIEW_ROW(trim_left, g_padded_mystrs, g_padded, mystr_trim_left(a, s),
+VIEW_ROW(trim_left, g_padded_mystrs, g_padded, mystr_trim_left(s),
          std_trim(s, true, false))
-VIEW_ROW(trim_right, g_padded_mystrs, g_padded, mystr_trim_right(a, s),
+VIEW_ROW(trim_right, g_padded_mystrs, g_padded, mystr_trim_right(s),
          std_trim(s, false, true))
 
 // slice_trim starts from a view: the whole padded string as one, made before
 // the clock (in fill_extras) on both sides.
 uint64_t slice_trim_mystr(long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, (std::size_t)n * 16);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += slice_sum(mystr_slice_trim(a, g_padded_slices[(std::size_t)i]));
+        sum += slice_sum(
+            mystr_slice_trim((const MySlice*)&g_padded_slices[(std::size_t)i]));
     }
     return sum;
 }
@@ -1523,7 +1518,8 @@ uint64_t from_slice_mystr(long n) {
     MyArena* a = reuse_arena(&kept, bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_from_slice(a, g_int_slices[(std::size_t)i]));
+        sum += sum_of(
+            mystr_from_slice(a, (const MySlice*)&g_int_slices[(std::size_t)i]));
     }
     return sum;
 }
@@ -1547,7 +1543,8 @@ uint64_t intern_slice_mystr(long n) {
     MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_intern_slice(a, g_int_slices[(std::size_t)i]));
+        sum += sum_of(mystr_intern_slice(
+            a, (const MySlice*)&g_int_slices[(std::size_t)i]));
     }
     return sum;
 }
@@ -1781,14 +1778,13 @@ int run_checks() {
                        uv != std::stoull(g_uints[i]);
                 bad += !mystr_to_double(g_double_mystrs[i], &dv) ||
                        dv != std::stod(g_doubles[i]);
-                bad += !mystr_slice_to_double(g_double_slices[i], &dv) ||
+                bad += !mystr_slice_to_double(
+                           (const MySlice*)&g_double_slices[i], &dv) ||
                        dv != std::stod(g_doubles[i]);
 #ifdef HAVE_STRING_VIEW
-                const MySlice* tr = mystr_trim(a, g_padded_mystrs[i]);
+                const MyStrView tr = mystr_trim(g_padded_mystrs[i]);
                 const std::string_view tv = std_trim(g_padded[i], true, true);
-                bad += tr == NULL ||
-                       std::string_view((const char*)mymem_slice_data(tr),
-                                        mymem_slice_len(tr)) != tv;
+                bad += std::string_view((const char*)tr.data, tr.len) != tv;
                 uint32_t count = 0;
                 MySlice** parts = mystr_split(a, g_csv_mystrs[i], ",", &count);
                 std::vector<std::string_view> want_parts;
