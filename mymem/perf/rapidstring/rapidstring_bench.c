@@ -447,6 +447,20 @@ static uint64_t concat_my(long n) {
     return sum;
 }
 
+/* The same three pieces in one call, every piece known at the call. */
+static uint64_t concat_one_my(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const MyStrPiece parts[3] = {
+            {"item ", 5}, {pieces[i], piece_lens[i]}, {";", 1}};
+        sum += sum_of(mystr_concat(a, parts, 3));
+    }
+    return sum;
+}
+
 static uint64_t concat_rs(long n) {
 
     static MyKept kept = {NULL, 0, 0};
@@ -566,6 +580,26 @@ static uint64_t upper_rs(long n) {
 }
 
 /* --- Reading: compare and search, nothing made ---------------------------- */
+
+/* Length alone: mystr_len reads the string's head in place, rs_len a member. */
+static uint64_t len_my(long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const MyStr* s = my_pieces[i];
+        sum += 1 + mystr_len(s);
+    }
+    return sum;
+}
+
+static uint64_t len_rs(long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += 1 + rs_len(&rs_pieces[i]);
+    }
+    return sum;
+}
 
 static uint64_t eq_my(long n) {
 
@@ -716,7 +750,7 @@ static uint64_t to_i64_my(long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         int64_t v = 0;
-        const int ok = mystr_to_i64(my_ints[i], &v);
+        const uint32_t ok = mystr_to_i64(my_ints[i], &v);
         sum += 1 + (uint64_t)ok + (uint64_t)(v != 0);
     }
     return sum;
@@ -866,9 +900,11 @@ static int run_checks(void) {
             mystr_builder_add(b, pieces[i], piece_lens[i]);
             mystr_builder_add(b, ";", 1);
             bad += !same_bytes(mystr_builder_end(b), &r);
+            const MyStrPiece two[2] = {{pieces[i], piece_lens[i]}, {";", 1}};
+            bad += !same_bytes(mystr_concat(a, two, 2), &r);
             rs_free(&r);
             if (i > 0) {
-                bad += mystr_eq(my_pieces[i - 1], my_pieces[i]) !=
+                bad += (mystr_eq(my_pieces[i - 1], my_pieces[i]) != 0) !=
                        rs_equal(&rs_pieces[i - 1], &rs_pieces[i]);
                 bad += (mystr_cmp_lex(my_pieces[i - 1], my_pieces[i]) < 0) !=
                        (rs_compare(&rs_pieces[i - 1], &rs_pieces[i]) < 0);
@@ -956,9 +992,11 @@ int main(int argc, char** argv) {
          append_reserved_my,
          append_reserved_rs},
         {"concat 3 vs rs_init_w_n + rs_cat_n", concat_my, concat_rs},
+        {"concat 3 (mystr_concat) vs the same", concat_one_my, concat_rs},
         {"substr vs rs_init_w_n", substr_my, substr_rs},
         {"join vs rs_init_w_cap + rs_cat", join_my, join_rs},
         {"to_upper vs copy + loop", upper_my, upper_rs},
+        {"len vs rs_len", len_my, len_rs},
         {"eq vs len + memcmp", eq_my, eq_rs},
         {"cmp_lex vs memcmp", cmp_lex_my, cmp_lex_rs},
         {"find vs strstr(rs_data)", find_my, find_rs},
@@ -983,26 +1021,43 @@ int main(int argc, char** argv) {
                piece_size,
                piece_size <= 31 ? "rapidstring in place"
                                 : "rapidstring on the heap");
-        printf("%-44s %10s %12s %9s\n",
-               "operation",
-               "mystr",
-               "rapidstring",
-               "speedup");
-        for (size_t r = 0; r < sizeof rows / sizeof rows[0]; ++r) {
+        // Every row timed first, printed after: the ones mystr loses
+        // (slower than rapidstring) go at the top, marked, so the losses
+        // are the first thing read. Ties are not losses (under 3%).
+        const size_t count = sizeof rows / sizeof rows[0];
+        double mine[MYMEM_COUNTOF(rows)] = {0};
+        double theirs[MYMEM_COUNTOF(rows)] = {0};
+        for (size_t r = 0; r < count; ++r) {
             const uint64_t before = sink;
-            const double m = ns_per_unit(rows[r].mine, reps, tries);
-            const double t = ns_per_unit(rows[r].theirs, reps, tries);
-            printf("%-44s %10.1f %12.1f %8.2fx\n",
-                   rows[r].label,
-                   m,
-                   t,
-                   m > 0 ? t / m : 0.0);
-            fflush(stdout);
+            mine[r] = ns_per_unit(rows[r].mine, reps, tries);
+            theirs[r] = ns_per_unit(rows[r].theirs, reps, tries);
             if (rows[r].mine(reps) == 0 || rows[r].theirs(reps) == 0 ||
                 sink == before) {
                 fprintf(
                     stderr, "  %s: a side produced no result\n", rows[r].label);
                 ++fails;
+            }
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t r = 0; r < count; ++r) {
+                const int lost = mine[r] > 0 && theirs[r] / mine[r] < 0.97;
+                if (lost != (pass == 0)) {
+                    continue;
+                }
+                printf("%-44s %10.1f %12.1f %7.2fx%s\n",
+                       rows[r].label,
+                       mine[r],
+                       theirs[r],
+                       mine[r] > 0 ? theirs[r] / mine[r] : 0.0,
+                       lost ? "  <-- slower" : "");
+            }
+            if (pass == 0) {
+                printf("%-44s %10s %12s %8s %s\n",
+                       "operation",
+                       "mystr",
+                       "rapidstring",
+                       "speedup",
+                       "(losses first)");
             }
         }
     }

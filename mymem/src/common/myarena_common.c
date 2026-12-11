@@ -139,7 +139,7 @@ static MYMEM_COLD int fail(int err, const char* fmt, ...) {
 
 // fail() for the other libraries built on the arena (mystr): the same
 // thread-local message buffer, so mymem_last_error returns it too.
-MYMEM_COLD int mymem_fail(const char* fmt, ...) {
+MYMEM_COLD uint32_t mymem_fail(const char* fmt, ...) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;

@@ -267,7 +267,7 @@ int mymem_slice_cmp(const MySlice* a, const MySlice* b);
 // type, like malloc's, so it takes the type of what you store. Things that
 // are still undefined, as with malloc:
 //   - reading an element before writing it (debug builds make that show up
-//     as CD bytes; for a bool or a pointer the value itself is invalid);
+//     as CD bytes; for a value with no valid all-CD pattern it is invalid);
 //   - keeping a pointer into the arena after clear or destroy;
 //   - storing pointers in the arena and following them after save and load:
 //     the arena is at a different address. Store offsets instead.

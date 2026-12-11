@@ -113,20 +113,34 @@ static size_t bounded_len(const char* s, size_t n) {
     return nul != NULL ? (size_t)(nul - s) : n;
 }
 
+// The layout mystr.h's macros rely on: a string's length at its start, and
+// its bytes after len, hash and the arena id. No packing anywhere; the
+// header is three uint32_t, so the bytes start 12 bytes in.
+_Static_assert(sizeof(MyStrHead) == sizeof(uint32_t),
+               "a string's head is its len");
+_Static_assert(offsetof(struct MyStr, len) == 0,
+               "a string's length must be its first field");
+_Static_assert(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
+               "a string's bytes must follow its 12-byte header");
+
 // --- The small accessors -----------------------------------------------------
 //
-// Out of line, so the layout stays private (see mystr_private.h). A program
-// built with link-time optimisation gets them inlined into its loops; the
-// library's own calls inline here regardless, being in the same file.
+// mystr_len and mystr_cstr are macros in mystr.h that read the string's head
+// in place, so they have no out-of-line form. The rest are out of line, so
+// the layout stays private (see mystr_private.h); a program built with
+// link-time optimisation gets them inlined into its loops.
+//
+// The layout those macros rely on: a string's length at its start, and its
+// bytes after len, hash and the arena id. No packing; the header is three
+// uint32_t, so the bytes start 12 bytes in.
 
-MYSTR_HOT const char* mystr_cstr(const MyStr* s) { return s->bytes; }
-
-MYSTR_HOT uint32_t mystr_len(const MyStr* s) { return s->len; }
-
-MYSTR_HOT int mystr_eq(const MyStr* a, const MyStr* b) {
+MYSTR_HOT uint32_t mystr_eq(const MyStr* a, const MyStr* b) {
 
     if (a == b) {
         return 1;
+    }
+    if (a == NULL || b == NULL) {
+        return 0; // NULL (a failed allocation) is the empty string
     }
     return a->len == b->len && mystr_bytes_equal(a->bytes, b->bytes, a->len);
 }
@@ -174,6 +188,8 @@ typedef struct MyStrHotFunctions {
     int (*starts_with)(const MyStr*, const char*);
     int (*ends_with)(const MyStr*, const char*);
     MyStrBuilder* (*builder_init)(MyStrBuilderStorage*, MyArena*);
+    MyStr* (*builder_end)(MyStrBuilder*);
+    MyStr* (*concat)(MyArena*, const MyStrPiece*, size_t);
 } MyStrHotFunctions;
 #endif
 
@@ -672,7 +688,7 @@ static MyStr* from_magnitude(MyArena* arena, uint64_t mag, int neg) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
-    const char* d = digits_before(end, mag, neg);
+    char* d = digits_before(end, mag, neg);
     // A call, not new_exact inline: with it inlined beside the 64-bit digit
     // loop, MSVC's from_i64 went from 11.8 to 14.4 ns.
     return mystr_new_exact(arena, d, (size_t)(end - d));
@@ -1227,7 +1243,7 @@ static uint32_t offset_in(MyArena* arena, const char* p) {
 // Mark `b` failed, after the failure's message is set: from now on every add
 // takes the slow path (cur and end are NULL) and returns 0, and end() returns
 // NULL. Returns 0, for `return builder_fail(b)`.
-static int builder_fail(MyStrBuilder* b) {
+static uint32_t builder_fail(MyStrBuilder* b) {
 
     b->failed = 1;
     b->cur = NULL;
@@ -1237,7 +1253,7 @@ static int builder_fail(MyStrBuilder* b) {
 
 // Give back the room after `cur`, if the builder is still at the top of its
 // arena. Returns 0 if something else was pushed while the builder was open.
-static int give_back_room(MyStrBuilder* b) {
+static uint32_t give_back_room(MyStrBuilder* b) {
 
     const uint32_t end = offset_in(b->arena, b->end);
     if (b->arena->used_bytes != end) {
@@ -1254,7 +1270,7 @@ static int give_back_room(MyStrBuilder* b) {
 // so the room cannot grow in place: lay down a new header and room at the top
 // of the arena and move the bytes so far there. The old copy stays behind as
 // unused space. Rare, so it is a copy and not a smarter scheme.
-static int move_to_top(MyStrBuilder* b, size_t want, size_t need) {
+static uint32_t move_to_top(MyStrBuilder* b, size_t want, size_t need) {
 
     const size_t have = (size_t)(b->cur - b->str->bytes);
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
@@ -1302,7 +1318,7 @@ static char* in_place_bytes(MyStrBuilder* b) {
 
 // Moves an in-place builder's bytes into the arena, with room for at least
 // `need` more: the same header-then-room layout begin makes, at the top.
-static int spill(MyStrBuilder* b, size_t need) {
+static uint32_t spill(MyStrBuilder* b, size_t need) {
 
     if ((uint64_t)need > MYSTR_MAX_LEN) {
         (void)too_long(need);
@@ -1335,7 +1351,7 @@ static int spill(MyStrBuilder* b, size_t need) {
     return 1;
 }
 
-static int grow(MyStrBuilder* b, size_t need, const void* data) {
+static uint32_t grow(MyStrBuilder* b, size_t need, const void* data) {
 
     if (b->str == NULL) {
         return spill(b, need); // in place, and outgrown
@@ -1447,7 +1463,7 @@ MYSTR_HOT MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage,
     return b;
 }
 
-int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
+uint32_t mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
         return 0;
@@ -1462,17 +1478,17 @@ int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n) {
         }
         return 1;
     }
-    const int grown = grow(b, n, data);
-    if (!grown || b->end == b->cur) {
+    if (!grow(b, n, data) || b->end == b->cur) {
         // Failed, or the write fallback already wrote the bytes.
-        return grown;
+        return 0;
     }
     memcpy(b->cur, data, n);
     b->cur += n;
     return 1;
 }
 
-MYSTR_HOT int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
+MYSTR_HOT uint32_t mystr_builder_add(MyStrBuilder* b, const void* data,
+                                     size_t n) {
 
     if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
 #ifdef MYSTR_WORD_PATHS
@@ -1485,31 +1501,31 @@ MYSTR_HOT int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n) {
         }
 #endif
         b->cur += n;
-        return 1;
+        return 1u;
     }
     return mystr_builder_add_slow(b, data, n);
 }
 
-MYSTR_HOT int mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
+MYSTR_HOT uint32_t mystr_builder_add_cstr(MyStrBuilder* b, const char* s) {
 
     return mystr_builder_add(b, s, strlen(s));
 }
 
-MYSTR_HOT int mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
+MYSTR_HOT uint32_t mystr_builder_add_str(MyStrBuilder* b, const MyStr* s) {
 
     return mystr_builder_add(b, s->bytes, s->len);
 }
 
-MYSTR_HOT int mystr_builder_add_char(MyStrBuilder* b, char c) {
+MYSTR_HOT uint32_t mystr_builder_add_char(MyStrBuilder* b, char c) {
 
     if (b != NULL && b->cur != b->end) {
         *b->cur++ = c;
-        return 1;
+        return 1u;
     }
     return mystr_builder_add_slow(b, &c, 1);
 }
 
-int mystr_builder_add_int(MyStrBuilder* b, long long v) {
+uint32_t mystr_builder_add_int(MyStrBuilder* b, long long v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1519,7 +1535,7 @@ int mystr_builder_add_int(MyStrBuilder* b, long long v) {
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
+uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
 
     char digits[24];
     char* const end = digits + sizeof digits;
@@ -1527,12 +1543,12 @@ int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-int mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
+uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
 
     return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
 }
 
-int mystr_builder_reserve(MyStrBuilder* b, size_t n) {
+uint32_t mystr_builder_reserve(MyStrBuilder* b, size_t n) {
 
     if (b == NULL || b->arena == NULL) {
         return 0;
@@ -1556,7 +1572,7 @@ int mystr_builder_reserve(MyStrBuilder* b, size_t n) {
     return grow(b, n + 1, NULL);
 }
 
-int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
+uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
 
     if (b == NULL || b->arena == NULL) {
         return 0;
@@ -1608,7 +1624,7 @@ int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     return 1;
 }
 
-MyStr* mystr_builder_end(MyStrBuilder* b) {
+static MYSTR_NOINLINE MyStr* builder_end_other(MyStrBuilder* b) {
 
     if (b == NULL || b->arena == NULL) {
         assert(b != NULL && b->arena != NULL); /* a live builder */
@@ -1624,8 +1640,6 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         const char* from = in_place_bytes(b);
         const size_t len = (size_t)(b->cur - from);
         b->arena = NULL; // finished
-        b->cur = NULL;
-        b->end = NULL;
         return mystr_new_exact(arena, from, len);
     }
     // Room for the NUL.
@@ -1655,6 +1669,21 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
     return out;
 }
 
+// A short string still in place is the common end: made here, inline in the
+// caller's loop, with new_exact's fast path. Everything else (a failed or
+// spilled builder, a longer string) is builder_end_other.
+MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
+
+    if (b != NULL && b->str == NULL && b->arena != NULL && !b->failed) {
+        MyArena* const arena = b->arena;
+        const char* from = in_place_bytes(b);
+        const size_t len = (size_t)(b->cur - from);
+        b->arena = NULL; // finished
+        return new_exact(arena, from, len);
+    }
+    return builder_end_other(b);
+}
+
 #if defined(_MSC_VER) && !defined(__clang__)
 // See MyStrHotFunctions: external, so the linker cannot prove it unused.
 const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
@@ -1670,7 +1699,9 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_cmp_lex,
                                                mystr_starts_with,
                                                mystr_ends_with,
-                                               mystr_builder_init};
+                                               mystr_builder_init,
+                                               mystr_builder_end,
+                                               mystr_concat};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -1681,8 +1712,11 @@ static inline uchar fold_ascii(uchar c) {
     return (uchar)(c - 'A') < 26u ? (uchar)(c + ('a' - 'A')) : c;
 }
 
-MYSTR_HOT int mystr_eq_cstr(const MyStr* s, const char* t) {
+MYSTR_HOT uint32_t mystr_eq_cstr(const MyStr* s, const char* t) {
 
+    if (s == NULL) {
+        return t[0] == '\0'; // NULL is the empty string
+    }
     const size_t n = strlen(t);
     return n == s->len && mystr_bytes_equal(s->bytes, t, n);
 }
@@ -1700,10 +1734,13 @@ MYSTR_HOT int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
     return (a->len > b->len) - (a->len < b->len);
 }
 
-int mystr_eq_nocase(const MyStr* a, const MyStr* b) {
+uint32_t mystr_eq_nocase(const MyStr* a, const MyStr* b) {
 
     if (a == b) {
         return 1;
+    }
+    if (a == NULL || b == NULL) {
+        return 0;
     }
     if (a->len != b->len) {
         return 0;
@@ -1918,17 +1955,28 @@ static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
 
 uint32_t mystr_find(const MyStr* s, const char* needle) {
 
-    return find_bytes(s->bytes, s->len, 0, needle, strlen(needle));
+    const size_t n = strlen(needle);
+    if (s == NULL) {
+        return n == 0 ? 0 : MYSTR_NPOS; // the empty string is in itself
+    }
+    return find_bytes(s->bytes, s->len, 0, needle, n);
 }
 
 uint32_t mystr_find_from(const MyStr* s, uint32_t from, const char* needle) {
 
-    return find_bytes(s->bytes, s->len, from, needle, strlen(needle));
+    const size_t n = strlen(needle);
+    if (s == NULL) {
+        return from == 0 && n == 0 ? 0 : MYSTR_NPOS;
+    }
+    return find_bytes(s->bytes, s->len, from, needle, n);
 }
 
 uint32_t mystr_rfind(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
+    if (s == NULL) {
+        return n == 0 ? 0 : MYSTR_NPOS;
+    }
     if (n > s->len) {
         return MYSTR_NPOS;
     }
@@ -1969,16 +2017,19 @@ uint32_t mystr_rfind(const MyStr* s, const char* needle) {
 
 uint32_t mystr_find_char(const MyStr* s, char c) {
 
-    return find_byte(s->bytes, s->len, 0, c);
+    return s == NULL ? MYSTR_NPOS : find_byte(s->bytes, s->len, 0, c);
 }
 
 uint32_t mystr_rfind_char(const MyStr* s, char c) {
 
-    return rfind_byte(s->bytes, s->len, c);
+    return s == NULL ? MYSTR_NPOS : rfind_byte(s->bytes, s->len, c);
 }
 
 uint32_t mystr_find_any(const MyStr* s, const char* set) {
 
+    if (s == NULL) {
+        return MYSTR_NPOS;
+    }
     if (set[0] == '\0') {
         return MYSTR_NPOS;
     }
@@ -2017,20 +2068,26 @@ uint32_t mystr_find_any(const MyStr* s, const char* set) {
     return MYSTR_NPOS;
 }
 
-int mystr_contains(const MyStr* s, const char* needle) {
+uint32_t mystr_contains(const MyStr* s, const char* needle) {
 
     return mystr_find(s, needle) != MYSTR_NPOS;
 }
 
-MYSTR_HOT int mystr_starts_with(const MyStr* s, const char* prefix) {
+MYSTR_HOT uint32_t mystr_starts_with(const MyStr* s, const char* prefix) {
 
     const size_t n = strlen(prefix);
+    if (s == NULL) {
+        return n == 0; // a failed allocation is the empty string
+    }
     return n <= s->len && memcmp(s->bytes, prefix, n) == 0;
 }
 
-MYSTR_HOT int mystr_ends_with(const MyStr* s, const char* suffix) {
+MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
 
     const size_t n = strlen(suffix);
+    if (s == NULL) {
+        return n == 0; // a failed allocation is the empty string
+    }
     return n <= s->len && memcmp(s->bytes + (s->len - n), suffix, n) == 0;
 }
 
@@ -2177,20 +2234,20 @@ MySlice* mystr_slice_trim(MyArena* arena, const MySlice* slice) {
     return trim_view(arena, (const char*)slice->data, slice->len, 1, 1);
 }
 
-static MYMEM_COLD int empty_separator(void) {
+static MYMEM_COLD uint32_t empty_separator(void) {
 
     return mymem_fail("cannot split at an empty separator");
 }
 
-int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
-                     uint32_t* start, uint32_t* len) {
+uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
+                          uint32_t* start, uint32_t* len) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
         return empty_separator();
     }
-    // *pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN keeps
-    // that from wrapping).
+    // *pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN
+    // keeps that from wrapping).
     if (*pos > s->len) {
         return 0;
     }
@@ -2276,6 +2333,76 @@ MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
     return finish(arena, out, (uint32_t)total);
 }
 
+// Every concat the inline path does not make: over CONCAT_INLINE_MAX bytes,
+// an unaligned top, no committed room, or too long.
+static MYSTR_NOINLINE MyStr* concat_other(MyArena* arena,
+                                          const MyStrPiece* parts, size_t n) {
+
+    uint64_t total = 0;
+    for (size_t i = 0; i < n; ++i) {
+        total += (uint64_t)parts[i].len;
+        if (total > MYSTR_MAX_LEN) {
+            return too_long((size_t)total);
+        }
+    }
+    MyStr* out = alloc(arena, (size_t)total);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    for (size_t i = 0; i < n; ++i) {
+        if (parts[i].len != 0) {
+            memcpy(d, parts[i].data, parts[i].len);
+            d += parts[i].len;
+        }
+    }
+    return finish(arena, out, (uint32_t)total);
+}
+
+// Made inline, as new_exact makes a short string: the pieces are copied
+// straight to the arena's top and the top is moved once. Inlined with a
+// constant `n`, the loop unrolls; that needs mystr_copy_short, whose body is
+// small enough (mystr_copy_small's left it a loop, and three short pieces
+// took 4.7 ns against 2.6). Pieces over 16 bytes are a memcpy call either
+// way. `widest` is every length ORed together, so one compare rules out a
+// piece long enough to make the sum wrap; past CONCAT_INLINE_MAX the copy is
+// the cost, and concat_other's general push is no loss.
+#define CONCAT_INLINE_MAX 65536u
+
+MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
+                              size_t n) {
+
+    uint64_t total = 0;
+    size_t widest = 0;
+    for (size_t i = 0; i < n; ++i) {
+        total += parts[i].len;
+        widest |= parts[i].len;
+    }
+    if (total <= CONCAT_INLINE_MAX && widest <= CONCAT_INLINE_MAX) {
+        const uint32_t at = arena->used_bytes;
+        const uint32_t need = ((uint32_t)sizeof(MyStr) + (uint32_t)total + 4u) &
+                              ~(uint32_t)3;
+        if ((at & 3u) == 0 && need < arena->committed_bytes - at) {
+            MyStr* out = (MyStr*)(void*)(arena->data + at);
+#ifdef MYMEM_ASAN
+            ASAN_UNPOISON_MEMORY_REGION(out, need);
+#endif
+            char* d = out->bytes;
+            for (size_t i = 0; i < n; ++i) {
+                mystr_copy_short(d, parts[i].data, parts[i].len);
+                d += parts[i].len;
+            }
+            *d = '\0';
+            out->len = (uint32_t)total;
+            out->hash = 0;
+            out->arena = arena->id;
+            arena->used_bytes = at + need;
+            return out;
+        }
+    }
+    return concat_other(arena, parts, n);
+}
+
 // A letter's case is its 0x20 bit. Eight bytes at a time: the high bit of
 // each byte is set where the byte is in [lo, hi], from two additions that
 // cannot carry into the next byte (each byte's low seven bits plus at most
@@ -2332,7 +2459,8 @@ MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
 // How much of the text a failure message quotes.
 #define QUOTE_MAX 40
 
-static MYMEM_COLD int not_a_number(const char* what, const char* p, size_t n) {
+static MYMEM_COLD uint32_t not_a_number(const char* what, const char* p,
+                                        size_t n) {
 
     return mymem_fail("\"%.*s%s\" is not %s",
                       (int)(n < QUOTE_MAX ? n : QUOTE_MAX),
@@ -2341,7 +2469,8 @@ static MYMEM_COLD int not_a_number(const char* what, const char* p, size_t n) {
                       what);
 }
 
-static MYMEM_COLD int out_of_range(const char* what, const char* p, size_t n) {
+static MYMEM_COLD uint32_t out_of_range(const char* what, const char* p,
+                                        size_t n) {
 
     return mymem_fail("\"%.*s%s\" is out of range for %s",
                       (int)(n < QUOTE_MAX ? n : QUOTE_MAX),
@@ -2377,7 +2506,7 @@ static int parse_digits(const char* p, size_t n, uint64_t max, uint64_t* out) {
     return 1;
 }
 
-static int to_i64(const char* p, size_t n, int64_t* out) {
+static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
 
     static const char what[] = "a 64-bit integer";
     const int neg = n != 0 && p[0] == '-';
@@ -2397,7 +2526,7 @@ static int to_i64(const char* p, size_t n, int64_t* out) {
     return 1;
 }
 
-static int to_u64(const char* p, size_t n, uint64_t* out) {
+static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
 
     static const char what[] = "an unsigned 64-bit integer";
     const size_t skip = n != 0 && p[0] == '+' ? 1 : 0;
@@ -2422,7 +2551,7 @@ static int to_u64(const char* p, size_t n, uint64_t* out) {
 // where doubles are evaluated as doubles (FLT_EVAL_METHOD 0), since x87's
 // wider intermediates would round twice. Returns 1 with *out set, or 0 to
 // leave the text to strtod (anything longer, hex, inf, nan, or not a number).
-static int to_double_fast(const char* p, size_t n, double* out) {
+static uint32_t to_double_fast(const char* p, size_t n, double* out) {
 
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
     static const double pow10[23] = {
@@ -2503,8 +2632,8 @@ static int to_double_fast(const char* p, size_t n, double* out) {
 }
 
 // strtod on `n` bytes at `p`, which must be NUL-terminated at p[n].
-static int to_double_terminated(const char* p, size_t n, const char* quote,
-                                double* out) {
+static uint32_t to_double_terminated(const char* p, size_t n, const char* quote,
+                                     double* out) {
 
     static const char what[] = "a number";
     if (to_double_fast(p, n, out)) {
@@ -2529,7 +2658,7 @@ static int to_double_terminated(const char* p, size_t n, const char* quote,
 
 // strtod needs a terminator, which a slice's bytes do not have: copy them,
 // to the stack when short (as numbers are), or to the heap when not.
-static int to_double(const char* p, size_t n, double* out) {
+static uint32_t to_double(const char* p, size_t n, double* out) {
 
     if (to_double_fast(p, n, out)) {
         return 1; // read in place: no copy needed
@@ -2549,39 +2678,39 @@ static int to_double(const char* p, size_t n, double* out) {
     }
     memcpy(heap, p, n);
     heap[n] = '\0';
-    const int ok = to_double_terminated(heap, n, p, out);
+    const uint32_t ok = to_double_terminated(heap, n, p, out);
     free(heap);
     return ok;
 }
 
-int mystr_to_i64(const MyStr* s, int64_t* out) {
+uint32_t mystr_to_i64(const MyStr* s, int64_t* out) {
 
     return to_i64(s->bytes, s->len, out);
 }
 
-int mystr_to_u64(const MyStr* s, uint64_t* out) {
+uint32_t mystr_to_u64(const MyStr* s, uint64_t* out) {
 
     return to_u64(s->bytes, s->len, out);
 }
 
-int mystr_to_double(const MyStr* s, double* out) {
+uint32_t mystr_to_double(const MyStr* s, double* out) {
 
     // Already NUL-terminated: no copy. A NUL inside stops strtod short, which
     // the end check then refuses.
     return to_double_terminated(s->bytes, s->len, s->bytes, out);
 }
 
-int mystr_slice_to_i64(const MySlice* s, int64_t* out) {
+uint32_t mystr_slice_to_i64(const MySlice* s, int64_t* out) {
 
     return to_i64((const char*)s->data, s->len, out);
 }
 
-int mystr_slice_to_u64(const MySlice* s, uint64_t* out) {
+uint32_t mystr_slice_to_u64(const MySlice* s, uint64_t* out) {
 
     return to_u64((const char*)s->data, s->len, out);
 }
 
-int mystr_slice_to_double(const MySlice* s, double* out) {
+uint32_t mystr_slice_to_double(const MySlice* s, double* out) {
 
     return to_double((const char*)s->data, s->len, out);
 }

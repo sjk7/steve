@@ -47,7 +47,7 @@ static void expect_null_saying(const char* what, const void* p,
 }
 
 /* A call that must fail, with a message that names the problem. */
-static void expect_failed(const char* what, int r, const char* part1,
+static void expect_failed(const char* what, uint32_t r, const char* part1,
                           const char* part2) {
 
     assert(r == 0);
@@ -60,7 +60,7 @@ static void expect_failed(const char* what, int r, const char* part1,
 
 /* A builder call that must return 0, with mymem_last_error naming the
  * problem. */
-static void expect_zero_saying(const char* what, int ok, const char* part1,
+static void expect_zero_saying(const char* what, uint32_t ok, const char* part1,
                                const char* part2) {
 
     assert(ok == 0);
