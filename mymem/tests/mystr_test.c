@@ -402,8 +402,330 @@ static void sort_by_matches_qsort(void) {
     mymem_arena_destroy(sa);
 }
 
+/* The naive answers the search functions must agree with. */
+static uint32_t naive_find(const char* h, size_t hn, size_t from,
+                           const char* nd, size_t nn) {
+
+    if (from > hn) {
+        return MYSTR_NPOS;
+    }
+    for (size_t i = from; i + nn <= hn; ++i) {
+        if (memcmp(h + i, nd, nn) == 0) {
+            return (uint32_t)i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+static uint32_t naive_rfind(const char* h, size_t hn, const char* nd,
+                            size_t nn) {
+
+    uint32_t found = MYSTR_NPOS;
+    for (size_t i = 0; i + nn <= hn; ++i) {
+        if (memcmp(h + i, nd, nn) == 0) {
+            found = (uint32_t)i;
+        }
+    }
+    return found;
+}
+
+/* Random strings over a small alphabet, so needles are found often, checked
+ * against the naive search, count and split. */
+static void search_matches_naive(void) {
+
+    MyArena* a = mymem_arena_create(1 << 20);
+    assert(a != NULL);
+    unsigned seed = 12345u;
+    for (int round = 0; round < 3000; ++round) {
+        mymem_arena_clear(a);
+        char h[40];
+        char nd[5];
+        seed = seed * 1103515245u + 12345u;
+        const size_t hn = (seed >> 16) % (sizeof h - 1);
+        for (size_t i = 0; i < hn; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            h[i] = (char)('a' + (seed >> 16) % 3);
+        }
+        h[hn] = '\0';
+        seed = seed * 1103515245u + 12345u;
+        const size_t nn = 1 + (seed >> 16) % (sizeof nd - 1);
+        for (size_t i = 0; i < nn; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            nd[i] = (char)('a' + (seed >> 16) % 3);
+        }
+        nd[nn] = '\0';
+        MyStr* s = mystr_new(a, h);
+        assert(s != NULL);
+        assert(mystr_find(s, nd) == naive_find(h, hn, 0, nd, nn));
+        assert(mystr_rfind(s, nd) == naive_rfind(h, hn, nd, nn));
+        for (size_t from = 0; from <= hn + 1; ++from) {
+            assert(mystr_find_from(s, (uint32_t)from, nd) ==
+                   naive_find(h, hn, from, nd, nn));
+        }
+        assert(mystr_find_char(s, nd[0]) == naive_find(h, hn, 0, nd, 1));
+        assert(mystr_rfind_char(s, nd[0]) == naive_rfind(h, hn, nd, 1));
+        assert(mystr_contains(s, nd) ==
+               (naive_find(h, hn, 0, nd, nn) != MYSTR_NPOS));
+        assert(mystr_starts_with(s, nd) ==
+               (nn <= hn && memcmp(h, nd, nn) == 0));
+        assert(mystr_ends_with(s, nd) ==
+               (nn <= hn && memcmp(h + hn - nn, nd, nn) == 0));
+
+        /* count, split and split_next agree with a naive walk, and joining
+         * the pieces with the separator gives back the string. */
+        uint32_t want = 0;
+        size_t at = naive_find(h, hn, 0, nd, nn);
+        while (at != MYSTR_NPOS) {
+            ++want;
+            at = naive_find(h, hn, at + nn, nd, nn);
+        }
+        assert(mystr_count(s, nd) == want);
+        uint32_t n = 0;
+        MySlice** parts = mystr_split(a, s, nd, &n);
+        assert(parts != NULL && n == want + 1);
+        MyStr* strs[40];
+        assert(n <= 40);
+        for (uint32_t i = 0; i < n; ++i) {
+            strs[i] = mystr_from_slice(a, parts[i]);
+            assert(strs[i] != NULL);
+        }
+        MyStr* back = mystr_join(a, strs, n, nd);
+        assert(back != NULL && mystr_eq(back, s));
+        uint32_t pos = 0, start = 0, len = 0, k = 0;
+        while (mystr_split_next(s, nd, &pos, &start, &len)) {
+            assert(k < n);
+            assert(len == mymem_slice_len(parts[k]));
+            assert(mystr_cstr(s) + start ==
+                   (const char*)mymem_slice_data(parts[k]));
+            ++k;
+        }
+        assert(k == n);
+    }
+    mymem_arena_destroy(a);
+}
+
+static void string_functions(void) {
+
+    MyArena* a = mymem_arena_create(1 << 16);
+    assert(a != NULL);
+    MyStr* s = mystr_new(a, "Hello, World");
+    MyStr* e = mystr_new(a, "");
+
+    /* Comparing. */
+    assert(mystr_eq_cstr(s, "Hello, World"));
+    assert(!mystr_eq_cstr(s, "Hello, World!"));
+    assert(!mystr_eq_cstr(s, "Hello, world"));
+    assert(mystr_eq_cstr(e, ""));
+    MyStr* abc = mystr_new(a, "abc");
+    MyStr* abd = mystr_new(a, "abd");
+    MyStr* ab = mystr_new(a, "ab");
+    MyStr* b = mystr_new(a, "b");
+    MyStr* hi = mystr_new(a, "\xff");
+    assert(mystr_cmp_lex(abc, abd) < 0);
+    assert(mystr_cmp_lex(abd, abc) > 0);
+    assert(mystr_cmp_lex(ab, abc) < 0); /* a prefix sorts first */
+    assert(mystr_cmp_lex(b, abc) > 0);  /* unlike mystr_cmp's length order */
+    assert(mystr_cmp(b, abc) < 0);
+    assert(mystr_cmp_lex(abc, abc) == 0);
+    assert(mystr_cmp_lex(e, ab) < 0);
+    assert(mystr_cmp_lex(hi, abc) > 0); /* bytes compare unsigned */
+    MyStr* up = mystr_new(a, "HELLO, world");
+    assert(mystr_eq_nocase(s, up));
+    assert(!mystr_eq_nocase(s, abc));
+    assert(mystr_cmp_nocase(s, up) == 0);
+    assert(mystr_cmp_nocase(mystr_new(a, "Apple"), mystr_new(a, "banana")) < 0);
+    assert(mystr_cmp_nocase(mystr_new(a, "apple"), mystr_new(a, "BANANA")) < 0);
+    assert(mystr_cmp_nocase(ab, mystr_new(a, "AbC")) < 0);
+    /* '[' sits between 'Z' and 'a': folding must not reorder it. */
+    assert(!mystr_eq_nocase(mystr_new(a, "["), mystr_new(a, "{")));
+    {
+        MyStr* words[] = {
+            mystr_new(a, "pear"), mystr_new(a, "Apple"), mystr_new(a, "fig")};
+        mystr_sort_by(words, 3, mystr_cmp_nocase);
+        assert(mystr_eq_cstr(words[0], "Apple"));
+        assert(mystr_eq_cstr(words[2], "pear"));
+        mystr_sort_by(words, 3, mystr_cmp_lex);
+        assert(mystr_eq_cstr(words[0], "Apple")); /* 'A' < 'f' < 'p' */
+    }
+
+    /* Searching. */
+    assert(mystr_find(s, "o") == 4);
+    assert(mystr_find(s, "World") == 7);
+    assert(mystr_find(s, "world") == MYSTR_NPOS);
+    assert(mystr_find(s, "") == 0);
+    assert(mystr_find(e, "") == 0);
+    assert(mystr_find(e, "x") == MYSTR_NPOS);
+    assert(mystr_find_from(s, 5, "o") == 8);
+    assert(mystr_find_from(s, 12, "") == 12);
+    assert(mystr_find_from(s, 13, "") == MYSTR_NPOS);
+    assert(mystr_rfind(s, "o") == 8);
+    assert(mystr_rfind(s, "") == 12);
+    assert(mystr_rfind(s, "Hello, World!") == MYSTR_NPOS);
+    assert(mystr_find_char(s, 'l') == 2);
+    assert(mystr_rfind_char(s, 'l') == 10);
+    assert(mystr_find_char(s, 'z') == MYSTR_NPOS);
+    assert(mystr_rfind_char(e, 'z') == MYSTR_NPOS);
+    assert(mystr_find_any(s, " ,") == 5);
+    assert(mystr_find_any(s, "W") == 7);
+    assert(mystr_find_any(s, "xyz") == MYSTR_NPOS);
+    assert(mystr_find_any(s, "") == MYSTR_NPOS);
+    assert(mystr_find_any(mystr_new(a, "a\xe9z"), "\xe9") == 1);
+    assert(mystr_contains(s, ", W"));
+    assert(mystr_contains(s, ""));
+    assert(!mystr_contains(s, "xyz"));
+    assert(mystr_starts_with(s, "Hello"));
+    assert(mystr_starts_with(s, ""));
+    assert(!mystr_starts_with(s, "World"));
+    assert(!mystr_starts_with(ab, "abc"));
+    assert(mystr_ends_with(s, "World"));
+    assert(mystr_ends_with(s, ""));
+    assert(!mystr_ends_with(ab, "xab"));
+    assert(mystr_count(mystr_new(a, "aaaa"), "aa") == 2);
+    assert(mystr_count(s, "l") == 3);
+    assert(mystr_count(s, "") == 0);
+    /* A NUL inside a string is data: the search sees past it. */
+    MyStr* nul = mystr_new_exact(a, "ab\0cd", 5);
+    assert(mystr_find(nul, "cd") == 3);
+    assert(mystr_find_char(nul, '\0') == 2);
+
+    /* Pieces. */
+    MySlice* w = mystr_sub(a, s, 7, 5);
+    assert(w != NULL && mymem_slice_len(w) == 5);
+    assert(memcmp(mymem_slice_data(w), "World", 5) == 0);
+    MySlice* tail = mystr_sub(a, s, 7, MYSTR_NPOS);
+    assert(tail != NULL && mymem_slice_len(tail) == 5);
+    MySlice* none = mystr_sub(a, s, 12, 3);
+    assert(none != NULL && mymem_slice_len(none) == 0);
+    assert(mystr_sub(a, s, 13, 1) == NULL);
+    assert(strstr(mymem_last_error(), "past its end") != NULL);
+    MyStr* hello = mystr_substr(a, s, 0, 5);
+    assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
+    assert(mystr_cstr(hello)[5] == '\0');
+    assert(mystr_substr(a, s, 99, 1) == NULL);
+    MyStr* world = mystr_from_slice(a, w);
+    assert(world != NULL && mystr_eq_cstr(world, "World"));
+    MyStr* iw = mystr_intern_slice(a, w);
+    assert(iw != NULL && iw == mystr_intern(a, "World"));
+
+    MyStr* padded = mystr_new(a, " \t\n hi there \r\v\f ");
+    MySlice* t = mystr_trim(a, padded);
+    assert(mymem_slice_len(t) == 8);
+    assert(memcmp(mymem_slice_data(t), "hi there", 8) == 0);
+    MySlice* tl = mystr_trim_left(a, padded);
+    assert(memcmp(mymem_slice_data(tl), "hi there \r\v\f ", 13) == 0);
+    assert(mymem_slice_len(tl) == 13);
+    MySlice* tr = mystr_trim_right(a, padded);
+    assert(mymem_slice_len(tr) == 12);
+    assert(mymem_slice_data(tr) == (const uchar*)mystr_cstr(padded));
+    MySlice* all_space = mystr_trim(a, mystr_new(a, "   "));
+    assert(all_space != NULL && mymem_slice_len(all_space) == 0);
+    assert(mymem_slice_len(mystr_trim(a, e)) == 0);
+    MySlice* again = mystr_slice_trim(a, mystr_sub(a, padded, 3, 4));
+    assert(mymem_slice_len(again) == 2); /* " hi " -> "hi" */
+
+    uint32_t n = 0;
+    MySlice** f = mystr_split(a, mystr_new(a, "a,,b"), ",", &n);
+    assert(f != NULL && n == 3);
+    assert(mymem_slice_len(f[0]) == 1 && mymem_slice_len(f[1]) == 0);
+    assert(memcmp(mymem_slice_data(f[2]), "b", 1) == 0);
+    f = mystr_split(a, e, ",", &n);
+    assert(f != NULL && n == 1 && mymem_slice_len(f[0]) == 0);
+    f = mystr_split(a, mystr_new(a, "a::b::"), "::", &n);
+    assert(f != NULL && n == 3 && mymem_slice_len(f[2]) == 0);
+    assert(mystr_split(a, s, "", &n) == NULL);
+    assert(strstr(mymem_last_error(), "empty separator") != NULL);
+    {
+        uint32_t pos = 0, start = 0, len = 0;
+        assert(!mystr_split_next(s, "", &pos, &start, &len));
+    }
+
+    /* Making new strings. */
+    MyStr* parts[] = {mystr_new(a, "x"), mystr_new(a, "yy"), mystr_new(a, "")};
+    MyStr* j = mystr_join(a, parts, 3, ", ");
+    assert(j != NULL && mystr_eq_cstr(j, "x, yy, "));
+    j = mystr_join(a, parts, 2, NULL);
+    assert(j != NULL && mystr_eq_cstr(j, "xyy"));
+    j = mystr_join(a, parts, 0, ",");
+    assert(j != NULL && mystr_len(j) == 0);
+    j = mystr_join(a, parts, 1, ",");
+    assert(j != NULL && mystr_eq_cstr(j, "x"));
+    MyStr* u = mystr_to_upper(a, mystr_new(a, "MiXed 123 \xc3\xa9z"));
+    assert(u != NULL && mystr_eq_cstr(u, "MIXED 123 \xc3\xa9Z"));
+    MyStr* l = mystr_to_lower(a, mystr_new(a, "MiXed [@`{]"));
+    assert(l != NULL && mystr_eq_cstr(l, "mixed [@`{]"));
+    assert(mystr_len(mystr_to_upper(a, e)) == 0);
+
+    /* Reading numbers. */
+    int64_t i = 7;
+    uint64_t v = 7;
+    double d = 7;
+    assert(mystr_to_i64(mystr_new(a, "-42"), &i) && i == -42);
+    assert(mystr_to_i64(mystr_new(a, "+42"), &i) && i == 42);
+    assert(mystr_to_i64(mystr_new(a, "0"), &i) && i == 0);
+    assert(mystr_to_i64(mystr_new(a, "9223372036854775807"), &i) &&
+           i == INT64_MAX);
+    assert(mystr_to_i64(mystr_new(a, "-9223372036854775808"), &i) &&
+           i == INT64_MIN);
+    i = 7;
+    assert(!mystr_to_i64(mystr_new(a, "9223372036854775808"), &i) && i == 7);
+    assert(strstr(mymem_last_error(), "out of range") != NULL);
+    assert(!mystr_to_i64(mystr_new(a, "-9223372036854775809"), &i));
+    assert(!mystr_to_i64(mystr_new(a, "12x"), &i));
+    assert(strstr(mymem_last_error(), "is not") != NULL);
+    assert(!mystr_to_i64(mystr_new(a, " 12"), &i));
+    assert(!mystr_to_i64(mystr_new(a, "-"), &i));
+    assert(!mystr_to_i64(e, &i));
+    assert(!mystr_to_i64(mystr_new(a, "99999999999999999999999x"), &i));
+    assert(strstr(mymem_last_error(), "is not") != NULL);
+    assert(i == 7);
+    assert(mystr_to_u64(mystr_new(a, "18446744073709551615"), &v) &&
+           v == UINT64_MAX);
+    assert(!mystr_to_u64(mystr_new(a, "18446744073709551616"), &v));
+    assert(!mystr_to_u64(mystr_new(a, "-1"), &v));
+    assert(mystr_to_u64(mystr_new(a, "+5"), &v) && v == 5);
+    assert(mystr_to_double(mystr_new(a, "1.5"), &d) && d == 1.5);
+    assert(mystr_to_double(mystr_new(a, "-2e-3"), &d) && d == -2e-3);
+    assert(mystr_to_double(mystr_new(a, "0x1p4"), &d) && d == 16.0);
+    assert(!mystr_to_double(mystr_new(a, "1e999"), &d));
+    assert(strstr(mymem_last_error(), "out of range") != NULL);
+    assert(!mystr_to_double(mystr_new(a, "1.5 "), &d));
+    assert(!mystr_to_double(mystr_new(a, " 1.5"), &d));
+    assert(!mystr_to_double(e, &d));
+    assert(!mystr_to_double(mystr_new_exact(a, "1\0002", 3), &d));
+    assert(d == -2e-3 || d == 16.0);
+
+    /* The slice forms, on fields straight out of a split. */
+    MyStr* row = mystr_new(a, " 12 ,-3,2.25,x");
+    f = mystr_split(a, row, ",", &n);
+    assert(f != NULL && n == 4);
+    assert(!mystr_slice_to_i64(f[0], &i)); /* white space: trim first */
+    assert(mystr_slice_to_i64(mystr_slice_trim(a, f[0]), &i) && i == 12);
+    assert(mystr_slice_to_i64(f[1], &i) && i == -3);
+    assert(!mystr_slice_to_u64(f[1], &v));
+    assert(mystr_slice_to_double(f[2], &d) && d == 2.25);
+    /* The slice is not NUL-terminated: "2.25" is followed by ",x". */
+    assert(!mystr_slice_to_double(f[3], &d));
+    {
+        /* A number longer than the stack copy goes through the heap. */
+        char longnum[300];
+        memset(longnum, '0', sizeof longnum);
+        longnum[sizeof longnum - 3] = '.';
+        longnum[sizeof longnum - 2] = '5';
+        longnum[sizeof longnum - 1] = '\0';
+        MySlice* ls = mystr_slice(a, mystr_new(a, longnum));
+        assert(mystr_slice_to_double(ls, &d) && d == 0.5);
+        assert(mystr_slice_to_u64(mystr_sub(a, mystr_new(a, longnum), 0, 280),
+                                  &v) &&
+               v == 0);
+    }
+
+    mymem_arena_destroy(a);
+}
+
 int mystr_test_main(void) {
 
+    search_matches_naive();
+    string_functions();
     compares_match_memcmp();
     sort_matches_qsort();
     sort_by_matches_qsort();

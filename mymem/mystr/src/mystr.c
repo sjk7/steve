@@ -1,6 +1,8 @@
 #include "mystr.h"
 #include "mystr_private.h"
 #include "mymem_private.h"
+#include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -1610,3 +1612,575 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_builder_add_str,
                                                mystr_builder_add_char};
 #endif
+
+// --- Comparing, more ways ----------------------------------------------------
+
+// ASCII lower case: A-Z only, every other byte as it is.
+static inline uchar fold_ascii(uchar c) {
+
+    return (uchar)(c - 'A') < 26u ? (uchar)(c + ('a' - 'A')) : c;
+}
+
+static inline uchar upper_ascii(uchar c) {
+
+    return (uchar)(c - 'a') < 26u ? (uchar)(c - ('a' - 'A')) : c;
+}
+
+int mystr_eq_cstr(const MyStr* s, const char* t) {
+
+    const size_t n = strlen(t);
+    return n == s->len && mystr_bytes_equal(s->bytes, t, n);
+}
+
+int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
+
+    if (a == b) {
+        return 0;
+    }
+    const uint32_t n = a->len < b->len ? a->len : b->len;
+    const int r = mystr_bytes_order(a->bytes, b->bytes, n);
+    if (r != 0) {
+        return r;
+    }
+    return (a->len > b->len) - (a->len < b->len);
+}
+
+int mystr_eq_nocase(const MyStr* a, const MyStr* b) {
+
+    if (a == b) {
+        return 1;
+    }
+    if (a->len != b->len) {
+        return 0;
+    }
+    const uchar* x = (const uchar*)a->bytes;
+    const uchar* y = (const uchar*)b->bytes;
+    for (uint32_t i = 0; i < a->len; ++i) {
+        if (x[i] != y[i] && fold_ascii(x[i]) != fold_ascii(y[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int mystr_cmp_nocase(const MyStr* a, const MyStr* b) {
+
+    const uint32_t n = a->len < b->len ? a->len : b->len;
+    const uchar* x = (const uchar*)a->bytes;
+    const uchar* y = (const uchar*)b->bytes;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uchar cx = fold_ascii(x[i]);
+        const uchar cy = fold_ascii(y[i]);
+        if (cx != cy) {
+            return (int)cx - (int)cy;
+        }
+    }
+    return (a->len > b->len) - (a->len < b->len);
+}
+
+// --- Searching ---------------------------------------------------------------
+
+// Where the `n` bytes of `needle` first occur in `hay` at or after `from`.
+// memchr finds each candidate first byte with a vectorised scan; only those
+// are compared in full.
+static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
+                           const char* needle, size_t n) {
+
+    if (from > hay_len) {
+        return MYSTR_NPOS;
+    }
+    if (n == 0) {
+        return from;
+    }
+    if (n > (size_t)(hay_len - from)) {
+        return MYSTR_NPOS;
+    }
+    const char first = needle[0];
+    const char* p = hay + from;
+    const char* const last = hay + (hay_len - n); // the last possible start
+    while (p <= last) {
+        p = (const char*)memchr(p, first, (size_t)(last - p) + 1);
+        if (p == NULL) {
+            return MYSTR_NPOS;
+        }
+        if (n == 1 || memcmp(p + 1, needle + 1, n - 1) == 0) {
+            return (uint32_t)(p - hay);
+        }
+        ++p;
+    }
+    return MYSTR_NPOS;
+}
+
+uint32_t mystr_find(const MyStr* s, const char* needle) {
+
+    return find_bytes(s->bytes, s->len, 0, needle, strlen(needle));
+}
+
+uint32_t mystr_find_from(const MyStr* s, uint32_t from, const char* needle) {
+
+    return find_bytes(s->bytes, s->len, from, needle, strlen(needle));
+}
+
+uint32_t mystr_rfind(const MyStr* s, const char* needle) {
+
+    const size_t n = strlen(needle);
+    if (n > s->len) {
+        return MYSTR_NPOS;
+    }
+    if (n == 0) {
+        return s->len;
+    }
+    const char first = needle[0];
+    size_t i = s->len - n + 1;
+    while (i-- > 0) {
+        if (s->bytes[i] == first &&
+            (n == 1 || memcmp(s->bytes + i + 1, needle + 1, n - 1) == 0)) {
+            return (uint32_t)i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+uint32_t mystr_find_char(const MyStr* s, char c) {
+
+    const char* p = (const char*)memchr(s->bytes, c, s->len);
+    return p != NULL ? (uint32_t)(p - s->bytes) : MYSTR_NPOS;
+}
+
+uint32_t mystr_rfind_char(const MyStr* s, char c) {
+
+    uint32_t i = s->len;
+    while (i-- > 0) {
+        if (s->bytes[i] == c) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+uint32_t mystr_find_any(const MyStr* s, const char* set) {
+
+    if (set[0] == '\0') {
+        return MYSTR_NPOS;
+    }
+    if (set[1] == '\0') {
+        return mystr_find_char(s, set[0]);
+    }
+    uchar in_set[256] = {0};
+    for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
+        in_set[*c] = 1;
+    }
+    const uchar* p = (const uchar*)s->bytes;
+    for (uint32_t i = 0; i < s->len; ++i) {
+        if (in_set[p[i]]) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+int mystr_contains(const MyStr* s, const char* needle) {
+
+    return mystr_find(s, needle) != MYSTR_NPOS;
+}
+
+int mystr_starts_with(const MyStr* s, const char* prefix) {
+
+    const size_t n = strlen(prefix);
+    return n <= s->len && memcmp(s->bytes, prefix, n) == 0;
+}
+
+int mystr_ends_with(const MyStr* s, const char* suffix) {
+
+    const size_t n = strlen(suffix);
+    return n <= s->len && memcmp(s->bytes + (s->len - n), suffix, n) == 0;
+}
+
+uint32_t mystr_count(const MyStr* s, const char* needle) {
+
+    const size_t n = strlen(needle);
+    if (n == 0) {
+        return 0;
+    }
+    uint32_t count = 0;
+    uint32_t at = find_bytes(s->bytes, s->len, 0, needle, n);
+    while (at != MYSTR_NPOS) {
+        ++count;
+        at = find_bytes(s->bytes, s->len, at + (uint32_t)n, needle, n);
+    }
+    return count;
+}
+
+// --- Pieces ------------------------------------------------------------------
+
+static MYMEM_COLD MySlice* past_end(uint32_t start, uint32_t len) {
+
+    (void)mymem_fail("cannot take a piece from byte %lu of a %lu-byte "
+                     "string: that is past its end",
+                     (unsigned long)start,
+                     (unsigned long)len);
+    return NULL;
+}
+
+MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
+                   uint32_t len) {
+
+    if (start > s->len) {
+        return past_end(start, s->len);
+    }
+    const uint32_t room = s->len - start;
+    return mymem_slice_view(arena, s->bytes + start, len < room ? len : room);
+}
+
+MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
+                    uint32_t len) {
+
+    if (start > s->len) {
+        (void)past_end(start, s->len);
+        return NULL;
+    }
+    const uint32_t room = s->len - start;
+    return mystr_new_exact(arena, s->bytes + start, len < room ? len : room);
+}
+
+MyStr* mystr_from_slice(MyArena* arena, const MySlice* slice) {
+
+    return mystr_new_exact(arena, (const char*)slice->data, slice->len);
+}
+
+MyStr* mystr_intern_slice(MyArena* arena, const MySlice* slice) {
+
+    return mystr_intern_exact(arena, (const char*)slice->data, slice->len);
+}
+
+static inline int is_space_ascii(uchar c) {
+
+    return c == ' ' || (c >= '\t' && c <= '\r'); // \t \n \v \f \r
+}
+
+// Moves *start forward past white space (if `left`) and *end back (if
+// `right`), within [*start, *end).
+static void trim_range(const uchar* p, uint32_t* start, uint32_t* end, int left,
+                       int right) {
+
+    if (left) {
+        while (*start < *end && is_space_ascii(p[*start])) {
+            ++*start;
+        }
+    }
+    if (right) {
+        while (*end > *start && is_space_ascii(p[*end - 1])) {
+            --*end;
+        }
+    }
+}
+
+static MySlice* trim_view(MyArena* arena, const char* data, uint32_t len,
+                          int left, int right) {
+
+    uint32_t start = 0;
+    uint32_t end = len;
+    trim_range((const uchar*)data, &start, &end, left, right);
+    return mymem_slice_view(arena, data + start, end - start);
+}
+
+MySlice* mystr_trim(MyArena* arena, const MyStr* s) {
+
+    return trim_view(arena, s->bytes, s->len, 1, 1);
+}
+
+MySlice* mystr_trim_left(MyArena* arena, const MyStr* s) {
+
+    return trim_view(arena, s->bytes, s->len, 1, 0);
+}
+
+MySlice* mystr_trim_right(MyArena* arena, const MyStr* s) {
+
+    return trim_view(arena, s->bytes, s->len, 0, 1);
+}
+
+MySlice* mystr_slice_trim(MyArena* arena, const MySlice* slice) {
+
+    return trim_view(arena, (const char*)slice->data, slice->len, 1, 1);
+}
+
+static MYMEM_COLD int empty_separator(void) {
+
+    return mymem_fail("cannot split at an empty separator");
+}
+
+int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
+                     uint32_t* start, uint32_t* len) {
+
+    const size_t n = strlen(sep);
+    if (n == 0) {
+        return empty_separator();
+    }
+    // *pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN keeps
+    // that from wrapping).
+    if (*pos > s->len) {
+        return 0;
+    }
+    const uint32_t at = find_bytes(s->bytes, s->len, *pos, sep, n);
+    *start = *pos;
+    if (at == MYSTR_NPOS) {
+        *len = s->len - *pos;
+        *pos = s->len + 1;
+    } else {
+        *len = at - *pos;
+        *pos = at + (uint32_t)n;
+    }
+    return 1;
+}
+
+MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
+                      uint32_t* count) {
+
+    const size_t n = strlen(sep);
+    if (n == 0) {
+        (void)empty_separator();
+        return NULL;
+    }
+    const uint32_t pieces = mystr_count(s, sep) + 1;
+    // One push: the views first, then the array of pointers to them. A
+    // MySlice holds a pointer, so its size is a multiple of a pointer's
+    // alignment and the array after the views is aligned.
+    uchar* room = (uchar*)mymem_arena_push(arena,
+                                           sizeof(MySlice) + sizeof(MySlice*),
+                                           pieces,
+                                           MYMEM_ALIGNOF(MySlice));
+    if (room == NULL) {
+        return NULL;
+    }
+    MySlice* views = (MySlice*)(void*)room;
+    MySlice** out = (MySlice**)(void*)(room + sizeof(MySlice) * pieces);
+    uint32_t pos = 0;
+    uint32_t start = 0;
+    uint32_t len = 0;
+    uint32_t i = 0;
+    while (i < pieces && mystr_split_next(s, sep, &pos, &start, &len)) {
+        views[i].data = (const uchar*)s->bytes + start;
+        views[i].len = len;
+        out[i] = &views[i];
+        ++i;
+    }
+    *count = pieces;
+    return out;
+}
+
+// --- Making new strings from old ones ----------------------------------------
+
+MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
+                  const char* sep) {
+
+    const size_t sep_len = sep != NULL ? strlen(sep) : 0;
+    uint64_t total = 0;
+    for (size_t i = 0; i < n; ++i) {
+        total += parts[i]->len + (i != 0 ? (uint64_t)sep_len : 0);
+        if (total > MYSTR_MAX_LEN) {
+            return too_long((size_t)total);
+        }
+    }
+    MyStr* out = alloc(arena, (size_t)total);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    for (size_t i = 0; i < n; ++i) {
+        if (i != 0 && sep_len != 0) {
+            mystr_copy_short(d, sep, sep_len);
+            d += sep_len;
+        }
+        mystr_copy_short(d, parts[i]->bytes, parts[i]->len);
+        d += parts[i]->len;
+    }
+    return finish(arena, out, (uint32_t)total);
+}
+
+static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
+
+    MyStr* out = alloc(arena, s->len);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* src = (const uchar*)s->bytes;
+    uchar* dst = (uchar*)out->bytes;
+    for (uint32_t i = 0; i < s->len; ++i) {
+        dst[i] = upper ? upper_ascii(src[i]) : fold_ascii(src[i]);
+    }
+    return finish(arena, out, s->len);
+}
+
+MyStr* mystr_to_upper(MyArena* arena, const MyStr* s) {
+
+    return map_case(arena, s, 1);
+}
+
+MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
+
+    return map_case(arena, s, 0);
+}
+
+// --- Reading numbers ---------------------------------------------------------
+
+// How much of the text a failure message quotes.
+#define QUOTE_MAX 40
+
+static MYMEM_COLD int not_a_number(const char* what, const char* p, size_t n) {
+
+    return mymem_fail("\"%.*s%s\" is not %s",
+                      (int)(n < QUOTE_MAX ? n : QUOTE_MAX),
+                      p,
+                      n > QUOTE_MAX ? "..." : "",
+                      what);
+}
+
+static MYMEM_COLD int out_of_range(const char* what, const char* p, size_t n) {
+
+    return mymem_fail("\"%.*s%s\" is out of range for %s",
+                      (int)(n < QUOTE_MAX ? n : QUOTE_MAX),
+                      p,
+                      n > QUOTE_MAX ? "..." : "",
+                      what);
+}
+
+// The digits [p, p+n) as a value no larger than `max`: 1 if they are,
+// 0 if a byte is not a digit or there are none, -1 if the value is over max.
+static int parse_digits(const char* p, size_t n, uint64_t max, uint64_t* out) {
+
+    if (n == 0) {
+        return 0;
+    }
+    uint64_t v = 0;
+    int over = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned d = (unsigned)(uchar)p[i] - '0';
+        if (d > 9) {
+            return 0;
+        }
+        if (v > (max - d) / 10) {
+            over = 1; // keep scanning: "99999999999999999999x" is not a number
+        } else {
+            v = v * 10 + d;
+        }
+    }
+    if (over) {
+        return -1;
+    }
+    *out = v;
+    return 1;
+}
+
+static int to_i64(const char* p, size_t n, int64_t* out) {
+
+    static const char what[] = "a 64-bit integer";
+    const int neg = n != 0 && p[0] == '-';
+    const size_t skip = n != 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
+    const uint64_t max = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
+    uint64_t mag = 0;
+    const int r = parse_digits(p + skip, n - skip, max, &mag);
+    if (r == 0) {
+        return not_a_number(what, p, n);
+    }
+    if (r < 0) {
+        return out_of_range(what, p, n);
+    }
+    // -(mag - 1) - 1, not -(int64_t)mag: INT64_MIN's magnitude is not an
+    // int64_t.
+    *out = neg && mag != 0 ? -(int64_t)(mag - 1) - 1 : (int64_t)mag;
+    return 1;
+}
+
+static int to_u64(const char* p, size_t n, uint64_t* out) {
+
+    static const char what[] = "an unsigned 64-bit integer";
+    const size_t skip = n != 0 && p[0] == '+' ? 1 : 0;
+    uint64_t v = 0;
+    const int r = parse_digits(p + skip, n - skip, UINT64_MAX, &v);
+    if (r == 0) {
+        return not_a_number(what, p, n);
+    }
+    if (r < 0) {
+        return out_of_range(what, p, n);
+    }
+    *out = v;
+    return 1;
+}
+
+// strtod on `n` bytes at `p`, which must be NUL-terminated at p[n].
+static int to_double_terminated(const char* p, size_t n, const char* quote,
+                                double* out) {
+
+    static const char what[] = "a number";
+    // strtod skips leading white space, which the whole-string rule refuses.
+    if (n == 0 || is_space_ascii((uchar)p[0])) {
+        return not_a_number(what, quote, n);
+    }
+    char* end = NULL;
+    errno = 0;
+    const double v = strtod(p, &end);
+    if (end != p + n) {
+        return not_a_number(what, quote, n);
+    }
+    if (errno == ERANGE && (v == HUGE_VAL || v == -HUGE_VAL)) {
+        return out_of_range("a double", quote, n);
+    }
+    *out = v;
+    return 1;
+}
+
+// strtod needs a terminator, which a slice's bytes do not have: copy them,
+// to the stack when short (as numbers are), or to the heap when not.
+static int to_double(const char* p, size_t n, double* out) {
+
+    char local[128];
+    if (n < sizeof local) {
+        if (n != 0) {
+            memcpy(local, p, n);
+        }
+        local[n] = '\0';
+        return to_double_terminated(local, n, p, out);
+    }
+    char* heap = (char*)malloc(n + 1);
+    if (heap == NULL) {
+        return mymem_fail("cannot read a %lu-byte number: out of memory",
+                          (unsigned long)n);
+    }
+    memcpy(heap, p, n);
+    heap[n] = '\0';
+    const int ok = to_double_terminated(heap, n, p, out);
+    free(heap);
+    return ok;
+}
+
+int mystr_to_i64(const MyStr* s, int64_t* out) {
+
+    return to_i64(s->bytes, s->len, out);
+}
+
+int mystr_to_u64(const MyStr* s, uint64_t* out) {
+
+    return to_u64(s->bytes, s->len, out);
+}
+
+int mystr_to_double(const MyStr* s, double* out) {
+
+    // Already NUL-terminated: no copy. A NUL inside stops strtod short, which
+    // the end check then refuses.
+    return to_double_terminated(s->bytes, s->len, s->bytes, out);
+}
+
+int mystr_slice_to_i64(const MySlice* s, int64_t* out) {
+
+    return to_i64((const char*)s->data, s->len, out);
+}
+
+int mystr_slice_to_u64(const MySlice* s, uint64_t* out) {
+
+    return to_u64((const char*)s->data, s->len, out);
+}
+
+int mystr_slice_to_double(const MySlice* s, double* out) {
+
+    return to_double((const char*)s->data, s->len, out);
+}
