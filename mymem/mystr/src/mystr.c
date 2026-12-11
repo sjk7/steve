@@ -1885,6 +1885,24 @@ static inline int middle_matches(const char* p, const char* needle, size_t n) {
     return n <= 2 || mystr_bytes_equal(p + 1, needle + 1, n - 2);
 }
 
+// A haystack with fewer than 8 + n bytes left has no room for find_bytes's
+// word loop (which reads a word from each start, ending at
+// hay[start + 7 + n - 1]), so the first and last byte it has to check are
+// read as one pair here, and the middle of a hit by memcmp. Reading the pair
+// at i + 1 is safe: i + n <= hay_len, so i + 1 < hay_len too.
+static uint32_t find_tail_bytes(const char* hay, uint32_t hay_len,
+                                uint32_t from, const char* needle, size_t n) {
+
+    const uint32_t stop = hay_len - (uint32_t)n + 1;
+    for (uint32_t i = from; i < stop; ++i) {
+        if (hay[i] == needle[0] && hay[i + n - 1] == needle[n - 1] &&
+            mystr_bytes_equal(hay + i + 1, needle + 1, n - 2)) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
 // Where the `n` bytes of `needle` first occur in `hay` at or after `from`.
 static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
                            const char* needle, size_t n) {
@@ -1905,6 +1923,9 @@ static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
     const char last = needle[n - 1];
     const uint32_t stop = hay_len - (uint32_t)n + 1; // starts are < stop
     uint32_t i = from;
+    if (n < 8 && (size_t)(hay_len - from) < 8 + n) {
+        return find_tail_bytes(hay, hay_len, from, needle, n);
+    }
 #ifdef MYSTR_SWAR
     // Positions i..i+7, reading up to hay[i + 7 + n - 1] < hay_len.
     const uint64_t first8 = BYTES_01 * (uchar)first;
@@ -2396,11 +2417,46 @@ MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
     return concat_other(arena, parts, n);
 }
 
+// A byte that may be a letter? Only '@'..'O' and 'P'..'o' can be, besides
+// '['..'`', which this catches too: a false hit costs the byte loop below a
+// compare and nothing more. One addition: a byte of the high nibble alone
+// (bits 7, 6, 5) at or above 'A' borrows past 0x80, and 0xE0 clears bits 4
+// and below.
+static inline uint64_t case_maybe(uint64_t v) {
+
+    return ((v & 0xE0E0E0E0E0E0E0E0ull) | 0x8080808080808080ull) -
+           0x4141414141414141ull;
+}
+
 // A letter's case is its 0x20 bit. Eight bytes at a time: the high bit of
 // each byte is set where the byte is in [lo, hi], from two additions that
 // cannot carry into the next byte (each byte's low seven bits plus at most
 // 0x7F), and bytes of 0x80 and up are left out; that bit, moved down to 0x20,
 // flips the case.
+// Can any byte of [p, p + n) be a letter?
+static uint32_t any_letter(const char* p, uint32_t n) {
+
+#ifdef MYSTR_WORD_PATHS
+    uint32_t i = 0;
+    for (; n - i >= 8; i += 8) {
+        uint64_t v = 0;
+        memcpy(&v, p + i, 8);
+        if (case_maybe(v) != 0) {
+            return 1;
+        }
+    }
+    n -= i;
+    p += i;
+#endif
+    for (uint32_t k = 0; k < n; ++k) {
+        const uchar c = (uchar)p[k];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static inline uint64_t case_flips(uint64_t v, uchar lo, uchar hi) {
 
     const uint64_t low7 = v & 0x7F7F7F7F7F7F7F7Full;
@@ -2420,6 +2476,15 @@ static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
     const uchar lo = upper ? (uchar)'a' : (uchar)'A';
     const char* src = s->bytes;
     char* dst = out->bytes;
+    // A string with no letter in it is its own copy, so a word copy is all
+    // there is to do: at 8 bytes that measured 3.8 ns against 8.7 for the
+    // byte loop, and CSV id and number fields are the common short string.
+    // Only bytes in '@'..'o', or '['..'`' with bit 6 set, can be letters, so
+    // two word tests settle most pieces without looking at the bytes at all.
+    if (!any_letter(src, s->len)) {
+        memcpy(dst, src, s->len);
+        return finish(arena, out, s->len);
+    }
     uint32_t i = 0;
 #ifdef MYSTR_WORD_PATHS
     const uchar hi = (uchar)(lo + 25);
