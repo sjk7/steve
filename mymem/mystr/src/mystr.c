@@ -751,11 +751,6 @@ MyStr* mystr_from_float(MyArena* arena, double v) {
     return mystr_fmt(arena, "%f", v);
 }
 
-MySlice* mystr_slice(MyArena* arena, const MyStr* s) {
-
-    return mymem_slice_view(arena, s->bytes, s->len);
-}
-
 int mystr_cmp_qsort(const void* a, const void* b) {
 
     return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
@@ -2139,27 +2134,25 @@ static MYMEM_COLD MySlice* past_end(uint32_t start, uint32_t len) {
     return NULL;
 }
 
-// A view of bytes already known to be inside a string, so under the size
-// limit: pushed inline, as a string is, not through mymem_slice_view's call.
-static inline MySlice* view(MyArena* arena, const char* data, uint32_t len) {
+// A view of bytes inside a string: two words by value, nothing pushed. A
+// start past the end is the empty view at the end, not a failure.
+static inline MyStrView view(const char* data, uint32_t len) {
 
-    MySlice* v = (MySlice*)push(
-        arena, sizeof(MySlice), (uint32_t)MYMEM_ALIGNOF(MySlice));
-    if (v != NULL) {
-        v->data = (const uchar*)data;
-        v->len = len;
-    }
+    MyStrView v;
+    v.data = (const uchar*)data;
+    v.len = len;
     return v;
 }
 
-MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
-                   uint32_t len) {
+MyStrView mystr_slice(const MyStr* s) { return view(s->bytes, s->len); }
+
+MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len) {
 
     if (start > s->len) {
-        return past_end(start, s->len);
+        start = s->len;
     }
     const uint32_t room = s->len - start;
-    return view(arena, s->bytes + start, len < room ? len : room);
+    return view(s->bytes + start, len < room ? len : room);
 }
 
 MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
@@ -2205,33 +2198,33 @@ static void trim_range(const uchar* p, uint32_t* start, uint32_t* end, int left,
     }
 }
 
-static MySlice* trim_view(MyArena* arena, const char* data, uint32_t len,
-                          int left, int right) {
+static MyStrView trim_view(const char* data, uint32_t len, int left,
+                           int right) {
 
     uint32_t start = 0;
     uint32_t end = len;
     trim_range((const uchar*)data, &start, &end, left, right);
-    return view(arena, data + start, end - start);
+    return view(data + start, end - start);
 }
 
-MySlice* mystr_trim(MyArena* arena, const MyStr* s) {
+MyStrView mystr_trim(const MyStr* s) {
 
-    return trim_view(arena, s->bytes, s->len, 1, 1);
+    return trim_view(s->bytes, s->len, 1, 1);
 }
 
-MySlice* mystr_trim_left(MyArena* arena, const MyStr* s) {
+MyStrView mystr_trim_left(const MyStr* s) {
 
-    return trim_view(arena, s->bytes, s->len, 1, 0);
+    return trim_view(s->bytes, s->len, 1, 0);
 }
 
-MySlice* mystr_trim_right(MyArena* arena, const MyStr* s) {
+MyStrView mystr_trim_right(const MyStr* s) {
 
-    return trim_view(arena, s->bytes, s->len, 0, 1);
+    return trim_view(s->bytes, s->len, 0, 1);
 }
 
-MySlice* mystr_slice_trim(MyArena* arena, const MySlice* slice) {
+MyStrView mystr_slice_trim(const MySlice* slice) {
 
-    return trim_view(arena, (const char*)slice->data, slice->len, 1, 1);
+    return trim_view((const char*)slice->data, slice->len, 1, 1);
 }
 
 static MYMEM_COLD uint32_t empty_separator(void) {

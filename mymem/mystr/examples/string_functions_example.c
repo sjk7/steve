@@ -22,19 +22,15 @@ static int failures = 0;
         }                                                                      \
     } while (0)
 
-/* A slice is not NUL-terminated: print it with %.*s. */
-static void show(const char* what, const MySlice* v) {
+/* A view is not NUL-terminated: print it with %.*s. */
+static void show(const char* what, MyStrView v) {
 
-    printf("    %-22s \"%.*s\"\n",
-           what,
-           (int)mymem_slice_len(v),
-           (const char*)mymem_slice_data(v));
+    printf("    %-22s \"%.*s\"\n", what, (int)v.len, (const char*)v.data);
 }
 
-static int slice_is(const MySlice* v, const char* want) {
+static int view_is(MyStrView v, const char* want) {
 
-    return v != NULL && mymem_slice_len(v) == strlen(want) &&
-           memcmp(mymem_slice_data(v), want, strlen(want)) == 0;
+    return v.len == strlen(want) && memcmp(v.data, want, strlen(want)) == 0;
 }
 
 /* --- 1. Comparing ---------------------------------------------------------
@@ -116,27 +112,27 @@ static void pieces(MyArena* arena) {
 
     printf("  pieces\n");
     /* A view to the end (MYSTR_NPOS), and a copy that is a string. */
-    MySlice* ext = mystr_sub(arena, file, dot + 1, MYSTR_NPOS);
+    MyStrView ext = mystr_sub(file, dot + 1, MYSTR_NPOS);
     MyStr* stem = mystr_substr(arena, file, 0, dot);
     show("sub(dot+1, NPOS)", ext);
     printf("    %-22s \"%s\"\n", "substr(0, dot)", mystr_cstr(stem));
-    CHECK(slice_is(ext, "pdf"));
+    CHECK(view_is(ext, "pdf"));
     CHECK(mystr_eq_cstr(stem, "report.final"));
-    CHECK(mystr_sub(arena, file, 99, 1) == NULL); /* past the end */
+    CHECK(mystr_sub(file, 99, 1).len == 0); /* past the end is empty */
 
     /* A view kept as a string, or as the one interned copy. */
-    MyStr* kept = mystr_from_slice(arena, ext);
-    MyStr* interned = mystr_intern_slice(arena, ext);
+    MyStr* kept = mystr_new_exact(arena, (const char*)ext.data, ext.len);
+    MyStr* interned = mystr_intern_exact(arena, (const char*)ext.data, ext.len);
     CHECK(mystr_eq_cstr(kept, "pdf"));
     CHECK(interned == mystr_intern(arena, "pdf"));
 
     MyStr* line = mystr_new(arena, "   name = value \n");
-    show("trim", mystr_trim(arena, line));
-    show("trim_left", mystr_trim_left(arena, line));
-    show("trim_right", mystr_trim_right(arena, line));
-    CHECK(slice_is(mystr_trim(arena, line), "name = value"));
-    CHECK(slice_is(mystr_trim_left(arena, line), "name = value \n"));
-    CHECK(slice_is(mystr_trim_right(arena, line), "   name = value"));
+    show("trim", mystr_trim(line));
+    show("trim_left", mystr_trim_left(line));
+    show("trim_right", mystr_trim_right(line));
+    CHECK(view_is(mystr_trim(line), "name = value"));
+    CHECK(view_is(mystr_trim_left(line), "name = value \n"));
+    CHECK(view_is(mystr_trim_right(line), "   name = value"));
 
     /* split gives every field at once; slice_trim tidies one. */
     MyStr* csv = mystr_new(arena, "alice, 30 ,,London");
@@ -144,11 +140,11 @@ static void pieces(MyArena* arena) {
     MySlice** fields = mystr_split(arena, csv, ",", &n);
     printf("    split(\",\") gives %u fields\n", n);
     for (uint32_t i = 0; i < n; ++i) {
-        show("  field, trimmed", mystr_slice_trim(arena, fields[i]));
+        show("  field, trimmed", mystr_slice_trim(fields[i]));
     }
     CHECK(n == 4);
-    CHECK(slice_is(mystr_slice_trim(arena, fields[1]), "30"));
-    CHECK(slice_is(fields[2], ""));
+    CHECK(view_is(mystr_slice_trim(fields[1]), "30"));
+    CHECK(mymem_slice_len(fields[2]) == 0);
 
     /* split_next walks the same fields with no allocation at all. */
     uint32_t pos = 0;

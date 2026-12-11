@@ -797,8 +797,8 @@ static uint64_t trim_my(long n) {
     MyArena* a = reuse_arena(&kept, (size_t)n * 16);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const MySlice* v = mystr_trim(a, my_padded[i]);
-        sum += 1 + (v != NULL ? (uint64_t)mymem_slice_len(v) : 0);
+        const MyStrView v = mystr_trim(my_padded[i]);
+        sum += 1 + (uint64_t)v.len;
     }
     return sum;
 }
