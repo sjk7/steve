@@ -173,6 +173,7 @@ typedef struct MyStrHotFunctions {
     int (*cmp_lex)(const MyStr*, const MyStr*);
     int (*starts_with)(const MyStr*, const char*);
     int (*ends_with)(const MyStr*, const char*);
+    MyStrBuilder* (*builder_init)(MyStrBuilderStorage*, MyArena*);
 } MyStrHotFunctions;
 #endif
 
@@ -1281,8 +1282,64 @@ static int move_to_top(MyStrBuilder* b, size_t want, size_t need) {
 // caller wants to write (NULL for add_fmt and reserve): if even `need` bytes
 // cannot be had, the failure message is the one mymem_arena_write gives for
 // it, so a builder's add fails with the same words as an arena's write.
+// A builder in a MyStrBuilderStorage starts in place: its bytes go into the
+// storage, after the builder itself, and str stays NULL until they outgrow
+// it. Then spill moves them into the arena and the builder carries on as one
+// from begin. A short string is so made with no arena work until end, which
+// makes it in one mystr_new_exact.
+//
+// Why: building at the arena's top, as begin's builders do, means claiming
+// room at init and giving the unused part back at end, and a run of short
+// builders paid about 8 ns a string for that against 2.3 ns for the whole
+// mystr_new_exact of the same bytes. Three short pieces took 11 ns, where
+// rapidstring, which builds short strings inside its own struct, took 3.7.
+#define IN_PLACE_ROOM (sizeof(MyStrBuilderStorage) - sizeof(MyStrBuilder))
+
+static char* in_place_bytes(MyStrBuilder* b) {
+
+    return (char*)(void*)b + sizeof(MyStrBuilder);
+}
+
+// Moves an in-place builder's bytes into the arena, with room for at least
+// `need` more: the same header-then-room layout begin makes, at the top.
+static int spill(MyStrBuilder* b, size_t need) {
+
+    if ((uint64_t)need > MYSTR_MAX_LEN) {
+        (void)too_long(need);
+        return builder_fail(b);
+    }
+    const char* from = in_place_bytes(b);
+    const size_t have = (size_t)(b->cur - from);
+    size_t want = have > BUILDER_FIRST_ROOM ? have : BUILDER_FIRST_ROOM;
+    if (want < need) {
+        want = need;
+    }
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
+    uchar* p = (uchar*)mymem_arena_push(
+        b->arena, sizeof(MyStr) + have + want, 1, align);
+    if (p == NULL && want > need) {
+        want = need; // the first room did not fit; the request alone may
+        p = (uchar*)mymem_arena_push(
+            b->arena, sizeof(MyStr) + have + want, 1, align);
+    }
+    if (p == NULL) {
+        return builder_fail(b); // the push set the message
+    }
+    MyStr* str = (MyStr*)(void*)p;
+    if (have != 0) {
+        memcpy(str->bytes, from, have);
+    }
+    b->str = str;
+    b->cur = str->bytes + have;
+    b->end = b->cur + want;
+    return 1;
+}
+
 static int grow(MyStrBuilder* b, size_t need, const void* data) {
 
+    if (b->str == NULL) {
+        return spill(b, need); // in place, and outgrown
+    }
     // Double: the room so far is at least the bytes so far, so growth is
     // logarithmic and the slow path is rare.
     const size_t have = (size_t)(b->cur - b->str->bytes);
@@ -1366,43 +1423,26 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
     return b;
 }
 
-// The caller's storage must hold a builder. A negative array size fails the
-// compile if a member is ever added that does not fit.
+// The caller's storage must hold a builder and at least 64 bytes of string in
+// place. A negative array size fails the compile if a member is ever added
+// that does not leave that.
 typedef char MyStrBuilderStorageFits
-    [sizeof(MyStrBuilder) <= sizeof(MyStrBuilderStorage) &&
+    [sizeof(MyStrBuilder) + 64 <= sizeof(MyStrBuilderStorage) &&
              MYMEM_ALIGNOF(MyStrBuilder) <= MYMEM_ALIGNOF(MyStrBuilderStorage)
          ? 1
          : -1];
 
-MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage, MyArena* arena) {
+MYSTR_HOT MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage,
+                                           MyArena* arena) {
 
+    // In place: nothing is pushed until the bytes outgrow the storage (see
+    // in_place_bytes), so init is a few stores and cannot fail.
     MyStrBuilder* b = (MyStrBuilder*)(void*)storage;
-    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
-    const size_t want = sizeof(MyStr) + BUILDER_FIRST_ROOM;
-    const uint32_t at = arena->used_bytes;
-    uchar* p = NULL;
-    if ((at & (align - 1)) == 0 &&
-        want < (size_t)(arena->committed_bytes - at)) {
-        // Aligned and committed already: claim it directly, as new_exact
-        // does, without the general push's padding and commit work.
-        p = arena->data + at;
-#ifdef MYMEM_ASAN
-        ASAN_UNPOISON_MEMORY_REGION(p, want);
-#endif
-        arena->used_bytes = at + (uint32_t)want;
-    } else {
-        p = (uchar*)mymem_arena_push(arena, want, 1, align);
-    }
-    if (p == NULL) {
-        p = (uchar*)mymem_arena_push(arena, sizeof(MyStr), 1, align);
-        if (p == NULL) {
-            return NULL;
-        }
-    }
-    b->str = (MyStr*)(void*)p;
+    char* const room = in_place_bytes(b);
+    b->cur = room;
+    b->end = room + IN_PLACE_ROOM;
     b->arena = arena;
-    b->cur = b->str->bytes;
-    b->end = (char*)arena->data + arena->used_bytes;
+    b->str = NULL;
     b->failed = 0;
     return b;
 }
@@ -1578,6 +1618,16 @@ MyStr* mystr_builder_end(MyStrBuilder* b) {
         b->arena = NULL;
         return NULL;
     }
+    if (b->str == NULL) {
+        // Still in place: the whole string, made at once.
+        MyArena* const arena = b->arena;
+        const char* from = in_place_bytes(b);
+        const size_t len = (size_t)(b->cur - from);
+        b->arena = NULL; // finished
+        b->cur = NULL;
+        b->end = NULL;
+        return mystr_new_exact(arena, from, len);
+    }
     // Room for the NUL.
     if (b->cur == b->end && !grow(b, 1, NULL)) {
         b->arena = NULL;
@@ -1619,7 +1669,8 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_eq_cstr,
                                                mystr_cmp_lex,
                                                mystr_starts_with,
-                                               mystr_ends_with};
+                                               mystr_ends_with,
+                                               mystr_builder_init};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
