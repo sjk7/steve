@@ -69,10 +69,28 @@
 #define HAVE_STD_FORMAT 1
 #endif
 #endif
+// std::string_view and std::from_chars (C++17), for the view and parse rows.
+#if MYSTR_BENCH_CPLUSPLUS >= 201703L
+#include <charconv>
+#include <string_view>
+#define HAVE_STRING_VIEW 1
+// from_chars for floating point came later than for integers, and the
+// feature macro waits for all of to_chars too (libc++ 22 has double
+// from_chars but no __cpp_lib_to_chars), so name the libraries that have it:
+// libc++ 20, libstdc++ 11, MSVC 2019 16.4.
+#if (defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L) ||          \
+    (defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 200000) ||                 \
+    (defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 11) ||                   \
+    (defined(_MSC_VER) && _MSC_VER >= 1924)
+#define HAVE_FROM_CHARS_DOUBLE 1
+#endif
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
+#include <system_error>
 #include <unordered_set>
 #include <stdint.h>
 #include <string>
@@ -996,6 +1014,641 @@ uint64_t writefile_std(long n) {
     return sum;
 }
 
+// --- The string functions: search, compare, pieces, numbers ------------------
+//
+// One row per mystr function against the std::string (or std::string_view,
+// std::from_chars) code that does the same job. Each side reads the same
+// prebuilt input: g_pieces / g_mystrs ("k123:xxxx", the size of the
+// section), and the extra inputs below, built once per size before timing.
+// Needles are C strings on both sides, so both measure the strlen too.
+//
+// Rows that need std::string_view or std::from_chars (C++17) are left out
+// of a C++11 build, as the std::format row is below C++20.
+
+static MyArena* g_extra_arena = NULL;
+static std::vector<std::string> g_padded; // "  " + piece + " \n"
+static std::vector<const MyStr*> g_padded_mystrs;
+static std::vector<MySlice*> g_padded_slices; // each whole, for slice_trim
+static std::vector<std::string> g_csv; // the piece with every 4th byte a ','
+static std::vector<const MyStr*> g_csv_mystrs;
+static std::vector<std::string> g_ints; // number_for(i) as text
+static std::vector<const MyStr*> g_int_mystrs;
+static std::vector<MySlice*> g_int_slices;
+static std::vector<std::string> g_uints; // its magnitude: no sign
+static std::vector<const MyStr*> g_uint_mystrs;
+static std::vector<MySlice*> g_uint_slices;
+static std::vector<std::string> g_doubles; // number_for(i) / 1000, "%.3f"
+static std::vector<const MyStr*> g_double_mystrs;
+static std::vector<MySlice*> g_double_slices;
+
+void fill_extras(long n) {
+
+    if (g_extra_arena != NULL) {
+        mymem_arena_destroy(g_extra_arena);
+    }
+    g_extra_arena = start_arena((std::size_t)n *
+                                (2 * (std::size_t)g_piece_size + 400));
+    MyArena* a = g_extra_arena;
+    g_padded.clear();
+    g_padded_mystrs.clear();
+    g_padded_slices.clear();
+    g_csv.clear();
+    g_csv_mystrs.clear();
+    g_ints.clear();
+    g_int_mystrs.clear();
+    g_int_slices.clear();
+    g_uints.clear();
+    g_uint_mystrs.clear();
+    g_uint_slices.clear();
+    g_doubles.clear();
+    g_double_mystrs.clear();
+    g_double_slices.clear();
+    for (long i = 0; i < n; ++i) {
+        const std::string& piece = g_pieces[(std::size_t)i];
+        g_padded.push_back("  " + piece + " \n");
+        g_padded_mystrs.push_back(mystr_new(a, g_padded.back().c_str()));
+        std::string csv = piece;
+        for (std::size_t k = 3; k < csv.size(); k += 4) {
+            csv[k] = ',';
+        }
+        g_csv.push_back(csv);
+        g_csv_mystrs.push_back(mystr_new(a, csv.c_str()));
+        const long long v = number_for(i);
+        g_ints.push_back(std::to_string(v));
+        g_int_mystrs.push_back(mystr_new(a, g_ints.back().c_str()));
+        g_uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
+        g_uint_mystrs.push_back(mystr_new(a, g_uints.back().c_str()));
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.3f", (double)v / 1000.0);
+        g_doubles.push_back(buf);
+        g_double_mystrs.push_back(mystr_new(a, buf));
+    }
+    // After the loop, so the views lie together, as std's strings do in
+    // their vector: slice_trim reads them in order.
+    for (long i = 0; i < n; ++i) {
+        const std::size_t k = (std::size_t)i;
+        g_padded_slices.push_back(mystr_slice(a, g_padded_mystrs[k]));
+    }
+    for (long i = 0; i < n; ++i) {
+        const std::size_t k = (std::size_t)i;
+        g_int_slices.push_back(mystr_slice(a, g_int_mystrs[k]));
+    }
+    for (long i = 0; i < n; ++i) {
+        const std::size_t k = (std::size_t)i;
+        g_uint_slices.push_back(mystr_slice(a, g_uint_mystrs[k]));
+    }
+    for (long i = 0; i < n; ++i) {
+        const std::size_t k = (std::size_t)i;
+        g_double_slices.push_back(mystr_slice(a, g_double_mystrs[k]));
+    }
+}
+
+// What a search found, as a checksum that is never 0 (rule 3's never-0).
+inline uint64_t pos_sum(uint32_t at) {
+
+    return 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);
+}
+
+inline uint64_t std_pos_sum(std::size_t at) {
+
+    return 1 + (at == std::string::npos ? 0 : (uint64_t)at);
+}
+
+// A search row: the same loop on both sides, over every piece.
+#define SEARCH_ROW(name, mystr_expr, std_expr)                                 \
+    uint64_t name##_mystr(long n) {                                            \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const MyStr* s = g_mystrs[(std::size_t)i];                         \
+            sum += (mystr_expr);                                               \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(long n) {                                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const std::string& s = g_pieces[(std::size_t)i];                   \
+            sum += (std_expr);                                                 \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+// "xxy" is in no piece, so both sides scan the whole string; ':' and "k"
+// are in every one.
+SEARCH_ROW(find, pos_sum(mystr_find(s, "xxy")), std_pos_sum(s.find("xxy")))
+SEARCH_ROW(find_from, pos_sum(mystr_find_from(s, 2, "xxy")),
+           std_pos_sum(s.find("xxy", 2)))
+SEARCH_ROW(rfind, pos_sum(mystr_rfind(s, "k")), std_pos_sum(s.rfind("k")))
+SEARCH_ROW(find_char, pos_sum(mystr_find_char(s, ':')),
+           std_pos_sum(s.find(':')))
+SEARCH_ROW(rfind_char, pos_sum(mystr_rfind_char(s, ':')),
+           std_pos_sum(s.rfind(':')))
+SEARCH_ROW(find_any, pos_sum(mystr_find_any(s, ":;")),
+           std_pos_sum(s.find_first_of(":;")))
+#if defined(__cpp_lib_string_contains)
+SEARCH_ROW(contains, 1 + (uint64_t)mystr_contains(s, "xxy"),
+           1 + (uint64_t)s.contains("xxy"))
+#else
+SEARCH_ROW(contains, 1 + (uint64_t)mystr_contains(s, "xxy"),
+           1 + (uint64_t)(s.find("xxy") != std::string::npos))
+#endif
+#if defined(__cpp_lib_starts_ends_with)
+SEARCH_ROW(starts_with, 1 + (uint64_t)mystr_starts_with(s, "k1"),
+           1 + (uint64_t)s.starts_with("k1"))
+SEARCH_ROW(ends_with, 1 + (uint64_t)mystr_ends_with(s, "xx"),
+           1 + (uint64_t)s.ends_with("xx"))
+#else
+// Before C++20: the compare idiom starts_with/ends_with replaced.
+SEARCH_ROW(starts_with, 1 + (uint64_t)mystr_starts_with(s, "k1"),
+           1 + (uint64_t)(s.size() >= 2 && s.compare(0, 2, "k1") == 0))
+SEARCH_ROW(ends_with, 1 + (uint64_t)mystr_ends_with(s, "xx"),
+           1 + (uint64_t)(s.size() >= 2 &&
+                          s.compare(s.size() - 2, 2, "xx") == 0))
+#endif
+
+// std has no count: the find loop everyone writes.
+std::size_t std_count(const std::string& s, const char* needle) {
+
+    const std::size_t len = std::strlen(needle);
+    std::size_t count = 0;
+    for (std::size_t at = s.find(needle); at != std::string::npos;
+         at = s.find(needle, at + len)) {
+        ++count;
+    }
+    return count;
+}
+
+SEARCH_ROW(count, 1 + (uint64_t)mystr_count(s, "x"),
+           1 + (uint64_t)std_count(s, "x"))
+
+// --- Compares of neighbours, as the eq and cmp rows --------------------------
+
+inline unsigned char fold_ascii(unsigned char c) {
+
+    return c >= 'A' && c <= 'Z' ? (unsigned char)(c + 32) : c;
+}
+
+inline unsigned char upper_ascii(unsigned char c) {
+
+    return c >= 'a' && c <= 'z' ? (unsigned char)(c - 32) : c;
+}
+
+// The std side's case-insensitive byte tests: the same ASCII fold mystr uses.
+bool eq_folded(char x, char y) {
+
+    return fold_ascii((unsigned char)x) == fold_ascii((unsigned char)y);
+}
+
+bool lt_folded(char x, char y) {
+
+    return fold_ascii((unsigned char)x) < fold_ascii((unsigned char)y);
+}
+
+#define PAIR_ROW(name, mystr_expr, std_expr)                                   \
+    uint64_t name##_mystr(long n) {                                            \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 1; i < n; ++i) {                                         \
+            const MyStr* a = g_mystrs[(std::size_t)i - 1];                     \
+            const MyStr* b = g_mystrs[(std::size_t)i];                         \
+            const char* b_text = g_pieces[(std::size_t)i].c_str();             \
+            (void)b;                                                           \
+            (void)b_text;                                                      \
+            sum += 1 + (uint64_t)(mystr_expr);                                 \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(long n) {                                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 1; i < n; ++i) {                                         \
+            const std::string& a = g_pieces[(std::size_t)i - 1];               \
+            const std::string& b = g_pieces[(std::size_t)i];                   \
+            const char* b_text = b.c_str();                                    \
+            (void)b_text;                                                      \
+            sum += 1 + (uint64_t)(std_expr);                                   \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+PAIR_ROW(eq_cstr, mystr_eq_cstr(a, b_text), a == b_text)
+PAIR_ROW(cmp_lex, mystr_cmp_lex(a, b) < 0, a.compare(b) < 0)
+PAIR_ROW(eq_nocase, mystr_eq_nocase(a, b),
+         a.size() == b.size() &&
+             std::equal(a.begin(), a.end(), b.begin(), eq_folded))
+PAIR_ROW(cmp_nocase, mystr_cmp_nocase(a, b) < 0,
+         std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                      lt_folded))
+
+// --- Making strings: substr, join, case --------------------------------------
+
+uint64_t substr_mystr(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    const uint32_t len = (uint32_t)g_piece_size / 2;
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_substr(a, g_mystrs[(std::size_t)i], 2, len));
+    }
+    return sum;
+}
+
+uint64_t substr_std(long n) {
+
+    static std::vector<std::string> kept;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    const std::size_t len = (std::size_t)g_piece_size / 2;
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        kept.push_back(g_pieces[(std::size_t)i].substr(2, len));
+        sum += std_sum(kept.back());
+    }
+    return sum;
+}
+
+// Eight pieces to a result, ", " between: each side sizes the result once
+// (mystr_join measures, std reserves) and copies each piece once.
+static const long kJoinGroup = 8;
+
+uint64_t join_mystr(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
+    MyStr* const* parts = const_cast<MyStr* const*>(g_mystrs.data());
+    uint64_t sum = 0;
+    for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
+        sum += sum_of(mystr_join(a, parts + i, (std::size_t)kJoinGroup, ", "));
+    }
+    return sum;
+}
+
+uint64_t join_std(long n) {
+
+    static std::vector<std::string> kept;
+    kept.clear();
+    kept.reserve((std::size_t)(n / kJoinGroup + 1));
+    const char* sep = ", ";
+    uint64_t sum = 0;
+    for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
+        const std::size_t sep_len = std::strlen(sep);
+        std::size_t total = sep_len * (std::size_t)(kJoinGroup - 1);
+        for (long k = 0; k < kJoinGroup; ++k) {
+            total += g_pieces[(std::size_t)(i + k)].size();
+        }
+        std::string out;
+        out.reserve(total);
+        for (long k = 0; k < kJoinGroup; ++k) {
+            if (k != 0) {
+                out.append(sep, sep_len);
+            }
+            out += g_pieces[(std::size_t)(i + k)];
+        }
+        kept.push_back(std::move(out));
+        sum += std_sum(kept.back());
+    }
+    return sum;
+}
+
+#define CASE_ROW(name, mystr_fn, map)                                          \
+    uint64_t name##_mystr(long n) {                                            \
+                                                                               \
+        static MyArena* kept = NULL;                                           \
+        MyArena* a = reuse_arena(&kept, bytes_for(n));                         \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            sum += sum_of(mystr_fn(a, g_mystrs[(std::size_t)i]));              \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(long n) {                                              \
+                                                                               \
+        static std::vector<std::string> kept;                                  \
+        kept.clear();                                                          \
+        kept.reserve((std::size_t)n);                                          \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            std::string r = g_pieces[(std::size_t)i];                          \
+            std::transform(r.begin(), r.end(), r.begin(), map());              \
+            kept.push_back(std::move(r));                                      \
+            sum += std_sum(kept.back());                                       \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+// Function objects, not function pointers, so std::transform inlines them.
+struct UpperChar {
+    char operator()(char c) const {
+
+        return (char)upper_ascii((unsigned char)c);
+    }
+};
+
+struct LowerChar {
+    char operator()(char c) const { return (char)fold_ascii((unsigned char)c); }
+};
+
+CASE_ROW(to_upper, mystr_to_upper, UpperChar)
+CASE_ROW(to_lower, mystr_to_lower, LowerChar)
+
+// --- Reading numbers ---------------------------------------------------------
+//
+// std::stoll and friends are what most code calls; std::from_chars (C++17)
+// is the fast one, with no locale, no exceptions and no allocation, and the
+// fair match for the slice forms, which read bytes with no terminator.
+
+#define PARSE_ROW(name, T, mystr_call, std_call)                               \
+    uint64_t name##_mystr(long n) {                                            \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            T v = 0;                                                           \
+            const int ok = (mystr_call);                                       \
+            sum += 1 + (uint64_t)ok + (uint64_t)(v != 0);                      \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(long n) {                                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            T v = 0;                                                           \
+            const int ok = (std_call);                                         \
+            sum += 1 + (uint64_t)ok + (uint64_t)(v != 0);                      \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+PARSE_ROW(to_i64_stoll, int64_t, mystr_to_i64(g_int_mystrs[(std::size_t)i], &v),
+          (v = std::stoll(g_ints[(std::size_t)i]), 1))
+PARSE_ROW(to_u64_stoull, uint64_t,
+          mystr_to_u64(g_uint_mystrs[(std::size_t)i], &v),
+          (v = std::stoull(g_uints[(std::size_t)i]), 1))
+PARSE_ROW(to_double_stod, double,
+          mystr_to_double(g_double_mystrs[(std::size_t)i], &v),
+          (v = std::stod(g_doubles[(std::size_t)i]), 1))
+
+#ifdef HAVE_STRING_VIEW
+// from_chars with the whole-string rule mystr applies: it must use every byte.
+template <typename T> int std_parse(const std::string& s, T* v) {
+
+    const char* end = s.data() + s.size();
+    const std::from_chars_result r = std::from_chars(s.data(), end, *v);
+    return r.ec == std::errc() && r.ptr == end;
+}
+
+PARSE_ROW(to_i64_from_chars, int64_t,
+          mystr_to_i64(g_int_mystrs[(std::size_t)i], &v),
+          std_parse(g_ints[(std::size_t)i], &v))
+PARSE_ROW(to_u64_from_chars, uint64_t,
+          mystr_to_u64(g_uint_mystrs[(std::size_t)i], &v),
+          std_parse(g_uints[(std::size_t)i], &v))
+PARSE_ROW(slice_to_i64, int64_t,
+          mystr_slice_to_i64(g_int_slices[(std::size_t)i], &v),
+          std_parse(g_ints[(std::size_t)i], &v))
+PARSE_ROW(slice_to_u64, uint64_t,
+          mystr_slice_to_u64(g_uint_slices[(std::size_t)i], &v),
+          std_parse(g_uints[(std::size_t)i], &v))
+#ifdef HAVE_FROM_CHARS_DOUBLE
+PARSE_ROW(to_double_from_chars, double,
+          mystr_to_double(g_double_mystrs[(std::size_t)i], &v),
+          std_parse(g_doubles[(std::size_t)i], &v))
+PARSE_ROW(slice_to_double, double,
+          mystr_slice_to_double(g_double_slices[(std::size_t)i], &v),
+          std_parse(g_doubles[(std::size_t)i], &v))
+#endif
+
+// --- Views: sub, trim, split, against std::string_view -----------------------
+//
+// A MySlice and a string_view are both a pointer and a length into bytes
+// someone else owns. Both sides keep every view: mystr's in its arena (16
+// bytes each), std's in a vector (rule 1).
+
+inline uint64_t slice_sum(const MySlice* v) {
+
+    return v == NULL ? 1 : 1 + (uint64_t)mymem_slice_len(v);
+}
+
+inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
+
+#define VIEW_ROW(name, mystrs, strs, mystr_expr, std_expr)                     \
+    uint64_t name##_mystr(long n) {                                            \
+                                                                               \
+        static MyArena* kept = NULL;                                           \
+        MyArena* a = reuse_arena(&kept, (std::size_t)n * 16);                  \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const MyStr* s = mystrs[(std::size_t)i];                           \
+            sum += slice_sum(mystr_expr);                                      \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(long n) {                                              \
+                                                                               \
+        static std::vector<std::string_view> kept;                             \
+        kept.clear();                                                          \
+        kept.reserve((std::size_t)n);                                          \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const std::string_view s = strs[(std::size_t)i];                   \
+            kept.push_back(std_expr);                                          \
+            sum += view_sum(kept.back());                                      \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+static const char kSpace[] = " \t\n\v\f\r";
+
+std::string_view std_trim(std::string_view v, bool left, bool right) {
+
+    if (left) {
+        const std::size_t b = v.find_first_not_of(kSpace);
+        v.remove_prefix(b == std::string_view::npos ? v.size() : b);
+    }
+    if (right) {
+        const std::size_t e = v.find_last_not_of(kSpace);
+        v.remove_suffix(e == std::string_view::npos ? v.size()
+                                                    : v.size() - e - 1);
+    }
+    return v;
+}
+
+VIEW_ROW(sub, g_mystrs, g_pieces,
+         mystr_sub(a, s, 2, (uint32_t)g_piece_size / 2),
+         s.substr(2, (std::size_t)g_piece_size / 2))
+VIEW_ROW(trim, g_padded_mystrs, g_padded, mystr_trim(a, s),
+         std_trim(s, true, true))
+VIEW_ROW(trim_left, g_padded_mystrs, g_padded, mystr_trim_left(a, s),
+         std_trim(s, true, false))
+VIEW_ROW(trim_right, g_padded_mystrs, g_padded, mystr_trim_right(a, s),
+         std_trim(s, false, true))
+
+// slice_trim starts from a view: the whole padded string as one, made before
+// the clock (in fill_extras) on both sides.
+uint64_t slice_trim_mystr(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, (std::size_t)n * 16);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += slice_sum(mystr_slice_trim(a, g_padded_slices[(std::size_t)i]));
+    }
+    return sum;
+}
+
+uint64_t slice_trim_std(long n) {
+
+    static std::vector<std::string_view> kept;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        kept.push_back(
+            std_trim(std::string_view(g_padded[(std::size_t)i]), true, true));
+        sum += view_sum(kept.back());
+    }
+    return sum;
+}
+
+// A slice back to a string, and to the interned string, against the
+// std::string made from a string_view (kept, and put in a hash set).
+uint64_t from_slice_mystr(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_from_slice(a, g_int_slices[(std::size_t)i]));
+    }
+    return sum;
+}
+
+uint64_t from_slice_std(long n) {
+
+    static std::vector<std::string> kept;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        kept.emplace_back(std::string_view(g_ints[(std::size_t)i]));
+        sum += std_sum(kept.back());
+    }
+    return sum;
+}
+
+uint64_t intern_slice_mystr(long n) {
+
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_intern_slice(a, g_int_slices[(std::size_t)i]));
+    }
+    return sum;
+}
+
+uint64_t intern_slice_std(long n) {
+
+    static std::unordered_set<std::string> seen;
+    seen.clear();
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += std_sum(
+            *seen.emplace(std::string_view(g_ints[(std::size_t)i])).first);
+    }
+    return sum;
+}
+
+// Split each CSV piece at "," into views, all kept.
+uint64_t split_mystr(long n) {
+
+    // Each piece is a 16-byte view and an 8-byte pointer; a CSV piece has a
+    // ',' every 4 bytes.
+    static MyArena* kept = NULL;
+    MyArena* a = reuse_arena(
+        &kept,
+        (std::size_t)n * (((std::size_t)g_piece_size / 4 + 2) * 24 + 64));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t count = 0;
+        MySlice** parts = mystr_split(
+            a, g_csv_mystrs[(std::size_t)i], ",", &count);
+        if (parts == NULL) {
+            return 0; // out of room: the harness reports the row
+        }
+        sum += 1 + (uint64_t)count + 1;
+    }
+    return sum;
+}
+
+uint64_t split_std(long n) {
+
+    static std::vector<std::string_view> kept;
+    kept.clear();
+    const char* sep = ",";
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string_view s = g_csv[(std::size_t)i];
+        const std::size_t sep_len = std::strlen(sep);
+        std::size_t count = 0;
+        std::size_t pos = 0;
+        for (;;) {
+            const std::size_t at = s.find(sep, pos, sep_len);
+            ++count;
+            if (at == std::string_view::npos) {
+                kept.push_back(s.substr(pos));
+                break;
+            }
+            kept.push_back(s.substr(pos, at - pos));
+            pos = at + sep_len;
+        }
+        sum += 1 + (uint64_t)count + 1;
+    }
+    return sum;
+}
+
+// The same pieces with nothing kept: split_next against the find loop.
+uint64_t split_next_mystr(long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t pos = 0;
+        uint32_t start = 0;
+        uint32_t len = 0;
+        while (mystr_split_next(
+            g_csv_mystrs[(std::size_t)i], ",", &pos, &start, &len)) {
+            sum += 1 + (uint64_t)len;
+        }
+    }
+    return sum;
+}
+
+uint64_t split_next_std(long n) {
+
+    const char* sep = ",";
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string_view s = g_csv[(std::size_t)i];
+        const std::size_t sep_len = std::strlen(sep);
+        std::size_t pos = 0;
+        for (;;) {
+            const std::size_t at = s.find(sep, pos, sep_len);
+            const std::size_t end = at == std::string_view::npos ? s.size()
+                                                                 : at;
+            sum += 1 + (uint64_t)(end - pos);
+            if (at == std::string_view::npos) {
+                break;
+            }
+            pos = at + sep_len;
+        }
+    }
+    return sum;
+}
+#endif // HAVE_STRING_VIEW
+
 // --- The table
 // ----------------------------------------------------------------
 
@@ -1012,7 +1665,7 @@ struct Row {
 
 int run_checks() {
 
-    MyArena* a = mymem_arena_create(1 << 16);
+    MyArena* a = mymem_arena_create(1 << 22);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
         return 2;
@@ -1073,6 +1726,115 @@ int run_checks() {
             ++fails;
             break;
         }
+    }
+    // The string functions: each against the std code its row times.
+    {
+        const long saved_size = g_piece_size;
+        const long sizes[] = {8, 64};
+        for (long sz : sizes) {
+            g_piece_size = sz;
+            fill_pieces(300);
+            fill_mystrs(300);
+            fill_extras(300);
+            int bad = 0;
+            for (std::size_t i = 0; i < 300; ++i) {
+                const MyStr* s = g_mystrs[i];
+                const std::string& t = g_pieces[i];
+                const char* needles[] = {"xxy", "k", ":", "x", "xx", ""};
+                for (const char* nd : needles) {
+                    const std::size_t f = t.find(nd);
+                    const std::size_t r = t.rfind(nd);
+                    bad += mystr_find(s, nd) !=
+                           (f == std::string::npos ? MYSTR_NPOS : (uint32_t)f);
+                    bad += mystr_rfind(s, nd) !=
+                           (r == std::string::npos ? MYSTR_NPOS : (uint32_t)r);
+                    bad += mystr_contains(s, nd) != (f != std::string::npos);
+                    bad += *nd != '\0' &&
+                           mystr_count(s, nd) != (uint32_t)std_count(t, nd);
+                    bad += mystr_starts_with(s, nd) != (t.rfind(nd, 0) == 0);
+                }
+                bad += mystr_find_any(s, ":;") !=
+                       (uint32_t)t.find_first_of(":;");
+                bad += mystr_rfind_char(s, ':') != (uint32_t)t.rfind(':');
+                if (i > 0) {
+                    const MyStr* p = g_mystrs[i - 1];
+                    const std::string& u = g_pieces[i - 1];
+                    bad += (mystr_cmp_lex(p, s) < 0) != (u.compare(t) < 0);
+                    bad += mystr_eq_cstr(p, t.c_str()) != (u == t);
+                }
+                const MyStr* up = mystr_to_upper(a, s);
+                std::string want = t;
+                for (char& c : want) {
+                    c = (char)upper_ascii((unsigned char)c);
+                }
+                bad += up == NULL || want != mystr_cstr(up);
+                bad += !mystr_eq_nocase(up, s);
+                bad += mystr_cmp_nocase(up, s) != 0;
+                int64_t iv = 0;
+                uint64_t uv = 0;
+                double dv = 0;
+                bad += !mystr_to_i64(g_int_mystrs[i], &iv) ||
+                       iv != std::stoll(g_ints[i]);
+                bad += !mystr_to_u64(g_uint_mystrs[i], &uv) ||
+                       uv != std::stoull(g_uints[i]);
+                bad += !mystr_to_double(g_double_mystrs[i], &dv) ||
+                       dv != std::stod(g_doubles[i]);
+                bad += !mystr_slice_to_double(g_double_slices[i], &dv) ||
+                       dv != std::stod(g_doubles[i]);
+#ifdef HAVE_STRING_VIEW
+                const MySlice* tr = mystr_trim(a, g_padded_mystrs[i]);
+                const std::string_view tv = std_trim(g_padded[i], true, true);
+                bad += tr == NULL ||
+                       std::string_view((const char*)mymem_slice_data(tr),
+                                        mymem_slice_len(tr)) != tv;
+                uint32_t count = 0;
+                MySlice** parts = mystr_split(a, g_csv_mystrs[i], ",", &count);
+                std::vector<std::string_view> want_parts;
+                {
+                    const std::string_view cs = g_csv[i];
+                    std::size_t pos = 0;
+                    for (;;) {
+                        const std::size_t at = cs.find(',', pos);
+                        want_parts.push_back(
+                            cs.substr(pos,
+                                      at == std::string_view::npos
+                                          ? std::string_view::npos
+                                          : at - pos));
+                        if (at == std::string_view::npos) {
+                            break;
+                        }
+                        pos = at + 1;
+                    }
+                }
+                bad += parts == NULL || count != want_parts.size();
+                for (uint32_t k = 0;
+                     parts != NULL && k < count && k < want_parts.size();
+                     ++k) {
+                    bad += std::string_view(
+                               (const char*)mymem_slice_data(parts[k]),
+                               mymem_slice_len(parts[k])) != want_parts[k];
+                }
+#endif
+            }
+            // join, against the std loop.
+            const MyStr* j = mystr_join(
+                a, const_cast<MyStr* const*>(g_mystrs.data()), 8, ", ");
+            std::string jw;
+            for (std::size_t k = 0; k < 8; ++k) {
+                jw += (k != 0 ? ", " : "") + g_pieces[k];
+            }
+            bad += j == NULL || jw != mystr_cstr(j);
+            if (bad != 0) {
+                std::fprintf(stderr,
+                             "  string functions disagree with std (%d, "
+                             "%ld-byte pieces)\n",
+                             bad,
+                             sz);
+                ++fails;
+            }
+            mymem_arena_clear(a);
+        }
+        g_piece_size = saved_size;
     }
     mymem_arena_clear(a);
     mymem_arena_destroy(a);
@@ -1158,6 +1920,67 @@ int main(int argc, char** argv) {
          0},
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
+        {"find vs find", find_mystr, find_std, 0},
+        {"find_from vs find(pos)", find_from_mystr, find_from_std, 0},
+        {"rfind vs rfind", rfind_mystr, rfind_std, 0},
+        {"find_char vs find(char)", find_char_mystr, find_char_std, 0},
+        {"rfind_char vs rfind(char)", rfind_char_mystr, rfind_char_std, 0},
+        {"find_any vs find_first_of", find_any_mystr, find_any_std, 0},
+        {"contains vs contains", contains_mystr, contains_std, 0},
+        {"starts_with vs starts_with", starts_with_mystr, starts_with_std, 0},
+        {"ends_with vs ends_with", ends_with_mystr, ends_with_std, 0},
+        {"count vs find loop", count_mystr, count_std, 0},
+        {"eq_cstr vs == const char*", eq_cstr_mystr, eq_cstr_std, 0},
+        {"cmp_lex vs compare", cmp_lex_mystr, cmp_lex_std, 0},
+        {"eq_nocase vs std::equal", eq_nocase_mystr, eq_nocase_std, 0},
+        {"cmp_nocase vs lexicographical_compare",
+         cmp_nocase_mystr,
+         cmp_nocase_std,
+         0},
+        {"substr vs substr", substr_mystr, substr_std, 0},
+        {"join vs reserve+append", join_mystr, join_std, 0},
+        {"to_upper vs std::transform", to_upper_mystr, to_upper_std, 0},
+        {"to_lower vs std::transform", to_lower_mystr, to_lower_std, 0},
+        {"to_i64 vs stoll", to_i64_stoll_mystr, to_i64_stoll_std, 0},
+        {"to_u64 vs stoull", to_u64_stoull_mystr, to_u64_stoull_std, 0},
+        {"to_double vs stod", to_double_stod_mystr, to_double_stod_std, 0},
+#ifdef HAVE_STRING_VIEW
+        {"to_i64 vs from_chars",
+         to_i64_from_chars_mystr,
+         to_i64_from_chars_std,
+         0},
+        {"to_u64 vs from_chars",
+         to_u64_from_chars_mystr,
+         to_u64_from_chars_std,
+         0},
+        {"slice_to_i64 vs from_chars", slice_to_i64_mystr, slice_to_i64_std, 0},
+        {"slice_to_u64 vs from_chars", slice_to_u64_mystr, slice_to_u64_std, 0},
+#ifdef HAVE_FROM_CHARS_DOUBLE
+        {"to_double vs from_chars",
+         to_double_from_chars_mystr,
+         to_double_from_chars_std,
+         0},
+        {"slice_to_double vs from_chars",
+         slice_to_double_mystr,
+         slice_to_double_std,
+         0},
+#endif
+        {"sub vs string_view::substr", sub_mystr, sub_std, 0},
+        {"trim vs string_view trim", trim_mystr, trim_std, 0},
+        {"trim_left vs string_view trim", trim_left_mystr, trim_left_std, 0},
+        {"trim_right vs string_view trim", trim_right_mystr, trim_right_std, 0},
+        {"slice_trim vs string_view trim", slice_trim_mystr, slice_trim_std, 0},
+        {"from_slice vs string(string_view)",
+         from_slice_mystr,
+         from_slice_std,
+         0},
+        {"intern_slice vs unordered_set",
+         intern_slice_mystr,
+         intern_slice_std,
+         0},
+        {"split vs string_view split", split_mystr, split_std, 0},
+        {"split_next vs find loop", split_next_mystr, split_next_std, 0},
+#endif
     };
     const std::size_t nrow = sizeof rows / sizeof rows[0];
     const int tries = 5;
@@ -1182,6 +2005,7 @@ int main(int argc, char** argv) {
         g_piece_size = sizes[sz].bytes;
         fill_pieces(reps);
         fill_mystrs(reps);
+        fill_extras(reps);
         std::printf("\n--- pieces of %ld bytes (%s) ---\n",
                     sizes[sz].bytes,
                     sizes[sz].label);

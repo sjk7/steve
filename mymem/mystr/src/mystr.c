@@ -2,6 +2,7 @@
 #include "mystr_private.h"
 #include "mymem_private.h"
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -168,6 +169,8 @@ typedef struct MyStrHotFunctions {
     int (*add_cstr)(MyStrBuilder*, const char*);
     int (*add_str)(MyStrBuilder*, const MyStr*);
     int (*add_char)(MyStrBuilder*, char);
+    int (*eq_cstr)(const MyStr*, const char*);
+    int (*cmp_lex)(const MyStr*, const MyStr*);
 } MyStrHotFunctions;
 #endif
 
@@ -1610,7 +1613,9 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_builder_add,
                                                mystr_builder_add_cstr,
                                                mystr_builder_add_str,
-                                               mystr_builder_add_char};
+                                               mystr_builder_add_char,
+                                               mystr_eq_cstr,
+                                               mystr_cmp_lex};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -1621,18 +1626,13 @@ static inline uchar fold_ascii(uchar c) {
     return (uchar)(c - 'A') < 26u ? (uchar)(c + ('a' - 'A')) : c;
 }
 
-static inline uchar upper_ascii(uchar c) {
-
-    return (uchar)(c - 'a') < 26u ? (uchar)(c - ('a' - 'A')) : c;
-}
-
-int mystr_eq_cstr(const MyStr* s, const char* t) {
+MYSTR_HOT int mystr_eq_cstr(const MyStr* s, const char* t) {
 
     const size_t n = strlen(t);
     return n == s->len && mystr_bytes_equal(s->bytes, t, n);
 }
 
-int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
+MYSTR_HOT int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
 
     if (a == b) {
         return 0;
@@ -1679,10 +1679,126 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b) {
 }
 
 // --- Searching ---------------------------------------------------------------
+//
+// Eight bytes at a time where the compiler makes single loads (see
+// MYSTR_WORD_PATHS) on a little-endian machine with a bit scan: each step
+// tests eight positions at once, for a byte or for a needle's first and last
+// bytes together, so a byte that starts many false candidates (the 'x' of
+// "xxy" in "xxxxxxxx") costs nothing extra. Elsewhere a byte loop, and
+// memchr for long runs.
+#if defined(MYSTR_WORD_PATHS) && defined(MYSTR_LITTLE_ENDIAN) &&               \
+    (defined(__GNUC__) || defined(__clang__) || defined(_M_X64) ||             \
+     defined(_M_ARM64))
+#define MYSTR_SWAR 1
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#pragma intrinsic(_BitScanForward64, _BitScanReverse64)
+static inline unsigned low_bit(uint64_t m) {
+
+    unsigned long i = 0;
+    _BitScanForward64(&i, m);
+    return (unsigned)i;
+}
+
+static inline unsigned high_bit(uint64_t m) {
+
+    unsigned long i = 0;
+    _BitScanReverse64(&i, m);
+    return (unsigned)i;
+}
+#else
+static inline unsigned low_bit(uint64_t m) {
+
+    return (unsigned)__builtin_ctzll(m);
+}
+
+static inline unsigned high_bit(uint64_t m) {
+
+    return 63u - (unsigned)__builtin_clzll(m);
+}
+#endif
+
+#define BYTES_01 0x0101010101010101ull
+#define BYTES_7F 0x7F7F7F7F7F7F7F7Full
+
+// The high bit of each byte of `v` that is zero, and of no other: exact, with
+// none of the false positives the shorter (v - 0x01..) & ~v & 0x80.. trick
+// gives above a real zero, so the highest bit can be trusted too.
+static inline uint64_t zero_bytes(uint64_t v) {
+
+    return ~(((v & BYTES_7F) + BYTES_7F) | v | BYTES_7F);
+}
+
+// Bit i*8+7 set for each of the eight bytes at `p` that equals the byte
+// whose copies fill `c8`.
+static inline uint64_t byte_matches(const char* p, uint64_t c8) {
+
+    return zero_bytes(mystr_read64((const uchar*)p) ^ c8);
+}
+#endif
+
+// The first `c` in [from, len) of `p`, or MYSTR_NPOS.
+static inline uint32_t find_byte(const char* p, uint32_t len, uint32_t from,
+                                 char c) {
+
+    uint32_t i = from;
+    if (len - i >= 64) {
+        const char* at = (const char*)memchr(p + i, c, len - i);
+        return at != NULL ? (uint32_t)(at - p) : MYSTR_NPOS;
+    }
+#ifdef MYSTR_SWAR
+    const uint64_t c8 = BYTES_01 * (uchar)c;
+    for (; len - i >= 8; i += 8) {
+        const uint64_t m = byte_matches(p + i, c8);
+        if (m != 0) {
+            return i + (low_bit(m) >> 3);
+        }
+    }
+    if (i < len && len >= 8) {
+        // The last 1 to 7 bytes: the word that ends the string, without the
+        // bytes before i that it overlaps.
+        const unsigned skip = 8u - (len - i);
+        const uint64_t m = byte_matches(p + len - 8, c8) >> (skip * 8u);
+        return m != 0 ? i + (low_bit(m) >> 3) : MYSTR_NPOS;
+    }
+#endif
+    for (; i < len; ++i) {
+        if (p[i] == c) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+// The last `c` in [0, len) of `p`, or MYSTR_NPOS.
+static inline uint32_t rfind_byte(const char* p, uint32_t len, char c) {
+
+    uint32_t i = len;
+#ifdef MYSTR_SWAR
+    const uint64_t c8 = BYTES_01 * (uchar)c;
+    for (; i >= 8; i -= 8) {
+        const uint64_t m = byte_matches(p + i - 8, c8);
+        if (m != 0) {
+            return i - 8 + (high_bit(m) >> 3);
+        }
+    }
+#endif
+    while (i-- > 0) {
+        if (p[i] == c) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+// Do the needle's middle bytes (all but its first and last, which the caller
+// has matched) agree at `p`?
+static inline int middle_matches(const char* p, const char* needle, size_t n) {
+
+    return n <= 2 || mystr_bytes_equal(p + 1, needle + 1, n - 2);
+}
 
 // Where the `n` bytes of `needle` first occur in `hay` at or after `from`.
-// memchr finds each candidate first byte with a vectorised scan; only those
-// are compared in full.
 static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
                            const char* needle, size_t n) {
 
@@ -1695,18 +1811,52 @@ static uint32_t find_bytes(const char* hay, uint32_t hay_len, uint32_t from,
     if (n > (size_t)(hay_len - from)) {
         return MYSTR_NPOS;
     }
+    if (n == 1) {
+        return find_byte(hay, hay_len, from, needle[0]);
+    }
     const char first = needle[0];
-    const char* p = hay + from;
-    const char* const last = hay + (hay_len - n); // the last possible start
-    while (p <= last) {
-        p = (const char*)memchr(p, first, (size_t)(last - p) + 1);
-        if (p == NULL) {
-            return MYSTR_NPOS;
+    const char last = needle[n - 1];
+    const uint32_t stop = hay_len - (uint32_t)n + 1; // starts are < stop
+    uint32_t i = from;
+#ifdef MYSTR_SWAR
+    // Positions i..i+7, reading up to hay[i + 7 + n - 1] < hay_len.
+    const uint64_t first8 = BYTES_01 * (uchar)first;
+    const uint64_t last8 = BYTES_01 * (uchar)last;
+    for (; stop - i >= 8; i += 8) {
+        uint64_t m = byte_matches(hay + i, first8) &
+                     byte_matches(hay + i + n - 1, last8);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            if (middle_matches(hay + at, needle, n)) {
+                return at;
+            }
+            m &= m - 1;
         }
-        if (n == 1 || memcmp(p + 1, needle + 1, n - 1) == 0) {
-            return (uint32_t)(p - hay);
+    }
+    if (i < stop && hay_len - i >= 8) {
+        // The last 1 to 7 starts, r of them, in one step: their first bytes
+        // are the low r bytes of the word at i, and their last bytes the
+        // high r bytes of the word that ends the string.
+        const unsigned r = stop - i;
+        uint64_t m = byte_matches(hay + i, first8) &
+                     (byte_matches(hay + hay_len - 8, last8) >>
+                      (8u * (8u - r))) &
+                     (((uint64_t)1 << (8u * r)) - 1u);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            if (middle_matches(hay + at, needle, n)) {
+                return at;
+            }
+            m &= m - 1;
         }
-        ++p;
+        return MYSTR_NPOS;
+    }
+#endif
+    for (; i < stop; ++i) {
+        if (hay[i] == first && hay[i + n - 1] == last &&
+            middle_matches(hay + i, needle, n)) {
+            return i;
+        }
     }
     return MYSTR_NPOS;
 }
@@ -1730,12 +1880,33 @@ uint32_t mystr_rfind(const MyStr* s, const char* needle) {
     if (n == 0) {
         return s->len;
     }
+    if (n == 1) {
+        return rfind_byte(s->bytes, s->len, needle[0]);
+    }
+    const char* hay = s->bytes;
     const char first = needle[0];
-    size_t i = s->len - n + 1;
+    const char last = needle[n - 1];
+    uint32_t i = s->len - (uint32_t)n + 1; // starts are < i, searched down
+#ifdef MYSTR_SWAR
+    const uint64_t first8 = BYTES_01 * (uchar)first;
+    const uint64_t last8 = BYTES_01 * (uchar)last;
+    for (; i >= 8; i -= 8) {
+        uint64_t m = byte_matches(hay + i - 8, first8) &
+                     byte_matches(hay + i - 8 + n - 1, last8);
+        while (m != 0) {
+            const unsigned bit = high_bit(m);
+            const uint32_t at = i - 8 + (bit >> 3);
+            if (middle_matches(hay + at, needle, n)) {
+                return at;
+            }
+            m &= ~((uint64_t)1 << bit);
+        }
+    }
+#endif
     while (i-- > 0) {
-        if (s->bytes[i] == first &&
-            (n == 1 || memcmp(s->bytes + i + 1, needle + 1, n - 1) == 0)) {
-            return (uint32_t)i;
+        if (hay[i] == first && hay[i + n - 1] == last &&
+            middle_matches(hay + i, needle, n)) {
+            return i;
         }
     }
     return MYSTR_NPOS;
@@ -1743,19 +1914,12 @@ uint32_t mystr_rfind(const MyStr* s, const char* needle) {
 
 uint32_t mystr_find_char(const MyStr* s, char c) {
 
-    const char* p = (const char*)memchr(s->bytes, c, s->len);
-    return p != NULL ? (uint32_t)(p - s->bytes) : MYSTR_NPOS;
+    return find_byte(s->bytes, s->len, 0, c);
 }
 
 uint32_t mystr_rfind_char(const MyStr* s, char c) {
 
-    uint32_t i = s->len;
-    while (i-- > 0) {
-        if (s->bytes[i] == c) {
-            return i;
-        }
-    }
-    return MYSTR_NPOS;
+    return rfind_byte(s->bytes, s->len, c);
 }
 
 uint32_t mystr_find_any(const MyStr* s, const char* set) {
@@ -1764,15 +1928,34 @@ uint32_t mystr_find_any(const MyStr* s, const char* set) {
         return MYSTR_NPOS;
     }
     if (set[1] == '\0') {
-        return mystr_find_char(s, set[0]);
-    }
-    uchar in_set[256] = {0};
-    for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
-        in_set[*c] = 1;
+        return find_byte(s->bytes, s->len, 0, set[0]);
     }
     const uchar* p = (const uchar*)s->bytes;
-    for (uint32_t i = 0; i < s->len; ++i) {
-        if (in_set[p[i]]) {
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    if (set[2] == '\0' || set[3] == '\0') {
+        // Two or three bytes: test each word for all of them at once.
+        const uint64_t a8 = BYTES_01 * (uchar)set[0];
+        const uint64_t b8 = BYTES_01 * (uchar)set[1];
+        const uint64_t c8 = BYTES_01 *
+                            (uchar)(set[2] != '\0' ? set[2] : set[1]);
+        for (; s->len - i >= 8; i += 8) {
+            const char* w = s->bytes + i;
+            const uint64_t m = byte_matches(w, a8) | byte_matches(w, b8) |
+                               byte_matches(w, c8);
+            if (m != 0) {
+                return i + (low_bit(m) >> 3);
+            }
+        }
+    }
+#endif
+    // A bitmap of the set: 32 bytes to clear, not a 256-byte table.
+    uint32_t in_set[8] = {0};
+    for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
+        in_set[*c >> 5] |= 1u << (*c & 31u);
+    }
+    for (; i < s->len; ++i) {
+        if (in_set[p[i] >> 5] & (1u << (p[i] & 31u))) {
             return i;
         }
     }
@@ -1796,11 +1979,33 @@ int mystr_ends_with(const MyStr* s, const char* suffix) {
     return n <= s->len && memcmp(s->bytes + (s->len - n), suffix, n) == 0;
 }
 
+// How many times `c` occurs in the `len` bytes at `p`.
+static uint32_t count_byte(const char* p, uint32_t len, char c) {
+
+    uint32_t count = 0;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    const uint64_t c8 = BYTES_01 * (uchar)c;
+    for (; len - i >= 8; i += 8) {
+        for (uint64_t m = byte_matches(p + i, c8); m != 0; m &= m - 1) {
+            ++count;
+        }
+    }
+#endif
+    for (; i < len; ++i) {
+        count += p[i] == c;
+    }
+    return count;
+}
+
 uint32_t mystr_count(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
     if (n == 0) {
         return 0;
+    }
+    if (n == 1) {
+        return count_byte(s->bytes, s->len, needle[0]);
     }
     uint32_t count = 0;
     uint32_t at = find_bytes(s->bytes, s->len, 0, needle, n);
@@ -1822,6 +2027,19 @@ static MYMEM_COLD MySlice* past_end(uint32_t start, uint32_t len) {
     return NULL;
 }
 
+// A view of bytes already known to be inside a string, so under the size
+// limit: pushed inline, as a string is, not through mymem_slice_view's call.
+static inline MySlice* view(MyArena* arena, const char* data, uint32_t len) {
+
+    MySlice* v = (MySlice*)push(
+        arena, sizeof(MySlice), (uint32_t)MYMEM_ALIGNOF(MySlice));
+    if (v != NULL) {
+        v->data = (const uchar*)data;
+        v->len = len;
+    }
+    return v;
+}
+
 MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
                    uint32_t len) {
 
@@ -1829,7 +2047,7 @@ MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
         return past_end(start, s->len);
     }
     const uint32_t room = s->len - start;
-    return mymem_slice_view(arena, s->bytes + start, len < room ? len : room);
+    return view(arena, s->bytes + start, len < room ? len : room);
 }
 
 MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
@@ -1881,7 +2099,7 @@ static MySlice* trim_view(MyArena* arena, const char* data, uint32_t len,
     uint32_t start = 0;
     uint32_t end = len;
     trim_range((const uchar*)data, &start, &end, left, right);
-    return mymem_slice_view(arena, data + start, end - start);
+    return view(arena, data + start, end - start);
 }
 
 MySlice* mystr_trim(MyArena* arena, const MyStr* s) {
@@ -1921,7 +2139,8 @@ int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
     if (*pos > s->len) {
         return 0;
     }
-    const uint32_t at = find_bytes(s->bytes, s->len, *pos, sep, n);
+    const uint32_t at = n == 1 ? find_byte(s->bytes, s->len, *pos, sep[0])
+                               : find_bytes(s->bytes, s->len, *pos, sep, n);
     *start = *pos;
     if (at == MYSTR_NPOS) {
         *len = s->len - *pos;
@@ -1944,25 +2163,30 @@ MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
     const uint32_t pieces = mystr_count(s, sep) + 1;
     // One push: the views first, then the array of pointers to them. A
     // MySlice holds a pointer, so its size is a multiple of a pointer's
-    // alignment and the array after the views is aligned.
-    uchar* room = (uchar*)mymem_arena_push(arena,
-                                           sizeof(MySlice) + sizeof(MySlice*),
-                                           pieces,
-                                           MYMEM_ALIGNOF(MySlice));
+    // alignment and the array after the views is aligned. Inline when the
+    // room is there; mymem_arena_push checks and reports the rest.
+    const size_t each = sizeof(MySlice) + sizeof(MySlice*);
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MySlice);
+    uchar* room = (uint64_t)pieces * each <= MYMEM_MAX_SIZE
+                      ? (uchar*)push(arena, each * pieces, align)
+                      : (uchar*)mymem_arena_push(arena, each, pieces, align);
     if (room == NULL) {
         return NULL;
     }
     MySlice* views = (MySlice*)(void*)room;
     MySlice** out = (MySlice**)(void*)(room + sizeof(MySlice) * pieces);
     uint32_t pos = 0;
-    uint32_t start = 0;
-    uint32_t len = 0;
-    uint32_t i = 0;
-    while (i < pieces && mystr_split_next(s, sep, &pos, &start, &len)) {
-        views[i].data = (const uchar*)s->bytes + start;
-        views[i].len = len;
+    for (uint32_t i = 0; i < pieces; ++i) {
+        // The count found pieces - 1 separators, so the last piece runs to
+        // the end and every other one ends at the next separator.
+        const uint32_t at = i + 1 == pieces ? s->len
+                            : n == 1
+                                ? find_byte(s->bytes, s->len, pos, sep[0])
+                                : find_bytes(s->bytes, s->len, pos, sep, n);
+        views[i].data = (const uchar*)s->bytes + pos;
+        views[i].len = at - pos;
         out[i] = &views[i];
-        ++i;
+        pos = at + (uint32_t)n;
     }
     *count = pieces;
     return out;
@@ -1997,16 +2221,43 @@ MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
     return finish(arena, out, (uint32_t)total);
 }
 
+// A letter's case is its 0x20 bit. Eight bytes at a time: the high bit of
+// each byte is set where the byte is in [lo, hi], from two additions that
+// cannot carry into the next byte (each byte's low seven bits plus at most
+// 0x7F), and bytes of 0x80 and up are left out; that bit, moved down to 0x20,
+// flips the case.
+static inline uint64_t case_flips(uint64_t v, uchar lo, uchar hi) {
+
+    const uint64_t low7 = v & 0x7F7F7F7F7F7F7F7Full;
+    const uint64_t at_least_lo = low7 +
+                                 0x0101010101010101ull * (uchar)(0x80 - lo);
+    const uint64_t above_hi = low7 +
+                              0x0101010101010101ull * (uchar)(0x80 - hi - 1);
+    return (at_least_lo & ~above_hi & ~v & 0x8080808080808080ull) >> 2;
+}
+
 static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
 
     MyStr* out = alloc(arena, s->len);
     if (out == NULL) {
         return NULL;
     }
-    const uchar* src = (const uchar*)s->bytes;
-    uchar* dst = (uchar*)out->bytes;
-    for (uint32_t i = 0; i < s->len; ++i) {
-        dst[i] = upper ? upper_ascii(src[i]) : fold_ascii(src[i]);
+    const uchar lo = upper ? (uchar)'a' : (uchar)'A';
+    const uchar hi = (uchar)(lo + 25);
+    const char* src = s->bytes;
+    char* dst = out->bytes;
+    uint32_t i = 0;
+#ifdef MYSTR_WORD_PATHS
+    for (; s->len - i >= 8; i += 8) {
+        uint64_t v = 0;
+        memcpy(&v, src + i, 8);
+        v ^= case_flips(v, lo, hi);
+        memcpy(dst + i, &v, 8);
+    }
+#endif
+    for (; i < s->len; ++i) {
+        const uchar c = (uchar)src[i];
+        dst[i] = (char)(c ^ ((uchar)((uchar)(c - lo) < 26u) << 5));
     }
     return finish(arena, out, s->len);
 }
@@ -2107,11 +2358,103 @@ static int to_u64(const char* p, size_t n, uint64_t* out) {
     return 1;
 }
 
+// Most numbers in text are short decimals ("19.99", "-0.25", "3e8"), and
+// for those strtod's general machinery is most of the cost. Clinger's fast
+// path reads them exactly: with at most 19 significant digits the mantissa
+// is an exact integer, and when that is at most 2^53 and the power of ten at
+// most 10^22, both are exact doubles, so the one multiply or divide that
+// combines them is correctly rounded: the same double strtod returns. Only
+// where doubles are evaluated as doubles (FLT_EVAL_METHOD 0), since x87's
+// wider intermediates would round twice. Returns 1 with *out set, or 0 to
+// leave the text to strtod (anything longer, hex, inf, nan, or not a number).
+static int to_double_fast(const char* p, size_t n, double* out) {
+
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+    static const double pow10[23] = {
+        1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    size_t i = 0;
+    int neg = 0;
+    if (i < n && (p[i] == '-' || p[i] == '+')) {
+        neg = p[i] == '-';
+        ++i;
+    }
+    uint64_t w = 0;
+    int digits = 0; // significant: leading zeros do not count
+    int any = 0;
+    int frac = 0;
+    for (; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
+        if ((w != 0 || p[i] != '0') && ++digits > 19) {
+            return 0;
+        }
+        w = w * 10 + ((unsigned)(uchar)p[i] - '0');
+        any = 1;
+    }
+    if (i < n && p[i] == '.') {
+        for (++i; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
+            if ((w != 0 || p[i] != '0') && ++digits > 19) {
+                return 0;
+            }
+            w = w * 10 + ((unsigned)(uchar)p[i] - '0');
+            ++frac;
+            any = 1;
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+    int e = 0;
+    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
+        ++i;
+        int e_neg = 0;
+        if (i < n && (p[i] == '-' || p[i] == '+')) {
+            e_neg = p[i] == '-';
+            ++i;
+        }
+        int e_any = 0;
+        for (; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
+            if (e < 10000) {
+                e = e * 10 + (int)((unsigned)(uchar)p[i] - '0');
+            }
+            e_any = 1;
+        }
+        if (!e_any) {
+            return 0;
+        }
+        e = e_neg ? -e : e;
+    }
+    if (i != n || w > ((uint64_t)1 << 53)) {
+        return 0;
+    }
+    const int e10 = e - frac;
+    double v = (double)w;
+    if (w != 0) {
+        if (e10 >= 0 && e10 <= 22) {
+            v *= pow10[e10];
+        } else if (e10 < 0 && e10 >= -22) {
+            v /= pow10[-e10];
+        } else {
+            return 0;
+        }
+    }
+    *out = neg ? -v : v;
+    return 1;
+#else
+    (void)p;
+    (void)n;
+    (void)out;
+    return 0;
+#endif
+}
+
 // strtod on `n` bytes at `p`, which must be NUL-terminated at p[n].
 static int to_double_terminated(const char* p, size_t n, const char* quote,
                                 double* out) {
 
     static const char what[] = "a number";
+    if (to_double_fast(p, n, out)) {
+        return 1;
+    }
     // strtod skips leading white space, which the whole-string rule refuses.
     if (n == 0 || is_space_ascii((uchar)p[0])) {
         return not_a_number(what, quote, n);
@@ -2133,6 +2476,9 @@ static int to_double_terminated(const char* p, size_t n, const char* quote,
 // to the stack when short (as numbers are), or to the heap when not.
 static int to_double(const char* p, size_t n, double* out) {
 
+    if (to_double_fast(p, n, out)) {
+        return 1; // read in place: no copy needed
+    }
     char local[128];
     if (n < sizeof local) {
         if (n != 0) {

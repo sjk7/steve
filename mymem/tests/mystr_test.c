@@ -504,6 +504,103 @@ static void search_matches_naive(void) {
     mymem_arena_destroy(a);
 }
 
+/* mystr_to_double reads short decimals itself (Clinger's fast path) and
+ * leaves the rest to strtod: either way the double must be strtod's, bit for
+ * bit, from the string and from a slice of it. */
+static void doubles_match_strtod(void) {
+
+    MyArena* a = mymem_arena_create(1 << 20);
+    assert(a != NULL);
+    static const char* const fixed[] = {"0",
+                                        "-0",
+                                        "0.0",
+                                        "-0.0",
+                                        "1",
+                                        "-1",
+                                        ".5",
+                                        "5.",
+                                        "+2.5",
+                                        "1e0",
+                                        "1e22",
+                                        "1e23",
+                                        "1e-22",
+                                        "1e-23",
+                                        "9007199254740992",
+                                        "9007199254740993",
+                                        "123456789012345678",
+                                        "1234567890123456789",
+                                        "12345678901234567890",
+                                        "0.1",
+                                        "0.2",
+                                        "0.3",
+                                        "2.2250738585072014e-308",
+                                        "1.7976931348623157e308",
+                                        "4.9e-324",
+                                        "0.000001",
+                                        "1e-5",
+                                        "3E8",
+                                        "1.5e+3",
+                                        "-7.25E-2",
+                                        "00012.5000",
+                                        "0.1e1",
+                                        "123.456e-2"};
+    for (size_t k = 0; k < sizeof fixed / sizeof fixed[0]; ++k) {
+        double want = strtod(fixed[k], NULL);
+        double got = -12345.0;
+        double got_slice = -12345.0;
+        MyStr* s = mystr_new(a, fixed[k]);
+        assert(mystr_to_double(s, &got));
+        assert(mystr_slice_to_double(mystr_slice(a, s), &got_slice));
+        assert(memcmp(&got, &want, sizeof got) == 0);
+        assert(memcmp(&got_slice, &want, sizeof got) == 0);
+    }
+    unsigned seed = 777u;
+    for (int round = 0; round < 20000; ++round) {
+        mymem_arena_clear(a);
+        seed = seed * 1103515245u + 12345u;
+        const double mag = (double)(seed >> 8) / (double)(1u << 12);
+        seed = seed * 1103515245u + 12345u;
+        const int places = (int)((seed >> 16) % 18);
+        const int sci = ((seed >> 8) & 1) != 0;
+        char text[64];
+        snprintf(text,
+                 sizeof text,
+                 sci ? "%.*e" : "%.*f",
+                 places,
+                 ((seed >> 9) & 1) != 0 ? -mag : mag);
+        const double want = strtod(text, NULL);
+        double got = 0;
+        double got_slice = 0;
+        MyStr* s = mystr_new(a, text);
+        assert(mystr_to_double(s, &got));
+        assert(mystr_slice_to_double(mystr_slice(a, s), &got_slice));
+        assert(memcmp(&got, &want, sizeof got) == 0);
+        assert(memcmp(&got_slice, &want, sizeof got) == 0);
+    }
+    /* Not numbers, whichever path looks at them first. */
+    static const char* const bad[] = {"",
+                                      "-",
+                                      "+",
+                                      ".",
+                                      "e5",
+                                      "1e",
+                                      "1e+",
+                                      "1.5.2",
+                                      "1,5",
+                                      "--1",
+                                      "1 ",
+                                      " 1",
+                                      "0x",
+                                      "1e5x"};
+    for (size_t k = 0; k < sizeof bad / sizeof bad[0]; ++k) {
+        double v = 42.0;
+        MyStr* s = mystr_new(a, bad[k]);
+        assert(!mystr_to_double(s, &v) && v == 42.0);
+        assert(!mystr_slice_to_double(mystr_slice(a, s), &v) && v == 42.0);
+    }
+    mymem_arena_destroy(a);
+}
+
 static void string_functions(void) {
 
     MyArena* a = mymem_arena_create(1 << 16);
@@ -725,6 +822,7 @@ static void string_functions(void) {
 int mystr_test_main(void) {
 
     search_matches_naive();
+    doubles_match_strtod();
     string_functions();
     compares_match_memcmp();
     sort_matches_qsort();
