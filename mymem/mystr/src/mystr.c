@@ -2247,11 +2247,11 @@ static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
         return NULL;
     }
     const uchar lo = upper ? (uchar)'a' : (uchar)'A';
-    const uchar hi = (uchar)(lo + 25);
     const char* src = s->bytes;
     char* dst = out->bytes;
     uint32_t i = 0;
 #ifdef MYSTR_WORD_PATHS
+    const uchar hi = (uchar)(lo + 25);
     for (; s->len - i >= 8; i += 8) {
         uint64_t v = 0;
         memcpy(&v, src + i, 8);
