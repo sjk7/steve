@@ -2539,7 +2539,9 @@ static MYMEM_COLD uint32_t out_of_range(const char* what, const char* p,
 
 // The digits [p, p+n) as a value no larger than `max`: 1 if they are,
 // 0 if a byte is not a digit or there are none, -1 if the value is over max.
-static int parse_digits18(const char* p, size_t n, uint64_t max,
+// For n of 19 or fewer, which is most numbers read from text: every digit
+// passes in one loop, then one sum, so no digit pays for a divide.
+static int parse_digits19(const char* p, size_t n, uint64_t max,
                           uint64_t* out) {
 
     if (n == 0) {
@@ -2549,9 +2551,6 @@ static int parse_digits18(const char* p, size_t n, uint64_t max,
         if ((unsigned)(uchar)p[i] - '0' > 9) {
             return 0;
         }
-    }
-    if (n > 19) {
-        return -1;
     }
     uint64_t v = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -2564,11 +2563,11 @@ static int parse_digits18(const char* p, size_t n, uint64_t max,
     return 1;
 }
 
-static int parse_digits(const char* p, size_t n, uint64_t max, uint64_t* out) {
+// Any number of digits, the long way, for the 20 digits or more that only
+// a 64-bit limit or a leading-zero form can hold.
+static int parse_digits_long(const char* p, size_t n, uint64_t max,
+                             uint64_t* out) {
 
-    if (n == 0) {
-        return 0;
-    }
     uint64_t v = 0;
     int over = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -2596,8 +2595,9 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     const size_t skip = n != 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
     const uint64_t max = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
     uint64_t mag = 0;
-    const int r = n - skip <= 19 ? parse_digits18(p + skip, n - skip, max, &mag)
-                                 : parse_digits(p + skip, n - skip, max, &mag);
+    const int r = n - skip <= 19
+                      ? parse_digits19(p + skip, n - skip, max, &mag)
+                      : parse_digits_long(p + skip, n - skip, max, &mag);
     if (r == 0) {
         return not_a_number(what, p, n);
     }
@@ -2616,8 +2616,8 @@ static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
     const size_t skip = n != 0 && p[0] == '+' ? 1 : 0;
     uint64_t v = 0;
     const int r = n - skip <= 19
-                      ? parse_digits18(p + skip, n - skip, UINT64_MAX, &v)
-                      : parse_digits(p + skip, n - skip, UINT64_MAX, &v);
+                      ? parse_digits19(p + skip, n - skip, UINT64_MAX, &v)
+                      : parse_digits_long(p + skip, n - skip, UINT64_MAX, &v);
     if (r == 0) {
         return not_a_number(what, p, n);
     }
