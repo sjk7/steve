@@ -12,10 +12,11 @@
  *   mystr_builder_add_int(b, 42);
  *   MyStr* s = mystr_builder_end(b);
  *
- * MyStrBuilderStorage is only room for a builder (64 bytes): its contents
- * are private, and you always work through the MyStrBuilder* that init
- * returns. It can be anywhere: a local variable, a struct member, a static.
- * The rules:
+ * MyStrBuilderStorage is room for a builder and the first bytes of its
+ * string (128 bytes in all): a short string is built right there and made
+ * in the arena in one step at end. Its contents are private, and you always
+ * work through the MyStrBuilder* that init returns. It can be anywhere: a local
+ * variable, a struct member, a static. The rules:
  *   - it must stay where it is, unchanged, from init until end: the builder
  *     lives inside it, so do not copy it, move it or let it go out of scope
  *     while the builder is in use;
@@ -194,9 +195,12 @@ static void reserve_known_total(MyArena* arena) {
 
 /* --- 5. When it does not fit -----------------------------------------------
  *
- * The arena never grows. An add that does not fit returns 0, and the builder
- * stays failed: later adds return 0 too, and end returns NULL. So checking
- * end's result is enough; mymem_last_error says what went wrong first. */
+ * The arena never grows. A failure shows at the first step that needs the
+ * arena: an add that outgrows the storage (more than its 88 or so bytes) and
+ * so must move the string into the arena, or end, which makes the string
+ * there. After a failed add the builder stays failed: later adds return 0
+ * too, and end returns NULL. So checking end's result is always enough;
+ * mymem_last_error says what went wrong first. */
 static void when_it_fails(void) {
 
     MyArena* tiny = mymem_arena_create(24);
@@ -204,20 +208,34 @@ static void when_it_fails(void) {
         check(0, "create a 24-byte arena");
         return;
     }
+    /* Short: built in the storage, so the adds work; end cannot fit it. */
     MyStrBuilderStorage storage;
     MyStrBuilder* b = mystr_builder_init(&storage, tiny);
-    const int first = mystr_builder_add_cstr(b, "far too long for 24 bytes");
-    const int later = mystr_builder_add_cstr(b, "!");
+    const int short_add = mystr_builder_add_cstr(b, "too long for 24 bytes");
     const MyStr* s = mystr_builder_end(b);
+    printf("    short: add -> %d, end -> %s\n",
+           short_add,
+           s == NULL ? "NULL" : "a string");
+    printf("    mymem_last_error(): %s\n", mymem_last_error());
+    check(short_add == 1 && s == NULL, "a short string fails at end");
 
-    printf("    add -> %d, a later add -> %d, end -> %s\n",
+    /* Long: the add itself needs the arena, and fails there. */
+    char long_text[120];
+    memset(long_text, 'z', sizeof long_text - 1);
+    long_text[sizeof long_text - 1] = '\0';
+    b = mystr_builder_init(&storage, tiny);
+    const int first = mystr_builder_add_cstr(b, long_text);
+    const int later = mystr_builder_add_cstr(b, "!");
+    s = mystr_builder_end(b);
+    printf("    long:  add -> %d, a later add -> %d, end -> %s\n",
            first,
            later,
            s == NULL ? "NULL" : "a string");
     printf("    mymem_last_error(): %s\n", mymem_last_error());
     check(first == 0 && later == 0 && s == NULL,
           "a failed builder stays failed");
-    check(strstr(mymem_last_error(), "full") != NULL, "the message says why");
+    check(strstr(mymem_last_error(), "available") != NULL,
+          "the message says why");
     mymem_arena_destroy(tiny);
 }
 

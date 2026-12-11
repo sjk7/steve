@@ -313,18 +313,22 @@ MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n);
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena);
 
-// Storage for a builder the caller owns, usually on the stack. Its contents
-// are private: pass it to mystr_builder_init and use the builder that
-// returns. Big enough, and aligned enough, for the builder on any platform.
+// Storage for a builder the caller owns, usually on the stack: 128 bytes,
+// which hold the builder and the first bytes of its string (88 on a 64-bit
+// machine). Its contents are private: pass it to mystr_builder_init and use
+// the builder that returns. Aligned enough for the builder on any platform.
 typedef struct MyStrBuilderStorage {
-    uint64_t opaque[8];
+    uint64_t opaque[16];
 } MyStrBuilderStorage;
 
-// A builder in storage the caller owns, instead of in the arena: the same as
-// begin, but only the string is pushed, so a short string costs its header,
-// bytes and NUL and nothing else. Returns the builder, which lives in
-// `storage`, or NULL (see mymem_last_error) if the arena cannot hold even the
-// header.
+// A builder in storage the caller owns, instead of in the arena. A short
+// string is built in the storage itself, and end makes it in the arena in
+// one step, costing its header, bytes and NUL and nothing else; one that
+// outgrows the storage moves to the arena and carries on as a builder from
+// begin does. Until it moves it takes nothing from the arena, so the arena
+// can be used while it is open. Returns the builder, which lives in
+// `storage`. Any failure (the arena out of room) shows at the add that
+// needed the room, or at end.
 //   MyStrBuilderStorage storage;
 //   MyStrBuilder* b = mystr_builder_init(&storage, arena);
 //   mystr_builder_add_cstr(b, "id=");

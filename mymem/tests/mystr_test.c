@@ -284,6 +284,85 @@ static void compares_match_memcmp(void) {
     mymem_arena_destroy(ca);
 }
 
+/* A builder on the stack builds a short string in its storage and makes it
+ * at end; a long one moves to the arena partway. Every way in and every
+ * length across the move must give the same bytes as one plain copy, and the
+ * arena must be free for other use while a short builder is open. */
+static void stack_builder_in_place(void) {
+
+    MyArena* a = mymem_arena_create(1u << 20);
+    assert(a != NULL);
+    char text[600];
+    for (size_t i = 0; i < sizeof text; ++i) {
+        text[i] = (char)('a' + i % 26);
+    }
+    /* Every total from 0 to 500, in pieces of 1 to 7 bytes, across the
+     * move from the storage into the arena. */
+    for (size_t total = 0; total <= 500; ++total) {
+        mymem_arena_clear(a);
+        MyStrBuilderStorage storage;
+        MyStrBuilder* b = mystr_builder_init(&storage, a);
+        assert(b != NULL);
+        size_t at = 0;
+        while (at < total) {
+            size_t n = 1 + (at * 7 + total) % 7;
+            if (n > total - at) {
+                n = total - at;
+            }
+            assert(mystr_builder_add(b, text + at, n));
+            at += n;
+        }
+        MyStr* s = mystr_builder_end(b);
+        assert(s != NULL && mystr_len(s) == total);
+        assert(memcmp(mystr_cstr(s), text, total) == 0);
+        assert(mystr_cstr(s)[total] == '\0');
+    }
+
+    /* Short: nothing is pushed until end, so the arena can be used while
+     * the builder is open, and the string still comes out whole. */
+    mymem_arena_clear(a);
+    MyStrBuilderStorage st;
+    MyStrBuilder* b = mystr_builder_init(&st, a);
+    assert(mymem_arena_get_used(a) == 0);
+    mystr_builder_add_cstr(b, "key=");
+    MyStr* other = mystr_new(a, "pushed meanwhile");
+    mystr_builder_add_int(b, -7);
+    assert(mystr_builder_add_fmt(b, "/%s/%03d", "x", 5));
+    MyStr* s = mystr_builder_end(b);
+    assert(s != NULL && mystr_eq_cstr(s, "key=-7/x/005"));
+    assert(mystr_eq_cstr(other, "pushed meanwhile"));
+
+    /* add_fmt that outgrows the storage moves it, then formats into the
+     * arena room. */
+    char wide[200];
+    memset(wide, 'w', sizeof wide - 1);
+    wide[sizeof wide - 1] = '\0';
+    b = mystr_builder_init(&st, a);
+    mystr_builder_add_cstr(b, "<");
+    assert(mystr_builder_add_fmt(b, "%s|%d", wide, 12));
+    mystr_builder_add_char(b, '>');
+    s = mystr_builder_end(b);
+    assert(s != NULL && mystr_len(s) == 1 + 199 + 3 + 1);
+    assert(mystr_cstr(s)[0] == '<' && mystr_cstr(s)[200] == '|');
+
+    /* reserve within the storage pushes nothing; past it, moves. */
+    b = mystr_builder_init(&st, a);
+    const uint32_t before = mymem_arena_get_used(a);
+    assert(mystr_builder_reserve(b, 16));
+    assert(mymem_arena_get_used(a) == before);
+    assert(mystr_builder_reserve(b, 1000));
+    assert(mymem_arena_get_used(a) > before);
+    mystr_builder_add_cstr(b, "after reserve");
+    s = mystr_builder_end(b);
+    assert(s != NULL && mystr_eq_cstr(s, "after reserve"));
+
+    /* An empty stack builder makes the empty string. */
+    b = mystr_builder_init(&st, a);
+    s = mystr_builder_end(b);
+    assert(s != NULL && mystr_len(s) == 0);
+    mymem_arena_destroy(a);
+}
+
 /* mystr_sort against qsort + mystr_cmp_qsort, on inputs that break a
  * careless quicksort: random, few distinct keys (long runs of equals), already
  * sorted, reversed, all equal, and organ-pipe. Sizes cross the insertion-sort
@@ -826,6 +905,7 @@ static void string_functions(void) {
 int mystr_test_main(void) {
 
     search_matches_naive();
+    stack_builder_in_place();
     doubles_match_strtod();
     string_functions();
     compares_match_memcmp();
