@@ -68,7 +68,11 @@ struct MYSTR_MAY_ALIAS MyStrBuilder {
 // MSVC's __forceinline alone makes a C function inline-only, so no callable
 // copy is emitted and a program calling one fails to link; mystr.c takes
 // their addresses (mystr_hot_functions) so that the copy exists.
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_MSC_VER) && defined(__clang__)
+// clang-cl gives C `inline` MSVC's meaning, so an inline definition emits no
+// callable copy; the attribute alone forces inlining and keeps the copy.
+#define MYSTR_HOT __attribute__((__always_inline__))
+#elif defined(__GNUC__) || defined(__clang__)
 // `inline` too, as gcc wants with always_inline. These stay ordinary
 // external functions: mystr.h declares them without inline, and in C99 that
 // makes these the external definitions.

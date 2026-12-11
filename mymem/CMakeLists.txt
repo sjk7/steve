@@ -116,7 +116,11 @@ target_include_directories(mymem
 # Warning flags are PUBLIC so the library and everything linking it (the
 # tests) are built with the same diagnostics.
 if(MYMEM_STRICT_WARNINGS)
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        # clang-cl reads -Wall as /Wall, which is -Weverything; /W4 is
+        # -Wall -Wextra.
+        set(MYMEM_WARNING_FLAGS /W4 -Wshadow -Wcast-align)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         set(MYMEM_WARNING_FLAGS -Wall -Wextra -Wshadow -Wcast-align)
     elseif(MSVC)
         set(MYMEM_WARNING_FLAGS /W4)
@@ -166,7 +170,12 @@ option(MYMEM_LTO "Enable link-time optimisation" ON)
 # non-LTO link then complains it cannot read ("unable to open /tmp/lto.o").
 if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(MYMEM_LTO_ACTIVE ON)
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        # clang-cl: compile to LLVM bitcode. CMake links with lld-link
+        # directly, which optimises bitcode objects on its own (and has no
+        # -flto switch), and archives them with llvm-lib, which keeps them.
+        target_compile_options(mymem PUBLIC -flto)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         # The library's objects are LTO IR, so every link that consumes them
         # must run the LTO plugin: a plain ld sees no code in the archive and
         # reports every symbol undefined. PUBLIC so the tests and examples
