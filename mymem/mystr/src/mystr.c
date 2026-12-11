@@ -94,7 +94,7 @@ static MyStr* finish(MyArena* arena, MyStr* s, uint32_t n) {
 
     s->len = n;
     s->hash = 0;
-    s->arena = mymem_arena_id(arena);
+    s->arena = arena->id; // mymem_arena_id, without the call
     s->bytes[n] = '\0';
     return s;
 }
@@ -171,6 +171,8 @@ typedef struct MyStrHotFunctions {
     int (*add_char)(MyStrBuilder*, char);
     int (*eq_cstr)(const MyStr*, const char*);
     int (*cmp_lex)(const MyStr*, const MyStr*);
+    int (*starts_with)(const MyStr*, const char*);
+    int (*ends_with)(const MyStr*, const char*);
 } MyStrHotFunctions;
 #endif
 
@@ -1615,7 +1617,9 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_builder_add_str,
                                                mystr_builder_add_char,
                                                mystr_eq_cstr,
-                                               mystr_cmp_lex};
+                                               mystr_cmp_lex,
+                                               mystr_starts_with,
+                                               mystr_ends_with};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -1967,13 +1971,13 @@ int mystr_contains(const MyStr* s, const char* needle) {
     return mystr_find(s, needle) != MYSTR_NPOS;
 }
 
-int mystr_starts_with(const MyStr* s, const char* prefix) {
+MYSTR_HOT int mystr_starts_with(const MyStr* s, const char* prefix) {
 
     const size_t n = strlen(prefix);
     return n <= s->len && memcmp(s->bytes, prefix, n) == 0;
 }
 
-int mystr_ends_with(const MyStr* s, const char* suffix) {
+MYSTR_HOT int mystr_ends_with(const MyStr* s, const char* suffix) {
 
     const size_t n = strlen(suffix);
     return n <= s->len && memcmp(s->bytes + (s->len - n), suffix, n) == 0;

@@ -226,7 +226,7 @@ set(MYMEM_BLANK_LINE_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tools/blank_line_after_b
 file(GLOB_RECURSE MYMEM_FORMAT_FILES CONFIGURE_DEPENDS
      include/*.h src/*.c src/*.h mystr/include/*.h mystr/include/private/*.h
      mystr/src/*.c tests/*.c tests/*.h examples/*.c examples/*.h
-     bindings/*.cpp bindings/*.hpp)
+     bindings/*.cpp bindings/*.hpp perf/*.c)
 set(MYMEM_CAN_FORMAT OFF)
 if(MYMEM_CLANG_FORMAT_EXE AND Python3_Interpreter_FOUND AND NOT WIN32)
     set(MYMEM_CAN_FORMAT ON)
@@ -270,6 +270,15 @@ endif()
 # --- C++ bindings ------------------------------------------------------------
 # Lets C++ use the C library with destructors doing the cleanup. C++ is
 # enabled for this folder only; the library itself is C.
+# --- mystr vs rapidstring ------------------------------------------------------
+# A separate comparison program, off by default: it fetches the third-party
+# rapidstring header at configure time (see perf/rapidstring/CMakeLists.txt).
+option(MYMEM_BENCH_RAPIDSTRING
+       "Build perf/rapidstring: mystr against rapidstring (fetches it)" OFF)
+if(MYMEM_BENCH_RAPIDSTRING)
+    add_subdirectory(perf/rapidstring)
+endif()
+
 option(MYMEM_BUILD_CPP_BINDINGS "Build the C++ wrapper example in bindings/cpp" ON)
 if(MYMEM_BUILD_CPP_BINDINGS)
     enable_language(CXX)

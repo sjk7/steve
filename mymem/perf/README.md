@@ -1,5 +1,9 @@
 # mystr vs std::string benchmarks
 
+See also [mystr_vs_rapidstring_release.md](mystr_vs_rapidstring_release.md):
+mystr against the rapidstring C library, from the separate, opt-in program
+`perf/rapidstring/rapidstring_bench.c`.
+
 Two files, because the two builds answer different questions:
 
 - [mystr_vs_std_string_release.md](mystr_vs_std_string_release.md) — what the
