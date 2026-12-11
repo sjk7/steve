@@ -12,10 +12,11 @@
 // by offset (a uint32_t) in anything that is saved; a MyStr* is only ever
 // obtained from the arena being used.
 //
-// Speed: the small accessors (mystr_len, mystr_eq, a builder add) are calls.
-// Built with link-time optimisation (-flto, or MSVC's /GL and /LTCG) against
-// the static library, the linker inlines them into the caller's loops, as if
-// they were in this header.
+// Speed: the small accessors (mystr_eq, a builder add) are calls. Built with
+// link-time optimisation (-flto, or MSVC's /GL and /LTCG) against the static
+// library, the linker inlines them into the caller's loops, as if they were
+// in this header. mystr_len and mystr_cstr are macros that read the string's
+// head in place, so they are never calls, with LTO or without.
 #include "mymem.h"
 
 #ifdef __cplusplus
@@ -58,22 +59,47 @@ MyStr* mystr_from_float(MyArena* arena, double v);
 MyStr* mystr_from_i32(MyArena* arena, int32_t v);
 MyStr* mystr_from_u32(MyArena* arena, uint32_t v);
 
+// len, hash and the arena id: the header before a string's bytes.
+#define MYSTR_HEADER_BYTES 12u
+
+// The head of a string: its length, first. Every MyStr begins with one, so
+// MYSTR_HEAD reads any string's length with no call, and the bytes follow
+// the 12-byte header above. Those two positions are part of the API; nothing
+// else of a string's layout is.
+typedef struct MyStrHead {
+    uint32_t len;
+} MyStrHead;
+
+#define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
+
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
 // of the length and may not be written through this pointer.
-const char* mystr_cstr(const MyStr* s);
+// NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
+#define mystr_cstr(s) ((const char*)(const void*)(s) + MYSTR_HEADER_BYTES)
 
-// The number of bytes before the NUL.
-uint32_t mystr_len(const MyStr* s);
+// The number of bytes before the NUL. A macro for the same reason.
+// NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
+#define mystr_len(s) (MYSTR_HEAD(s)->len)
 
 // A borrowed view of `s`, without copying. The view itself costs
 // sizeof(MySlice) in `arena`; the bytes are `s`'s. Valid while `s` is.
 MySlice* mystr_slice(MyArena* arena, const MyStr* s);
 
+// The length of a slice, read in place like mystr_len: a slice is a borrowed
+// range, a pointer and a uint32_t at offset sizeof(void*) in its 16-byte
+// struct. A macro, not a call, so a loop over views (a split, a trim) stays
+// vectorisable. mymem_slice_len gives the same number as a call.
+// NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
+#define mystr_slice_len(v)                                                     \
+    (*(const uint32_t*)(const void*)((const char*)(const void*)(v) +           \
+                                     sizeof(const void*)))
+
 // 1 if the strings have the same length and bytes, else 0. Interning hands
 // out one pointer per distinct string, so equal pointers are equal strings,
-// and the length rules out most of the rest before any byte is read.
-int mystr_eq(const MyStr* a, const MyStr* b);
+// and the length rules out most of the rest before any byte is read. A NULL
+// is the empty string, as it is for the searches below.
+uint32_t mystr_eq(const MyStr* a, const MyStr* b);
 
 // Compares by length first, then bytes: negative, 0 or positive as `a` sorts
 // before, equal to, or after `b`. Only the sign is meaningful (the magnitude
@@ -128,9 +154,10 @@ const MyStr* mystr_at(const MyArena* arena, uint32_t offset);
 // but is not alphabetical. These give the other orders people expect. All
 // fit MyStrCmp, so mystr_sort_by takes them.
 
-// 1 if `s` holds exactly the bytes of the C string `t`, else 0.
+// 1 if `s` holds exactly the bytes of the C string `t`, else 0; NULL `s` is
+// the empty string, as everywhere in this header.
 //   if (mystr_eq_cstr(cmd, "quit")) ...
-int mystr_eq_cstr(const MyStr* s, const char* t);
+uint32_t mystr_eq_cstr(const MyStr* s, const char* t);
 
 // Byte order, as strcmp and std::string::compare order: the first differing
 // byte (as unsigned) decides, and a prefix sorts before the longer string.
@@ -140,7 +167,7 @@ int mystr_cmp_lex(const MyStr* a, const MyStr* b);
 // mystr_eq and mystr_cmp_lex with ASCII letters folded to lower case, so
 // "Hello" equals "hELLO". Bytes outside A-Z are compared as they are: no
 // locale, no Unicode case folding.
-int mystr_eq_nocase(const MyStr* a, const MyStr* b);
+uint32_t mystr_eq_nocase(const MyStr* a, const MyStr* b);
 int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 
 // --- Searching ---------------------------------------------------------------
@@ -149,6 +176,12 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 // returns MYSTR_NPOS, as std::string::find returns npos. Nothing here
 // allocates or fails. `needle`, `prefix`, `suffix`, `sep` and `set` are
 // NUL-terminated C strings; pass mystr_cstr(x) to search for a MyStr.
+//
+// A NULL `s` is the empty string everywhere below: what a failed allocation
+// (mystr_new and friends return NULL) reads as, so a search for the result
+// of a failed call answers instead of crashing. The predicate functions in
+// this header return 1 or 0 as uint32_t, never a C `bool`: a caller that
+// stores a truth value has a full word.
 
 #define MYSTR_NPOS 0xFFFFFFFFu
 
@@ -175,10 +208,11 @@ uint32_t mystr_rfind_char(const MyStr* s, char c);
 uint32_t mystr_find_any(const MyStr* s, const char* set);
 
 // 1 if `needle` occurs in `s` / `s` begins with `prefix` / `s` ends with
-// `suffix`, else 0. The empty string is in, and begins and ends, every string.
-int mystr_contains(const MyStr* s, const char* needle);
-int mystr_starts_with(const MyStr* s, const char* prefix);
-int mystr_ends_with(const MyStr* s, const char* suffix);
+// `suffix`, else 0. The empty string is in, and begins and ends, every string
+// (NULL, above, included).
+uint32_t mystr_contains(const MyStr* s, const char* needle);
+uint32_t mystr_starts_with(const MyStr* s, const char* prefix);
+uint32_t mystr_ends_with(const MyStr* s, const char* suffix);
 
 // How many times `needle` occurs without overlapping, counted from the left:
 // "aaaa" holds "aa" twice. 0 for an empty needle.
@@ -235,8 +269,8 @@ MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
 //   while (mystr_split_next(line, ",", &pos, &start, &len)) {
 //       printf("%.*s\n", (int)len, mystr_cstr(line) + start);
 //   }
-int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
-                     uint32_t* start, uint32_t* len);
+uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
+                          uint32_t* start, uint32_t* len);
 
 // --- Making new strings from old ones ----------------------------------------
 
@@ -246,6 +280,21 @@ int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
 //   MyStr* csv = mystr_join(arena, fields, n, ",");
 MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
                   const char* sep);
+
+// One piece of a mystr_concat: `len` bytes at `data` (NUL bytes included as
+// they are). `data` may be NULL when `len` is 0.
+typedef struct MyStrPiece {
+    const void* data;
+    size_t len;
+} MyStrPiece;
+
+// The `n` pieces one after another, as one new string: the bytes are copied
+// once, straight into place. The fastest way to make a string from pieces
+// known at the call; a builder is for pieces that arrive one at a time. The
+// empty string for n == 0. NULL (see mymem_last_error) if it does not fit.
+//   const MyStrPiece parts[] = {{"item ", 5}, {name, name_len}, {";", 1}};
+//   MyStr* s = mystr_concat(arena, parts, 3);
+MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts, size_t n);
 
 // A copy of `s` with ASCII letters made upper or lower case. Other bytes,
 // including UTF-8 sequences, are copied as they are.
@@ -267,15 +316,15 @@ MyStr* mystr_to_lower(MyArena* arena, const MyStr* s);
 // what strtod makes of it (0 or a denormal).
 //   int64_t port = 0;
 //   if (!mystr_to_i64(field, &port)) { puts(mymem_last_error()); }
-int mystr_to_i64(const MyStr* s, int64_t* out);
-int mystr_to_u64(const MyStr* s, uint64_t* out);
-int mystr_to_double(const MyStr* s, double* out);
+uint32_t mystr_to_i64(const MyStr* s, int64_t* out);
+uint32_t mystr_to_u64(const MyStr* s, uint64_t* out);
+uint32_t mystr_to_double(const MyStr* s, double* out);
 
 // The same, reading a slice: a field from mystr_split or mystr_trim, with no
 // copy to a string first.
-int mystr_slice_to_i64(const MySlice* s, int64_t* out);
-int mystr_slice_to_u64(const MySlice* s, uint64_t* out);
-int mystr_slice_to_double(const MySlice* s, double* out);
+uint32_t mystr_slice_to_i64(const MySlice* s, int64_t* out);
+uint32_t mystr_slice_to_u64(const MySlice* s, uint64_t* out);
+uint32_t mystr_slice_to_double(const MySlice* s, double* out);
 
 // --- Interning ---------------------------------------------------------------
 //
@@ -336,15 +385,15 @@ typedef struct MyStrBuilderStorage {
 //   MyStr* s = mystr_builder_end(b);
 MyStrBuilder* mystr_builder_init(MyStrBuilderStorage* storage, MyArena* arena);
 
-int mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
-int mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
-int mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
-int mystr_builder_add_char(MyStrBuilder* b, char c);
-int mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
+uint32_t mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
+uint32_t mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
+uint32_t mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
+uint32_t mystr_builder_add_char(MyStrBuilder* b, char c);
+uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
 
 // A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
-int mystr_builder_add_int(MyStrBuilder* b, long long v);
-int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
+uint32_t mystr_builder_add_int(MyStrBuilder* b, long long v);
+uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
 
 // Say that at least `n` more bytes will be added, so the arena commits the
 // room once instead of in steps as the bytes arrive. Concatenating a known set
@@ -358,8 +407,8 @@ int mystr_builder_add_uint(MyStrBuilder* b, uint64_t v);
 // reserving slightly too little is not an error.
 //
 // Returns 0 (see mymem_last_error) if the room cannot be committed.
-int mystr_builder_reserve(MyStrBuilder* b, size_t n);
-int mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
+uint32_t mystr_builder_reserve(MyStrBuilder* b, size_t n);
+uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
     MYMEM_PRINTF_LIKE(2, 3);
 
 // The bytes added so far, as a string (NUL-terminated in place). NULL, with

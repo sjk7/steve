@@ -756,6 +756,26 @@ static void string_functions(void) {
     assert(mystr_ends_with(s, "World"));
     assert(mystr_ends_with(s, ""));
     assert(!mystr_ends_with(ab, "xab"));
+    /* A failed allocation is NULL: the empty string to every predicate and
+     * search, not a crash. */
+    assert(mystr_eq(NULL, NULL) == 1);
+    assert(mystr_eq(NULL, s) == 0);
+    assert(mystr_eq_cstr(NULL, "") == 1);
+    assert(mystr_eq_cstr(NULL, "x") == 0);
+    assert(mystr_eq_nocase(NULL, s) == 0);
+    assert(mystr_starts_with(NULL, "") == 1);
+    assert(mystr_starts_with(NULL, "x") == 0);
+    assert(mystr_ends_with(NULL, "") == 1);
+    assert(mystr_contains(NULL, "") == 1);
+    assert(mystr_contains(NULL, "x") == 0);
+    assert(mystr_find(NULL, "") == 0);
+    assert(mystr_find(NULL, "x") == MYSTR_NPOS);
+    assert(mystr_find_from(NULL, 1, "") == MYSTR_NPOS);
+    assert(mystr_rfind(NULL, "") == 0);
+    assert(mystr_rfind(NULL, "x") == MYSTR_NPOS);
+    assert(mystr_find_char(NULL, 'x') == MYSTR_NPOS);
+    assert(mystr_rfind_char(NULL, 'x') == MYSTR_NPOS);
+    assert(mystr_find_any(NULL, "x") == MYSTR_NPOS);
     assert(mystr_count(mystr_new(a, "aaaa"), "aa") == 2);
     assert(mystr_count(s, "l") == 3);
     assert(mystr_count(s, "") == 0);
@@ -1050,7 +1070,7 @@ int mystr_test_main(void) {
      * ends without the arena having to grow. */
     MyStrBuilder* rb = mystr_builder_begin(a);
     assert(rb != NULL);
-    const int rres = mystr_builder_reserve(rb, 8);
+    const uint32_t rres = mystr_builder_reserve(rb, 8);
     assert(rres);
     assert(mystr_builder_add(rb, "abcd", 4));
     assert(mystr_builder_add(rb, "efgh", 4));

@@ -175,7 +175,7 @@ static void reserve_known_total(MyArena* arena) {
     mymem_arena_clear(arena);
     MyStrBuilderStorage storage;
     MyStrBuilder* b = mystr_builder_init(&storage, arena);
-    const int reserved = mystr_builder_reserve(b, total);
+    const uint32_t reserved = mystr_builder_reserve(b, total);
     for (size_t i = 0; i < n; ++i) {
         if (i != 0) {
             mystr_builder_add_char(b, ',');
@@ -211,7 +211,8 @@ static void when_it_fails(void) {
     /* Short: built in the storage, so the adds work; end cannot fit it. */
     MyStrBuilderStorage storage;
     MyStrBuilder* b = mystr_builder_init(&storage, tiny);
-    const int short_add = mystr_builder_add_cstr(b, "too long for 24 bytes");
+    const uint32_t short_add = mystr_builder_add_cstr(b,
+                                                      "too long for 24 bytes");
     const MyStr* s = mystr_builder_end(b);
     printf("    short: add -> %d, end -> %s\n",
            short_add,
@@ -224,8 +225,8 @@ static void when_it_fails(void) {
     memset(long_text, 'z', sizeof long_text - 1);
     long_text[sizeof long_text - 1] = '\0';
     b = mystr_builder_init(&storage, tiny);
-    const int first = mystr_builder_add_cstr(b, long_text);
-    const int later = mystr_builder_add_cstr(b, "!");
+    const uint32_t first = mystr_builder_add_cstr(b, long_text);
+    const uint32_t later = mystr_builder_add_cstr(b, "!");
     s = mystr_builder_end(b);
     printf("    long:  add -> %d, a later add -> %d, end -> %s\n",
            first,

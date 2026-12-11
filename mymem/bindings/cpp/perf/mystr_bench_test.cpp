@@ -1233,6 +1233,8 @@ bool lt_folded(char x, char y) {
         return sum;                                                            \
     }
 
+// Length alone, a load on both sides. Leave this in every run.
+PAIR_ROW(len, mystr_len(a), a.size())
 PAIR_ROW(eq_cstr, mystr_eq_cstr(a, b_text), a == b_text)
 PAIR_ROW(cmp_lex, mystr_cmp_lex(a, b) < 0, a.compare(b) < 0)
 PAIR_ROW(eq_nocase, mystr_eq_nocase(a, b),
@@ -1366,7 +1368,7 @@ CASE_ROW(to_lower, mystr_to_lower, LowerChar)
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
             T v = 0;                                                           \
-            const int ok = (mystr_call);                                       \
+            const uint32_t ok = (uint32_t)(mystr_call);                        \
             sum += 1 + (uint64_t)ok + (uint64_t)(v != 0);                      \
         }                                                                      \
         return sum;                                                            \
@@ -1429,7 +1431,7 @@ PARSE_ROW(slice_to_double, double,
 
 inline uint64_t slice_sum(const MySlice* v) {
 
-    return v == NULL ? 1 : 1 + (uint64_t)mymem_slice_len(v);
+    return v == NULL ? 1 : 1 + (uint64_t)mystr_slice_len(v);
 }
 
 inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
@@ -1908,6 +1910,7 @@ int main(int argc, char** argv) {
         {"from_i64 vs to_string", to_string_mystr, to_string_std, 0},
         {"from_i32 vs to_string", to_string_i32_mystr, to_string_i32_std, 0},
         {"from_u32 vs to_string", to_string_u32_mystr, to_string_u32_std, 0},
+        {"len vs size()", len_mystr, len_std, 0},
         {"eq vs ==", eq_mystr, eq_std, 0},
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},

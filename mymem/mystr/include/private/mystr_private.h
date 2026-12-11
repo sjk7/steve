@@ -84,7 +84,7 @@ struct MYSTR_MAY_ALIAS MyStrBuilder {
 #endif
 
 // The out-of-line part of every add: growing the room, and the failures.
-int mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
+uint32_t mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 
 // mystr_bytes_equal is inside mystr_eq, and mystr_copy_small inside a
 // builder add, so they must inline too, or an inlined mystr_eq or add still

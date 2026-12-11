@@ -42,8 +42,13 @@ struct MyArena {
 // an arena) and `len` is how many. The bytes are never changed through it.
 struct MySlice {
     const uchar* data;
-    uint32_t len;
+    uint32_t len; // at sizeof(void*): mystr_slice_len relies on it
 };
+
+// mystr_slice_len in mystr.h reads the length in place; hold the two to one
+// comment, and to sizeof(void*) for the offset it uses.
+_Static_assert(__builtin_offsetof(struct MySlice, len) == sizeof(const void*),
+               "mystr_slice_len's offset is wrong");
 
 // Per-thread variables: the scratch arenas and the failure message buffer.
 // Thread-local storage arrived only in C11 (_Thread_local); in C99 use each
@@ -101,7 +106,7 @@ struct MySlice {
 
 // Set this thread's failure message (printf-style), which mymem_last_error
 // returns, and return 0, as the arena's own failures do. For mystr.
-int mymem_fail(const char* fmt, ...);
+uint32_t mymem_fail(const char* fmt, ...);
 
 // Do `size` bytes at `offset` lie within the first `used` bytes?
 int mymem_range_ok(uint32_t used, uint64_t offset, uint64_t size);
