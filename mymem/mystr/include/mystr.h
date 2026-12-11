@@ -122,6 +122,161 @@ uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s);
 // has changed but the offsets have not.
 const MyStr* mystr_at(const MyArena* arena, uint32_t offset);
 
+// --- Comparing, more ways ----------------------------------------------------
+//
+// mystr_cmp sorts by length first, which is fast and groups a set by length
+// but is not alphabetical. These give the other orders people expect. All
+// fit MyStrCmp, so mystr_sort_by takes them.
+
+// 1 if `s` holds exactly the bytes of the C string `t`, else 0.
+//   if (mystr_eq_cstr(cmd, "quit")) ...
+int mystr_eq_cstr(const MyStr* s, const char* t);
+
+// Byte order, as strcmp and std::string::compare order: the first differing
+// byte (as unsigned) decides, and a prefix sorts before the longer string.
+// Negative, 0 or positive; only the sign is meaningful.
+int mystr_cmp_lex(const MyStr* a, const MyStr* b);
+
+// mystr_eq and mystr_cmp_lex with ASCII letters folded to lower case, so
+// "Hello" equals "hELLO". Bytes outside A-Z are compared as they are: no
+// locale, no Unicode case folding.
+int mystr_eq_nocase(const MyStr* a, const MyStr* b);
+int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
+
+// --- Searching ---------------------------------------------------------------
+//
+// Positions are byte offsets into the string. A search that finds nothing
+// returns MYSTR_NPOS, as std::string::find returns npos. Nothing here
+// allocates or fails. `needle`, `prefix`, `suffix`, `sep` and `set` are
+// NUL-terminated C strings; pass mystr_cstr(x) to search for a MyStr.
+
+#define MYSTR_NPOS 0xFFFFFFFFu
+
+// Where `needle` first occurs, or MYSTR_NPOS. An empty needle is found at 0.
+//   uint32_t at = mystr_find(path, "/");
+uint32_t mystr_find(const MyStr* s, const char* needle);
+
+// mystr_find starting at byte `from`, to find the next occurrence: pass the
+// last position plus 1 (or plus the needle's length, to skip overlaps).
+// MYSTR_NPOS if `from` is past the end.
+uint32_t mystr_find_from(const MyStr* s, uint32_t from, const char* needle);
+
+// Where `needle` last occurs, or MYSTR_NPOS. An empty needle is found at the
+// end, mystr_len(s).
+uint32_t mystr_rfind(const MyStr* s, const char* needle);
+
+// The first and the last `c`, or MYSTR_NPOS.
+uint32_t mystr_find_char(const MyStr* s, char c);
+uint32_t mystr_rfind_char(const MyStr* s, char c);
+
+// The first byte that is any of the bytes of `set`, or MYSTR_NPOS: strpbrk,
+// or std::string::find_first_of.
+//   uint32_t at = mystr_find_any(line, " \t,;");
+uint32_t mystr_find_any(const MyStr* s, const char* set);
+
+// 1 if `needle` occurs in `s` / `s` begins with `prefix` / `s` ends with
+// `suffix`, else 0. The empty string is in, and begins and ends, every string.
+int mystr_contains(const MyStr* s, const char* needle);
+int mystr_starts_with(const MyStr* s, const char* prefix);
+int mystr_ends_with(const MyStr* s, const char* suffix);
+
+// How many times `needle` occurs without overlapping, counted from the left:
+// "aaaa" holds "aa" twice. 0 for an empty needle.
+uint32_t mystr_count(const MyStr* s, const char* needle);
+
+// --- Pieces: substrings, trimming and splitting ------------------------------
+//
+// The MySlice results are views of the string's bytes: they copy nothing,
+// cost sizeof(MySlice) of `arena` each, and are valid while the string is
+// (see "Slices" in mymem.h). Turn one into a string with mystr_from_slice
+// when it must be kept, saved or interned.
+
+// A view of up to `len` bytes of `s` from `start`. `len` is cut to the end
+// of the string, so MYSTR_NPOS means "to the end", as std::string::substr's
+// npos does. NULL (see mymem_last_error) if `start` is past the end, or the
+// view does not fit in `arena`.
+//   MySlice* ext = mystr_sub(arena, name, dot + 1, MYSTR_NPOS);
+MySlice* mystr_sub(MyArena* arena, const MyStr* s, uint32_t start,
+                   uint32_t len);
+
+// The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
+MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
+                    uint32_t len);
+
+// A copy of a slice's bytes as a string, and as the interned string.
+MyStr* mystr_from_slice(MyArena* arena, const MySlice* slice);
+MyStr* mystr_intern_slice(MyArena* arena, const MySlice* slice);
+
+// A view of `s` without its leading and trailing ASCII white space (space,
+// \t, \n, \v, \f, \r): both ends, the front only, or the back only. NULL (see
+// mymem_last_error) if the view does not fit in `arena`.
+MySlice* mystr_trim(MyArena* arena, const MyStr* s);
+MySlice* mystr_trim_left(MyArena* arena, const MyStr* s);
+MySlice* mystr_trim_right(MyArena* arena, const MyStr* s);
+
+// mystr_trim of a slice, such as a field from mystr_split.
+MySlice* mystr_slice_trim(MyArena* arena, const MySlice* slice);
+
+// Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
+// is "a", "" and "b". A string with no `sep` is one piece, itself, and the
+// empty string is one empty piece. Returns an array of `*count` views, all
+// in `arena` (the array and the views cost one push), or NULL (see
+// mymem_last_error) if `sep` is empty or they do not fit.
+//   uint32_t n = 0;
+//   MySlice** fields = mystr_split(arena, line, ",", &n);
+MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
+                      uint32_t* count);
+
+// The same pieces one at a time, with no allocation at all: each call gives
+// the next piece's start and length, and returns 0 when there are no more.
+// Set `*pos` to 0 before the first call, and leave it alone between them.
+// Returns 0 at once (see mymem_last_error) if `sep` is empty.
+//   uint32_t pos = 0, start = 0, len = 0;
+//   while (mystr_split_next(line, ",", &pos, &start, &len)) {
+//       printf("%.*s\n", (int)len, mystr_cstr(line) + start);
+//   }
+int mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
+                     uint32_t* start, uint32_t* len);
+
+// --- Making new strings from old ones ----------------------------------------
+
+// The `n` strings of `parts` one after another, with `sep` between each two
+// (NULL or "" for none): one string, sized once and copied once. The empty
+// string for n == 0. NULL (see mymem_last_error) if it does not fit.
+//   MyStr* csv = mystr_join(arena, fields, n, ",");
+MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
+                  const char* sep);
+
+// A copy of `s` with ASCII letters made upper or lower case. Other bytes,
+// including UTF-8 sequences, are copied as they are.
+MyStr* mystr_to_upper(MyArena* arena, const MyStr* s);
+MyStr* mystr_to_lower(MyArena* arena, const MyStr* s);
+
+// --- Reading numbers ---------------------------------------------------------
+//
+// The reverse of mystr_from_i64 and friends. The whole string must be the
+// number: no white space around it (trim first, with mystr_trim) and nothing
+// after it. On success they store the value in `*out` and return 1; else
+// they return 0, leave `*out` alone, and mymem_last_error says why: not a
+// number, or out of the type's range.
+//
+// Integers are decimal: an optional sign ('-' only for the signed form, '+'
+// for either), then digits. Doubles take what strtod takes ("1.5", "-2e-3",
+// "inf", "0x1p4"), in the C locale's form unless the program has called
+// setlocale; a value too large for a double fails, one too small becomes
+// what strtod makes of it (0 or a denormal).
+//   int64_t port = 0;
+//   if (!mystr_to_i64(field, &port)) { puts(mymem_last_error()); }
+int mystr_to_i64(const MyStr* s, int64_t* out);
+int mystr_to_u64(const MyStr* s, uint64_t* out);
+int mystr_to_double(const MyStr* s, double* out);
+
+// The same, reading a slice: a field from mystr_split or mystr_trim, with no
+// copy to a string first.
+int mystr_slice_to_i64(const MySlice* s, int64_t* out);
+int mystr_slice_to_u64(const MySlice* s, uint64_t* out);
+int mystr_slice_to_double(const MySlice* s, double* out);
+
 // --- Interning ---------------------------------------------------------------
 //
 // An interned string is stored once per arena: interning an equal string
