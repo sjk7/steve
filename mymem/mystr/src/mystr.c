@@ -2301,13 +2301,16 @@ MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
     }
     MySlice* views = (MySlice*)(void*)room;
     MySlice** out = (MySlice**)(void*)(room + sizeof(MySlice) * pieces);
+    // A one-byte separator, nearly every call, needs no strlen and no
+    // find_bytes: find_byte says where each piece ends.
+    const char one = sep[0];
     uint32_t pos = 0;
     for (uint32_t i = 0; i < pieces; ++i) {
         // The count found pieces - 1 separators, so the last piece runs to
         // the end and every other one ends at the next separator.
         const uint32_t at = i + 1 == pieces ? s->len
                             : n == 1
-                                ? find_byte(s->bytes, s->len, pos, sep[0])
+                                ? find_byte(s->bytes, s->len, pos, one)
                                 : find_bytes(s->bytes, s->len, pos, sep, n);
         views[i].data = (const uchar*)s->bytes + pos;
         views[i].len = at - pos;
