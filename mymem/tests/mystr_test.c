@@ -562,12 +562,12 @@ static void search_matches_naive(void) {
         }
         assert(mystr_count(s, nd) == want);
         uint32_t n = 0;
-        MySlice** parts = mystr_split(a, s, nd, &n);
+        MyStrView* parts = mystr_split(a, s, nd, &n);
         assert(parts != NULL && n == want + 1);
         MyStr* strs[40];
         assert(n <= 40);
         for (uint32_t i = 0; i < n; ++i) {
-            strs[i] = mystr_from_slice(a, parts[i]);
+            strs[i] = mystr_from_slice(a, (const MySlice*)&parts[i]);
             assert(strs[i] != NULL);
         }
         MyStr* back = mystr_join(a, strs, n, nd);
@@ -575,9 +575,8 @@ static void search_matches_naive(void) {
         uint32_t pos = 0, start = 0, len = 0, k = 0;
         while (mystr_split_next(s, nd, &pos, &start, &len)) {
             assert(k < n);
-            assert(len == mymem_slice_len(parts[k]));
-            assert(mystr_cstr(s) + start ==
-                   (const char*)mymem_slice_data(parts[k]));
+            assert(len == parts[k].len);
+            assert(mystr_cstr(s) + start == (const char*)parts[k].data);
             ++k;
         }
         assert(k == n);
@@ -832,14 +831,16 @@ static void string_functions(void) {
     (void)tv;
 
     uint32_t n = 0;
-    MySlice** f = mystr_split(a, mystr_new(a, "a,,b"), ",", &n);
+    MyStrView* f = mystr_split(a, mystr_new(a, "a,,b"), ",", &n);
     assert(f != NULL && n == 3);
-    assert(mymem_slice_len(f[0]) == 1 && mymem_slice_len(f[1]) == 0);
-    assert(memcmp(mymem_slice_data(f[2]), "b", 1) == 0);
+    assert(f[0].len == 1 && f[1].len == 0);
+    assert(memcmp(f[2].data, "b", 1) == 0);
+    /* A view passes to the slice functions as a MySlice. */
+    assert(mymem_slice_len((const MySlice*)&f[0]) == 1);
     f = mystr_split(a, e, ",", &n);
-    assert(f != NULL && n == 1 && mymem_slice_len(f[0]) == 0);
+    assert(f != NULL && n == 1 && f[0].len == 0);
     f = mystr_split(a, mystr_new(a, "a::b::"), "::", &n);
-    assert(f != NULL && n == 3 && mymem_slice_len(f[2]) == 0);
+    assert(f != NULL && n == 3 && f[2].len == 0);
     assert(mystr_split(a, s, "", &n) == NULL);
     assert(strstr(mymem_last_error(), "empty separator") != NULL);
     {
@@ -910,16 +911,17 @@ static void string_functions(void) {
     MyStr* row = mystr_new(a, " 12 ,-3,2.25,x");
     f = mystr_split(a, row, ",", &n);
     assert(f != NULL && n == 4);
-    assert(!mystr_slice_to_i64(f[0], &i)); /* white space: trim first */
+    assert(!mystr_slice_to_i64((const MySlice*)&f[0], &i)); /* trim first */
     {
-        const MyStrView tv0 = mystr_slice_trim(f[0]); /* " 12 " -> "12" */
+        /* " 12 " -> "12" */
+        const MyStrView tv0 = mystr_slice_trim((const MySlice*)&f[0]);
         assert(mystr_slice_to_i64((const MySlice*)&tv0, &i) && i == 12);
     }
-    assert(mystr_slice_to_i64(f[1], &i) && i == -3);
-    assert(!mystr_slice_to_u64(f[1], &v));
-    assert(mystr_slice_to_double(f[2], &d) && d == 2.25);
+    assert(mystr_slice_to_i64((const MySlice*)&f[1], &i) && i == -3);
+    assert(!mystr_slice_to_u64((const MySlice*)&f[1], &v));
+    assert(mystr_slice_to_double((const MySlice*)&f[2], &d) && d == 2.25);
     /* The slice is not NUL-terminated: "2.25" is followed by ",x". */
-    assert(!mystr_slice_to_double(f[3], &d));
+    assert(!mystr_slice_to_double((const MySlice*)&f[3], &d));
     {
         /* A number longer than the stack copy goes through the heap. */
         char longnum[300];

@@ -916,7 +916,7 @@ static int run_checks(void) {
             bad += !mystr_to_i64(my_ints[i], &mv) ||
                    !rs_to_i64(&rs_ints[i], &rv) || mv != rv;
             uint32_t count = 0;
-            MySlice** parts = mystr_split(a, my_csv[i], ",", &count);
+            MyStrView* parts = mystr_split(a, my_csv[i], ",", &count);
             uint32_t commas = 0;
             for (const char* p = csv[i]; *p != '\0'; ++p) {
                 commas += *p == ',';

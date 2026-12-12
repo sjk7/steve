@@ -1564,7 +1564,7 @@ uint64_t intern_slice_std(long n) {
 // Split each CSV piece at "," into views, all kept.
 uint64_t split_mystr(long n) {
 
-    // Each piece is a 16-byte view and an 8-byte pointer; a CSV piece has a
+    // Each piece is a 16-byte view; a CSV piece has a
     // ',' every 4 bytes.
     static MyArena* kept = NULL;
     MyArena* a = reuse_arena(
@@ -1573,7 +1573,7 @@ uint64_t split_mystr(long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         uint32_t count = 0;
-        MySlice** parts = mystr_split(
+        MyStrView* parts = mystr_split(
             a, g_csv_mystrs[(std::size_t)i], ",", &count);
         if (parts == NULL) {
             return 0; // out of room: the harness reports the row
@@ -1786,7 +1786,7 @@ int run_checks() {
                 const std::string_view tv = std_trim(g_padded[i], true, true);
                 bad += std::string_view((const char*)tr.data, tr.len) != tv;
                 uint32_t count = 0;
-                MySlice** parts = mystr_split(a, g_csv_mystrs[i], ",", &count);
+                MyStrView* parts = mystr_split(a, g_csv_mystrs[i], ",", &count);
                 std::vector<std::string_view> want_parts;
                 {
                     const std::string_view cs = g_csv[i];
@@ -1808,9 +1808,8 @@ int run_checks() {
                 for (uint32_t k = 0;
                      parts != NULL && k < count && k < want_parts.size();
                      ++k) {
-                    bad += std::string_view(
-                               (const char*)mymem_slice_data(parts[k]),
-                               mymem_slice_len(parts[k])) != want_parts[k];
+                    bad += std::string_view((const char*)parts[k].data,
+                                            parts[k].len) != want_parts[k];
                 }
 #endif
             }

@@ -261,13 +261,15 @@ MyStrView mystr_slice_trim(const MySlice* slice);
 
 // Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
 // is "a", "" and "b". A string with no `sep` is one piece, itself, and the
-// empty string is one empty piece. Returns an array of `*count` views, all
-// in `arena` (the array and the views cost one push), or NULL (see
-// mymem_last_error) if `sep` is empty or they do not fit.
+// empty string is one empty piece. Returns an array of `*count` views by
+// value, 16 bytes each in `arena` (one push, and one pass over `s` when the
+// arena has the room), or NULL (see mymem_last_error) if `sep` is empty or
+// they do not fit. Pass a field to the slice functions as
+// (const MySlice*)&fields[i].
 //   uint32_t n = 0;
-//   MySlice** fields = mystr_split(arena, line, ",", &n);
-MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
-                      uint32_t* count);
+//   MyStrView* fields = mystr_split(arena, line, ",", &n);
+MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
+                       uint32_t* count);
 
 // The same pieces one at a time, with no allocation at all: each call gives
 // the next piece's start and length, and returns 0 when there are no more.
