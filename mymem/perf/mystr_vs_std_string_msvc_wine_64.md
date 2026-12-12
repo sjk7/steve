@@ -10,7 +10,7 @@ code generation (`/GL /LTCG`) and the static runtime (`/MT`), Release.
 `build/msvc-wine-release`, C++23 only (`MYMEM_BENCH_CXX_STANDARD=23`).
 
 50,000 calls per row, median of 5 within a run, **median of five whole
-runs**, with the range across them; 226 rows per piece size. `--checks`
+runs**, with the range across them; 113 rows per piece size. `--checks`
 passes: both sides make the same bytes. Library at `48b3afc`; the harness
 carries the Windows build fixes listed in the Notes.
 
