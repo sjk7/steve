@@ -1135,37 +1135,63 @@ inline uint64_t std_pos_sum(std::size_t at) {
         return sum;                                                            \
     }
 
-// "xxy" is in no piece, so both sides scan the whole string; ':' and "k"
-// are in every one.
-SEARCH_ROW(find, pos_sum(mystr_find(s, "xxy")), std_pos_sum(s.find("xxy")))
-SEARCH_ROW(find_from, pos_sum(mystr_find_from(s, 2, "xxy")),
+// Every search is timed twice: a hit and a miss, so a table can show both.
+// Every piece is "k<n>:" then 'x's, so ":x", 'k' and ':' are in every one,
+// near the start, and "xxy", 'q', 'z' and '#' are in none (a miss scans the
+// whole string). rfind's hit, 'k', is the first byte, so its backward scan
+// reads the whole string too.
+SEARCH_ROW(find_hit, pos_sum(mystr_find(s, ":x")), std_pos_sum(s.find(":x")))
+SEARCH_ROW(find_miss, pos_sum(mystr_find(s, "xxy")), std_pos_sum(s.find("xxy")))
+SEARCH_ROW(find_from_hit, pos_sum(mystr_find_from(s, 2, ":x")),
+           std_pos_sum(s.find(":x", 2)))
+SEARCH_ROW(find_from_miss, pos_sum(mystr_find_from(s, 2, "xxy")),
            std_pos_sum(s.find("xxy", 2)))
-SEARCH_ROW(rfind, pos_sum(mystr_rfind(s, "k")), std_pos_sum(s.rfind("k")))
-SEARCH_ROW(find_char, pos_sum(mystr_find_char(s, ':')),
+SEARCH_ROW(rfind_hit, pos_sum(mystr_rfind(s, "k")), std_pos_sum(s.rfind("k")))
+SEARCH_ROW(rfind_miss, pos_sum(mystr_rfind(s, "q")), std_pos_sum(s.rfind("q")))
+SEARCH_ROW(find_char_hit, pos_sum(mystr_find_char(s, ':')),
            std_pos_sum(s.find(':')))
-SEARCH_ROW(rfind_char, pos_sum(mystr_rfind_char(s, ':')),
+SEARCH_ROW(find_char_miss, pos_sum(mystr_find_char(s, 'z')),
+           std_pos_sum(s.find('z')))
+SEARCH_ROW(rfind_char_hit, pos_sum(mystr_rfind_char(s, ':')),
            std_pos_sum(s.rfind(':')))
-SEARCH_ROW(find_any, pos_sum(mystr_find_any(s, ":;")),
+SEARCH_ROW(rfind_char_miss, pos_sum(mystr_rfind_char(s, 'z')),
+           std_pos_sum(s.rfind('z')))
+SEARCH_ROW(find_any_hit, pos_sum(mystr_find_any(s, ":;")),
            std_pos_sum(s.find_first_of(":;")))
+SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;")),
+           std_pos_sum(s.find_first_of("#;")))
 #if defined(__cpp_lib_string_contains)
-SEARCH_ROW(contains, 1 + (uint64_t)mystr_contains(s, "xxy"),
+SEARCH_ROW(contains_hit, 1 + (uint64_t)mystr_contains(s, ":x"),
+           1 + (uint64_t)s.contains(":x"))
+SEARCH_ROW(contains_miss, 1 + (uint64_t)mystr_contains(s, "xxy"),
            1 + (uint64_t)s.contains("xxy"))
 #else
-SEARCH_ROW(contains, 1 + (uint64_t)mystr_contains(s, "xxy"),
+SEARCH_ROW(contains_hit, 1 + (uint64_t)mystr_contains(s, ":x"),
+           1 + (uint64_t)(s.find(":x") != std::string::npos))
+SEARCH_ROW(contains_miss, 1 + (uint64_t)mystr_contains(s, "xxy"),
            1 + (uint64_t)(s.find("xxy") != std::string::npos))
 #endif
 #if defined(__cpp_lib_starts_ends_with)
-SEARCH_ROW(starts_with, 1 + (uint64_t)mystr_starts_with(s, "k1"),
-           1 + (uint64_t)s.starts_with("k1"))
-SEARCH_ROW(ends_with, 1 + (uint64_t)mystr_ends_with(s, "xx"),
+SEARCH_ROW(starts_with_hit, 1 + (uint64_t)mystr_starts_with(s, "k"),
+           1 + (uint64_t)s.starts_with("k"))
+SEARCH_ROW(starts_with_miss, 1 + (uint64_t)mystr_starts_with(s, "q"),
+           1 + (uint64_t)s.starts_with("q"))
+SEARCH_ROW(ends_with_hit, 1 + (uint64_t)mystr_ends_with(s, "xx"),
            1 + (uint64_t)s.ends_with("xx"))
+SEARCH_ROW(ends_with_miss, 1 + (uint64_t)mystr_ends_with(s, "xy"),
+           1 + (uint64_t)s.ends_with("xy"))
 #else
 // Before C++20: the compare idiom starts_with/ends_with replaced.
-SEARCH_ROW(starts_with, 1 + (uint64_t)mystr_starts_with(s, "k1"),
-           1 + (uint64_t)(s.size() >= 2 && s.compare(0, 2, "k1") == 0))
-SEARCH_ROW(ends_with, 1 + (uint64_t)mystr_ends_with(s, "xx"),
+SEARCH_ROW(starts_with_hit, 1 + (uint64_t)mystr_starts_with(s, "k"),
+           1 + (uint64_t)(s.size() >= 1 && s.compare(0, 1, "k") == 0))
+SEARCH_ROW(starts_with_miss, 1 + (uint64_t)mystr_starts_with(s, "q"),
+           1 + (uint64_t)(s.size() >= 1 && s.compare(0, 1, "q") == 0))
+SEARCH_ROW(ends_with_hit, 1 + (uint64_t)mystr_ends_with(s, "xx"),
            1 + (uint64_t)(s.size() >= 2 &&
                           s.compare(s.size() - 2, 2, "xx") == 0))
+SEARCH_ROW(ends_with_miss, 1 + (uint64_t)mystr_ends_with(s, "xy"),
+           1 + (uint64_t)(s.size() >= 2 &&
+                          s.compare(s.size() - 2, 2, "xy") == 0))
 #endif
 
 // std has no count: the find loop everyone writes.
@@ -1918,15 +1944,63 @@ int main(int argc, char** argv) {
          0},
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
-        {"find vs find", find_mystr, find_std, 0},
-        {"find_from vs find(pos)", find_from_mystr, find_from_std, 0},
-        {"rfind vs rfind", rfind_mystr, rfind_std, 0},
-        {"find_char vs find(char)", find_char_mystr, find_char_std, 0},
-        {"rfind_char vs rfind(char)", rfind_char_mystr, rfind_char_std, 0},
-        {"find_any vs find_first_of", find_any_mystr, find_any_std, 0},
-        {"contains vs contains", contains_mystr, contains_std, 0},
-        {"starts_with vs starts_with", starts_with_mystr, starts_with_std, 0},
-        {"ends_with vs ends_with", ends_with_mystr, ends_with_std, 0},
+        {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
+        {"find (miss) vs find", find_miss_mystr, find_miss_std, 0},
+        {"find_from (hit) vs find(pos)",
+         find_from_hit_mystr,
+         find_from_hit_std,
+         0},
+        {"find_from (miss) vs find(pos)",
+         find_from_miss_mystr,
+         find_from_miss_std,
+         0},
+        {"rfind (hit) vs rfind", rfind_hit_mystr, rfind_hit_std, 0},
+        {"rfind (miss) vs rfind", rfind_miss_mystr, rfind_miss_std, 0},
+        {"find_char (hit) vs find(char)",
+         find_char_hit_mystr,
+         find_char_hit_std,
+         0},
+        {"find_char (miss) vs find(char)",
+         find_char_miss_mystr,
+         find_char_miss_std,
+         0},
+        {"rfind_char (hit) vs rfind(char)",
+         rfind_char_hit_mystr,
+         rfind_char_hit_std,
+         0},
+        {"rfind_char (miss) vs rfind(char)",
+         rfind_char_miss_mystr,
+         rfind_char_miss_std,
+         0},
+        {"find_any (hit) vs find_first_of",
+         find_any_hit_mystr,
+         find_any_hit_std,
+         0},
+        {"find_any (miss) vs find_first_of",
+         find_any_miss_mystr,
+         find_any_miss_std,
+         0},
+        {"contains (hit) vs contains", contains_hit_mystr, contains_hit_std, 0},
+        {"contains (miss) vs contains",
+         contains_miss_mystr,
+         contains_miss_std,
+         0},
+        {"starts_with (hit) vs starts_with",
+         starts_with_hit_mystr,
+         starts_with_hit_std,
+         0},
+        {"starts_with (miss) vs starts_with",
+         starts_with_miss_mystr,
+         starts_with_miss_std,
+         0},
+        {"ends_with (hit) vs ends_with",
+         ends_with_hit_mystr,
+         ends_with_hit_std,
+         0},
+        {"ends_with (miss) vs ends_with",
+         ends_with_miss_mystr,
+         ends_with_miss_std,
+         0},
         {"count vs find loop", count_mystr, count_std, 0},
         {"eq_cstr vs == const char*", eq_cstr_mystr, eq_cstr_std, 0},
         {"cmp_lex vs compare", cmp_lex_mystr, cmp_lex_std, 0},
