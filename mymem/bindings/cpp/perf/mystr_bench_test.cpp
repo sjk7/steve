@@ -55,6 +55,7 @@
 #endif
 #else
 #include <unistd.h> // fsync
+#include <fnmatch.h>
 #endif
 // std::format needs C++20. MSVC keeps __cplusplus at 199711 unless
 // /Zc:__cplusplus, so check _MSVC_LANG too.
@@ -262,6 +263,63 @@ void piece_text(long i, long size, char out[], std::string* text) {
 
 long long number_for(long i); // defined with the number rows below
 
+// The std side of the hex and JSON rows, also used to make their inputs.
+// Each is the usual loop: reserve, then append from a small table.
+std::string std_to_hex(const std::string& s) {
+
+    const char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (const char ch : s) {
+        const unsigned char c = (unsigned char)ch;
+        out += digits[c >> 4];
+        out += digits[c & 15u];
+    }
+    return out;
+}
+
+std::string std_escape_json(const std::string& s) {
+
+    const char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (const char ch : s) {
+        const unsigned char c = (unsigned char)ch;
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (c < 0x20) {
+                out += "\\u00";
+                out += digits[c >> 4];
+                out += digits[c & 15u];
+            } else {
+                out += ch;
+            }
+        }
+    }
+    return out;
+}
+
 // Fresh arena with room for `bytes` (plus a little for alignment). A refused
 // arena would otherwise be dereferenced by the library, so stop clearly.
 MyArena* start_arena(std::size_t bytes) {
@@ -304,6 +362,8 @@ struct Bench {
     std::vector<std::string> doubles; // number_for(i) / 1000, "%.3f"
     std::vector<std::string> words;   // the csv piece with ' ' for ','
     std::vector<std::string> lines;   // the csv piece with '\n' for ','
+    std::vector<std::string> hexes;   // the piece as lowercase hex
+    std::vector<std::string> jsons;   // the padded piece, JSON-escaped
 
     // The mystr side: the same text, one arena per set.
     MyArena* strs;
@@ -314,6 +374,8 @@ struct Bench {
     MyArena* double_strs;
     MyArena* word_strs;
     MyArena* line_strs;
+    MyArena* hex_strs;
+    MyArena* json_strs;
     const MyStr** strs_at; // string i of each set, in the `made` arena
     const MyStr** padded_strs_at;
     const MyStr** csv_strs_at;
@@ -322,6 +384,8 @@ struct Bench {
     const MyStr** double_strs_at;
     const MyStr** word_strs_at;
     const MyStr** line_strs_at;
+    const MyStr** hex_strs_at;
+    const MyStr** json_strs_at;
 
     // Made before the clock, in one arena of their own: the whole of each
     // string as a view, for the rows that start from a view (as std's start
@@ -1082,11 +1146,12 @@ MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
 Bench::Bench(long size, long n)
     : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
       int_strs(NULL), uint_strs(NULL), double_strs(NULL), word_strs(NULL),
-      line_strs(NULL), strs_at(NULL), padded_strs_at(NULL), csv_strs_at(NULL),
-      int_strs_at(NULL), uint_strs_at(NULL), double_strs_at(NULL),
-      word_strs_at(NULL), line_strs_at(NULL), made(NULL), padded_views(NULL),
-      int_views(NULL), uint_views(NULL), double_views(NULL), join_parts(NULL),
-      scratch_arena(NULL) {
+      line_strs(NULL), hex_strs(NULL), json_strs(NULL), strs_at(NULL),
+      padded_strs_at(NULL), csv_strs_at(NULL), int_strs_at(NULL),
+      uint_strs_at(NULL), double_strs_at(NULL), word_strs_at(NULL),
+      line_strs_at(NULL), hex_strs_at(NULL), json_strs_at(NULL), made(NULL),
+      padded_views(NULL), int_views(NULL), uint_views(NULL), double_views(NULL),
+      join_parts(NULL), scratch_arena(NULL) {
 
     const std::size_t count = (std::size_t)n;
     pieces.reserve(count);
@@ -1112,6 +1177,8 @@ Bench::Bench(long size, long n)
         words.push_back(c);
         std::replace(c.begin(), c.end(), ' ', '\n');
         lines.push_back(c);
+        hexes.push_back(std_to_hex(piece));
+        jsons.push_back(std_escape_json(padded.back()));
         const long long v = number_for(i);
         ints.push_back(std::to_string(v));
         uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
@@ -1132,8 +1199,10 @@ Bench::Bench(long size, long n)
     double_strs = strings_arena(doubles);
     word_strs = strings_arena(words);
     line_strs = strings_arena(lines);
+    hex_strs = strings_arena(hexes);
+    json_strs = strings_arena(jsons);
 
-    made = start_arena(count * (4 * sizeof(MyStrView) + 9 * sizeof(MyStr*)) +
+    made = start_arena(count * (4 * sizeof(MyStrView) + 11 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
     padded_strs_at = array_of(made, padded_strs, n);
@@ -1143,6 +1212,8 @@ Bench::Bench(long size, long n)
     double_strs_at = array_of(made, double_strs, n);
     word_strs_at = array_of(made, word_strs, n);
     line_strs_at = array_of(made, line_strs, n);
+    hex_strs_at = array_of(made, hex_strs, n);
+    json_strs_at = array_of(made, json_strs, n);
     padded_views = views_of(made, padded_strs_at, n);
     int_views = views_of(made, int_strs_at, n);
     uint_views = views_of(made, uint_strs_at, n);
@@ -1164,6 +1235,8 @@ Bench::~Bench() {
                          double_strs,
                          word_strs,
                          line_strs,
+                         hex_strs,
+                         json_strs,
                          made,
                          scratch_arena};
     for (MyArena* a : arenas) {
@@ -2172,6 +2245,315 @@ uint64_t split_strs_intern_std(Bench& bench, long n) {
     }
     return sum;
 }
+// --- UTF-8, hex, JSON, pad, repeat, natural order, glob ---------------------
+
+// The usual validator: a byte at a time, each lead byte's sequence checked.
+bool std_utf8_valid(const std::string& s) {
+
+    const unsigned char* p = (const unsigned char*)s.data();
+    const std::size_t n = s.size();
+    for (std::size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        std::size_t k = 0;
+        uint32_t cp = 0;
+        uint32_t least = 0;
+        if ((c & 0xE0) == 0xC0) {
+            k = 2;
+            cp = c & 0x1Fu;
+            least = 0x80;
+        } else if ((c & 0xF0) == 0xE0) {
+            k = 3;
+            cp = c & 0x0Fu;
+            least = 0x800;
+        } else if ((c & 0xF8) == 0xF0) {
+            k = 4;
+            cp = c & 0x07u;
+            least = 0x10000;
+        } else {
+            return false;
+        }
+        if (n - i < k) {
+            return false;
+        }
+        for (std::size_t j = 1; j < k; ++j) {
+            if ((p[i + j] & 0xC0) != 0x80) {
+                return false;
+            }
+            cp = (cp << 6) | (p[i + j] & 0x3Fu);
+        }
+        if (cp < least || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            return false;
+        }
+        i += k;
+    }
+    return true;
+}
+
+std::size_t std_utf8_len(const std::string& s) {
+
+    return (std::size_t)std::count_if(s.begin(), s.end(), [](char c) {
+        return ((unsigned char)c & 0xC0u) != 0x80u;
+    });
+}
+
+SEARCH_ROW(utf8_valid, 1 + (uint64_t)mystr_utf8_valid(s),
+           1 + (uint64_t)std_utf8_valid(s))
+SEARCH_ROW(utf8_len, 1 + (uint64_t)mystr_utf8_len(s),
+           1 + (uint64_t)std_utf8_len(s))
+
+inline int std_hex_value(unsigned char c) {
+
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+std::string std_from_hex(const std::string& s) {
+
+    std::string out;
+    if (s.size() % 2 != 0) {
+        return out;
+    }
+    out.reserve(s.size() / 2);
+    for (std::size_t i = 0; i < s.size(); i += 2) {
+        const int hi = std_hex_value((unsigned char)s[i]);
+        const int lo = std_hex_value((unsigned char)s[i + 1]);
+        if (hi < 0 || lo < 0) {
+            return std::string();
+        }
+        out += (char)((hi << 4) | lo);
+    }
+    return out;
+}
+
+// The usual unescape: a switch per backslash, \uXXXX with surrogate pairs.
+std::string std_unescape_json(const std::string& s) {
+
+    std::string out;
+    out.reserve(s.size());
+    const std::size_t n = s.size();
+    const auto hex4 = [&](std::size_t at) -> long {
+        if (n - at < 4) {
+            return -1;
+        }
+        long v = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const int d = std_hex_value((unsigned char)s[at + k]);
+            if (d < 0) {
+                return -1;
+            }
+            v = (v << 4) | d;
+        }
+        return v;
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        const char c = s[i];
+        if (c != '\\') {
+            out += c;
+            continue;
+        }
+        if (++i == n) {
+            return std::string();
+        }
+        switch (s[i]) {
+        case '"':
+            out += '"';
+            break;
+        case '\\':
+            out += '\\';
+            break;
+        case '/':
+            out += '/';
+            break;
+        case 'b':
+            out += '\b';
+            break;
+        case 'f':
+            out += '\f';
+            break;
+        case 'n':
+            out += '\n';
+            break;
+        case 'r':
+            out += '\r';
+            break;
+        case 't':
+            out += '\t';
+            break;
+        case 'u': {
+            long cp = hex4(i + 1);
+            if (cp < 0 || (cp >= 0xDC00 && cp <= 0xDFFF)) {
+                return std::string();
+            }
+            i += 4;
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                if (n - i < 7 || s[i + 1] != '\\' || s[i + 2] != 'u') {
+                    return std::string();
+                }
+                const long lo = hex4(i + 3);
+                if (lo < 0xDC00 || lo > 0xDFFF) {
+                    return std::string();
+                }
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                i += 6;
+            }
+            if (cp < 0x80) {
+                out += (char)cp;
+            } else if (cp < 0x800) {
+                out += (char)(0xC0 | (cp >> 6));
+                out += (char)(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                out += (char)(0xE0 | (cp >> 12));
+                out += (char)(0x80 | ((cp >> 6) & 0x3F));
+                out += (char)(0x80 | (cp & 0x3F));
+            } else {
+                out += (char)(0xF0 | (cp >> 18));
+                out += (char)(0x80 | ((cp >> 12) & 0x3F));
+                out += (char)(0x80 | ((cp >> 6) & 0x3F));
+                out += (char)(0x80 | (cp & 0x3F));
+            }
+            break;
+        }
+        default:
+            return std::string();
+        }
+    }
+    return out;
+}
+
+std::string std_pad_left(const std::string& s, std::size_t width, char fill) {
+
+    if (s.size() >= width) {
+        return s;
+    }
+    std::string out(width - s.size(), fill);
+    out += s;
+    return out;
+}
+
+std::string std_repeat(const std::string& s, std::size_t times) {
+
+    std::string out;
+    out.reserve(s.size() * times);
+    for (std::size_t k = 0; k < times; ++k) {
+        out += s;
+    }
+    return out;
+}
+
+MAKE_ROW(to_hex, strs, bench.pieces, mystr_to_hex(a, s), std_to_hex(s))
+MAKE_ROW(from_hex, hex_strs, bench.hexes, mystr_from_hex(a, s), std_from_hex(s))
+MAKE_ROW(escape_json_none, strs, bench.pieces, mystr_escape_json(a, s),
+         std_escape_json(s))
+MAKE_ROW(escape_json_some, padded_strs, bench.padded, mystr_escape_json(a, s),
+         std_escape_json(s))
+MAKE_ROW(unescape_json, json_strs, bench.jsons, mystr_unescape_json(a, s),
+         std_unescape_json(s))
+MAKE_ROW(pad_left, strs, bench.pieces,
+         mystr_pad_left(a, s, (uint32_t)bench.piece_size + 8, ' '),
+         std_pad_left(s, (std::size_t)bench.piece_size + 8, ' '))
+MAKE_ROW(repeat, strs, bench.pieces, mystr_repeat(a, s, 4), std_repeat(s, 4))
+
+// A typical natural compare: digit runs by value, the rest byte by byte.
+int std_cmp_natural(const std::string& a, const std::string& b) {
+
+    std::size_t i = 0;
+    std::size_t j = 0;
+    int zeros = 0;
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    while (i < a.size() && j < b.size()) {
+        if (digit(a[i]) && digit(b[j])) {
+            const std::size_t i0 = i;
+            const std::size_t j0 = j;
+            while (i < a.size() && a[i] == '0') {
+                ++i;
+            }
+            while (j < b.size() && b[j] == '0') {
+                ++j;
+            }
+            std::size_t ea = i;
+            std::size_t eb = j;
+            while (ea < a.size() && digit(a[ea])) {
+                ++ea;
+            }
+            while (eb < b.size() && digit(b[eb])) {
+                ++eb;
+            }
+            if (ea - i != eb - j) {
+                return ea - i < eb - j ? -1 : 1;
+            }
+            const int c = a.compare(i, ea - i, b, j, eb - j);
+            if (c != 0) {
+                return c < 0 ? -1 : 1;
+            }
+            if (zeros == 0 && i - i0 != j - j0) {
+                zeros = i - i0 < j - j0 ? -1 : 1;
+            }
+            i = ea;
+            j = eb;
+            continue;
+        }
+        if (a[i] != b[j]) {
+            return (unsigned char)a[i] < (unsigned char)b[j] ? -1 : 1;
+        }
+        ++i;
+        ++j;
+    }
+    if (i < a.size() || j < b.size()) {
+        return i < a.size() ? 1 : -1;
+    }
+    return zeros;
+}
+
+PAIR_ROW(cmp_natural, mystr_cmp_natural(a, b) < 0, std_cmp_natural(a, b) < 0)
+
+// Glob: fnmatch where there is one (POSIX), else the usual backtracking
+// matcher for '*' and '?'.
+bool std_glob(const std::string& s, const char* pattern) {
+
+#ifndef _WIN32
+    return fnmatch(pattern, s.c_str(), 0) == 0;
+#else
+    const char* p = s.c_str();
+    const char* q = pattern;
+    const char* star = NULL;
+    const char* mark = NULL;
+    while (*p != '\0') {
+        if (*q == '?' || (*q != '*' && *q != '\0' && *q == *p)) {
+            ++p;
+            ++q;
+        } else if (*q == '*') {
+            star = q++;
+            mark = p;
+        } else if (star != NULL) {
+            q = star + 1;
+            p = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (*q == '*') {
+        ++q;
+    }
+    return *q == '\0';
+#endif
+}
+
+SEARCH_ROW(glob_hit, 1 + (uint64_t)mystr_glob(s, "k*:x*x"),
+           1 + (uint64_t)std_glob(s, "k*:x*x"))
+SEARCH_ROW(glob_miss, 1 + (uint64_t)mystr_glob(s, "k*:x*y"),
+           1 + (uint64_t)std_glob(s, "k*:x*y"))
 #endif // HAVE_STRING_VIEW
 
 // --- The table
@@ -2446,6 +2828,28 @@ int run_checks() {
                                                 mystr_len(istr[k])) !=
                                want_parts[k];
                     }
+                }
+                // Batch B, each against the std code its row times.
+                bad += mystr_utf8_valid(s) != (uint32_t)std_utf8_valid(t);
+                bad += mystr_utf8_len(s) != (uint32_t)std_utf8_len(t);
+                bad += !same(mystr_to_hex(a, s), std_to_hex(t));
+                bad += !same(mystr_from_hex(a, bench.hex_strs_at[i]), t);
+                bad += !same(mystr_escape_json(a, s), std_escape_json(t));
+                bad += !same(mystr_escape_json(a, ps),
+                             std_escape_json(bench.padded[i]));
+                bad += !same(mystr_unescape_json(a, bench.json_strs_at[i]),
+                             std_unescape_json(bench.jsons[i]));
+                bad += std_unescape_json(bench.jsons[i]) != bench.padded[i];
+                bad += !same(mystr_pad_left(a, s, (uint32_t)sz + 8, ' '),
+                             std_pad_left(t, (std::size_t)sz + 8, ' '));
+                bad += !same(mystr_repeat(a, s, 4), std_repeat(t, 4));
+                if (i > 0) {
+                    bad += mystr_cmp_natural(p, s) !=
+                           std_cmp_natural(bench.pieces[i - 1], t);
+                }
+                const char* globs[] = {"k*:x*x", "k*:x*y", "*", "k?*", "?"};
+                for (const char* g : globs) {
+                    bad += mystr_glob(s, g) != (uint32_t)std_glob(t, g);
                 }
 #endif
                 p = s;
@@ -2761,6 +3165,27 @@ int main(int argc, char** argv) {
          split_strs_intern_mystr,
          split_strs_intern_std,
          0},
+        {"utf8_valid vs byte loop", utf8_valid_mystr, utf8_valid_std, 0},
+        {"utf8_len vs count_if", utf8_len_mystr, utf8_len_std, 0},
+        {"to_hex vs table loop", to_hex_mystr, to_hex_std, 0},
+        {"from_hex vs table loop", from_hex_mystr, from_hex_std, 0},
+        {"escape_json (none) vs switch loop",
+         escape_json_none_mystr,
+         escape_json_none_std,
+         0},
+        {"escape_json (some) vs switch loop",
+         escape_json_some_mystr,
+         escape_json_some_std,
+         0},
+        {"unescape_json vs switch loop",
+         unescape_json_mystr,
+         unescape_json_std,
+         0},
+        {"pad_left vs string(n, c) + s", pad_left_mystr, pad_left_std, 0},
+        {"repeat x4 vs += loop", repeat_mystr, repeat_std, 0},
+        {"cmp_natural vs typical", cmp_natural_mystr, cmp_natural_std, 0},
+        {"glob (hit) vs fnmatch", glob_hit_mystr, glob_hit_std, 0},
+        {"glob (miss) vs fnmatch", glob_miss_mystr, glob_miss_std, 0},
 #endif
     };
     const std::size_t nrow = sizeof rows / sizeof rows[0];
