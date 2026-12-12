@@ -123,6 +123,8 @@ static size_t bounded_len(const char* s, size_t n) {
 // header is three uint32_t, so the bytes start 12 bytes in.
 _Static_assert(sizeof(MyStrHead) == sizeof(uint32_t),
                "a string's head is its len");
+_Static_assert(offsetof(struct MyStr, head) == 0,
+               "a string must begin with its head");
 _Static_assert(offsetof(struct MyStr, len) == 0,
                "a string's length must be its first field");
 _Static_assert(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,

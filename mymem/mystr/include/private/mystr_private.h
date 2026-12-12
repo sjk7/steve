@@ -30,8 +30,15 @@
 // only MyStr* and MyStrBuilder*, and reaches the members through the
 // functions there. With link-time optimisation those small functions still
 // inline into the program's loops.
+//
+// A MyStr is a MyStrHead (mystr.h, the part a program may read) and then
+// the private fields: `head` and `len` are one and the same uint32_t, so
+// the library writes s->len and a program reads MYSTR_HEAD(s)->len.
 struct MyStr {
-    uint32_t len;
+    union {
+        MyStrHead head; // the public base: mystr_len reads it in place
+        uint32_t len;   // the same field, by its own name
+    };
     uint32_t hash;  // 0 until computed; a real hash is never 0
     uint32_t arena; // mymem_arena_id of the arena holding it
     char bytes[];   // len bytes, then a NUL
