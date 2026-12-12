@@ -70,6 +70,17 @@ typedef struct MyStrHead {
     uint32_t len;
 } MyStrHead;
 
+//
+// Why the cast is defined behaviour. In C, a pointer to a struct converts
+// to a pointer to its first member (C11 6.7.2.1p15), and a MyStr's first
+// member is its MyStrHead, so MYSTR_HEAD(s) points at a real MyStrHead and
+// reads it through its own type: no aliasing rule is bent. (Inside the
+// library the head shares a union with the name `len`; reading one union
+// member as another is defined in C, and that union is private, C only.)
+// In C++ MyStr is incomplete and never a union to the caller: the cast
+// reads a uint32_t that C code wrote as a uint32_t, at the address of a
+// standard-layout object's first member, which every C++ compiler treats
+// as a plain load.
 #define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be

@@ -236,6 +236,7 @@ typedef struct MyStrHotFunctions {
     uint32_t (*find_nocase)(const MyStr*, const char*);
     uint32_t (*starts_with_nocase)(const MyStr*, const char*);
     uint32_t (*ends_with_nocase)(const MyStr*, const char*);
+    int (*cmp_natural)(const MyStr*, const MyStr*);
 } MyStrHotFunctions;
 #endif
 
@@ -1817,7 +1818,8 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_rfind_not_any,
                                                mystr_find_nocase,
                                                mystr_starts_with_nocase,
-                                               mystr_ends_with_nocase};
+                                               mystr_ends_with_nocase,
+                                               mystr_cmp_natural};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -4469,14 +4471,18 @@ MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times) {
 
 // --- Natural order -----------------------------------------------------------
 
-static inline uint32_t is_digit(uchar c) { return (uint32_t)(c - '0') < 10u; }
+MYSTR_HOT_HELPER uint32_t is_digit(uchar c) {
+
+    return (uint32_t)(c - '0') < 10u;
+}
 
 // Natural order from `i` in `a` and `j` in `b`: runs of digits compare as
 // numbers (fewer significant digits first, then digit by digit), the rest
 // byte by byte. Equal numbers with more leading zeros sort after, but only
 // if nothing else differs.
-static int natural_from(const uchar* a, uint32_t an, const uchar* b,
-                        uint32_t bn, uint32_t i, uint32_t j) {
+static MYSTR_NOINLINE int natural_from(const uchar* a, uint32_t an,
+                                       const uchar* b, uint32_t bn, uint32_t i,
+                                       uint32_t j) {
 
     int zeros = 0; // the first difference in leading zeros, as a tie-break
     while (i < an && j < bn) {
@@ -4489,26 +4495,32 @@ static int natural_from(const uchar* a, uint32_t an, const uchar* b,
             while (jb < bn && b[jb] == '0') {
                 ++jb;
             }
-            uint32_t ea = ia;
-            uint32_t eb = jb;
-            while (ea < an && is_digit(a[ea])) {
-                ++ea;
-            }
-            while (eb < bn && is_digit(b[eb])) {
-                ++eb;
-            }
-            if (ea - ia != eb - jb) {
-                return ea - ia < eb - jb ? -1 : 1;
-            }
-            const int c = memcmp(a + ia, b + jb, ea - ia);
-            if (c != 0) {
-                return c < 0 ? -1 : 1;
-            }
             if (zeros == 0 && ia - i != jb - j) {
                 zeros = ia - i < jb - j ? -1 : 1;
             }
-            i = ea;
-            j = eb;
+            // Both runs in one pass: the first differing digit decides,
+            // unless one run is longer, which decides first.
+            int first = 0;
+            for (;;) {
+                const uint32_t da = ia < an && is_digit(a[ia]);
+                const uint32_t db = jb < bn && is_digit(b[jb]);
+                if (da != db) {
+                    return da ? 1 : -1;
+                }
+                if (!da) {
+                    break;
+                }
+                if (first == 0 && a[ia] != b[jb]) {
+                    first = a[ia] < b[jb] ? -1 : 1;
+                }
+                ++ia;
+                ++jb;
+            }
+            if (first != 0) {
+                return first;
+            }
+            i = ia;
+            j = jb;
             continue;
         }
         if (a[i] != b[j]) {
@@ -4523,10 +4535,69 @@ static int natural_from(const uchar* a, uint32_t an, const uchar* b,
     return zeros;
 }
 
+#if defined(MYSTR_SWAR) && !defined(MYMEM_ASAN)
+static inline uint64_t bswap64(uint64_t x) {
+
+#if defined(_MSC_VER) && !defined(__clang__)
+    return _byteswap_uint64(x);
+#else
+    return __builtin_bswap64(x);
+#endif
+}
+
+// The high bit of each byte of `x` that is an ASCII digit.
+static inline uint64_t digit_bytes(uint64_t x) {
+
+    const uint64_t x7 = x & BYTES_7F;
+    const uint64_t ge0 = x7 + BYTES_01 * (128u - '0');
+    const uint64_t gt9 = x7 + BYTES_01 * (128u - '9' - 1u);
+    return ge0 & ~gt9 & ~x & BYTES_80;
+}
+
+// The numbers starting at `a` and `b` (each a digit, 8 bytes readable),
+// compared: -1 or 1, or 2 if a word does not decide (a run of 8 digits or
+// more, or equal values, where leading zeros and what follows matter).
+static inline int natural_word(const uchar* a, const uchar* b) {
+
+    const uint64_t xa = mystr_read64(a);
+    const uint64_t xb = mystr_read64(b);
+    const uint64_t da = digit_bytes(xa);
+    const uint64_t db = digit_bytes(xb);
+    const uint64_t end_a = ~da & BYTES_80; // the bytes past each run
+    const uint64_t end_b = ~db & BYTES_80;
+    if (end_a == 0 || end_b == 0) {
+        return 2;
+    }
+    const uint32_t run_a = low_bit(end_a) >> 3;
+    const uint32_t run_b = low_bit(end_b) >> 3;
+    // Leading zeros: the bytes before the first that is not '0'.
+    const uint64_t nz_a = ~zero_bytes(xa ^ (BYTES_01 * (uchar)'0')) & BYTES_80;
+    const uint64_t nz_b = ~zero_bytes(xb ^ (BYTES_01 * (uchar)'0')) & BYTES_80;
+    uint32_t za = low_bit(nz_a | (1ull << 63)) >> 3; // never past the word
+    uint32_t zb = low_bit(nz_b | (1ull << 63)) >> 3;
+    za = za < run_a ? za : run_a;
+    zb = zb < run_b ? zb : run_b;
+    const uint32_t la = run_a - za; // significant digits
+    const uint32_t lb = run_b - zb;
+    if (la != lb) {
+        return la < lb ? -1 : 1;
+    }
+    // The significant digits, first digit lowest, masked to their length:
+    // byte-swapped, the first digit is the most significant.
+    const uint64_t keep = la == 0 ? 0 : ~0ull >> (64u - 8u * la);
+    const uint64_t va = bswap64((xa >> (8u * za)) & keep);
+    const uint64_t vb = bswap64((xb >> (8u * zb)) & keep);
+    if (va != vb) {
+        return va < vb ? -1 : 1;
+    }
+    return 2;
+}
+#endif
+
 // The common prefix is skipped eight bytes a step, back to the start of
 // the digit run it ends in (a number is compared whole); only from there is
 // the text read run by run.
-int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
+MYSTR_HOT int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
 
     const uchar* ap = a != NULL ? (const uchar*)a->bytes : (const uchar*)"";
     const uchar* bp = b != NULL ? (const uchar*)b->bytes : (const uchar*)"";
@@ -4546,9 +4617,37 @@ int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
     while (k < n && ap[k] == bp[k]) {
         ++k;
     }
+    if (k == n) {
+        // One is a prefix of the other (or they are equal): a longer digit
+        // run, or any longer text, sorts after.
+        if (an == bn) {
+            return 0;
+        }
+        if (k == 0 || !is_digit(ap[k - 1])) {
+            return an < bn ? -1 : 1;
+        }
+    } else if (!is_digit(ap[k]) && !is_digit(bp[k]) &&
+               (k == 0 || !is_digit(ap[k - 1]))) {
+        // The first difference is not in a number: it decides.
+        return ap[k] < bp[k] ? -1 : 1;
+    }
     while (k > 0 && is_digit(ap[k - 1])) {
         --k;
     }
+#if defined(MYSTR_SWAR) && !defined(MYMEM_ASAN)
+    // Both at a number of at most seven digits (most are): compared from
+    // one word each, with no branch on where the digits differ. A string's
+    // NUL ends its run, and a word is read only when it cannot cross into
+    // the next page (as mystr_eq_cstr reads).
+    if (is_digit(ap[k]) && is_digit(bp[k]) &&
+        ((uintptr_t)(ap + k) & 4095u) <= 4088u &&
+        ((uintptr_t)(bp + k) & 4095u) <= 4088u) {
+        const int c = natural_word(ap + k, bp + k);
+        if (c != 2) {
+            return c;
+        }
+    }
+#endif
     return natural_from(ap, an, bp, bn, k, k);
 }
 
