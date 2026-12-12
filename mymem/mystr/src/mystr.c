@@ -122,14 +122,14 @@ static size_t bounded_len(const char* s, size_t n) {
 // The layout mystr.h's macros rely on: a string's length at its start, and
 // its bytes after len, hash and the arena id. No packing anywhere; the
 // header is three uint32_t, so the bytes start 12 bytes in.
-_Static_assert(sizeof(MyStrHead) == sizeof(uint32_t),
-               "a string's head is its len");
-_Static_assert(offsetof(struct MyStr, head) == 0,
-               "a string must begin with its head");
-_Static_assert(offsetof(struct MyStr, head.len) == 0,
-               "a string's length must be its first field");
-_Static_assert(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
-               "a string's bytes must follow its 12-byte header");
+MYMEM_STATIC_ASSERT(sizeof(MyStrHead) == sizeof(uint32_t),
+                    "a string's head is its len");
+MYMEM_STATIC_ASSERT(offsetof(struct MyStr, head) == 0,
+                    "a string must begin with its head");
+MYMEM_STATIC_ASSERT(offsetof(struct MyStr, head.len) == 0,
+                    "a string's length must be its first field");
+MYMEM_STATIC_ASSERT(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
+                    "a string's bytes must follow its 12-byte header");
 
 // --- The small accessors -----------------------------------------------------
 //
@@ -201,19 +201,17 @@ MYSTR_HOT uint64_t mystr_hash(const MyStr* s) {
 // them into a program's loops, which is what __forceinline is for.
 #if defined(_MSC_VER) && !defined(__clang__)
 typedef struct MyStrHotFunctions {
-    const char* (*cstr)(const MyStr*);
-    uint32_t (*len)(const MyStr*);
-    int (*eq)(const MyStr*, const MyStr*);
+    uint32_t (*eq)(const MyStr*, const MyStr*);
     int (*cmp)(const MyStr*, const MyStr*);
     uint64_t (*hash)(const MyStr*);
-    int (*add)(MyStrBuilder*, const void*, size_t);
-    int (*add_cstr)(MyStrBuilder*, const char*);
-    int (*add_str)(MyStrBuilder*, const MyStr*);
-    int (*add_char)(MyStrBuilder*, char);
-    int (*eq_cstr)(const MyStr*, const char*);
+    uint32_t (*builder_add)(MyStrBuilder*, const void*, size_t);
+    uint32_t (*builder_add_cstr)(MyStrBuilder*, const char*);
+    uint32_t (*builder_add_str)(MyStrBuilder*, const MyStr*);
+    uint32_t (*builder_add_char)(MyStrBuilder*, char);
+    uint32_t (*eq_cstr)(const MyStr*, const char*);
     int (*cmp_lex)(const MyStr*, const MyStr*);
-    int (*starts_with)(const MyStr*, const char*);
-    int (*ends_with)(const MyStr*, const char*);
+    uint32_t (*starts_with)(const MyStr*, const char*);
+    uint32_t (*ends_with)(const MyStr*, const char*);
     MyStrBuilder* (*builder_init)(MyStrBuilderStorage*, MyArena*);
     MyStr* (*builder_end)(MyStrBuilder*);
     MyStr* (*concat)(MyArena*, const MyStrPiece*, size_t);
@@ -1784,9 +1782,7 @@ MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
 
 #if defined(_MSC_VER) && !defined(__clang__)
 // See MyStrHotFunctions: external, so the linker cannot prove it unused.
-const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
-                                               mystr_len,
-                                               mystr_eq,
+const MyStrHotFunctions mystr_hot_functions = {mystr_eq,
                                                mystr_cmp,
                                                mystr_hash,
                                                mystr_builder_add,
