@@ -223,6 +223,17 @@ typedef struct MyStrHotFunctions {
     const MyStr* (*next)(const MyArena*, const MyStr*);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
     MyStr* (*to_lower)(MyArena*, const MyStr*);
+    uint32_t (*cut)(const MyStr*, const char*, MyStrView*, MyStrView*);
+    uint32_t (*rcut)(const MyStr*, const char*, MyStrView*, MyStrView*);
+    MyStrView (*trim_prefix)(const MyStr*, const char*);
+    MyStrView (*trim_suffix)(const MyStr*, const char*);
+    MyStrView (*trim_chars)(const MyStr*, const char*);
+    uint32_t (*find_not_any)(const MyStr*, const char*);
+    uint32_t (*rfind_any)(const MyStr*, const char*);
+    uint32_t (*rfind_not_any)(const MyStr*, const char*);
+    uint32_t (*find_nocase)(const MyStr*, const char*);
+    uint32_t (*starts_with_nocase)(const MyStr*, const char*);
+    uint32_t (*ends_with_nocase)(const MyStr*, const char*);
 } MyStrHotFunctions;
 #endif
 
@@ -1793,7 +1804,18 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_first,
                                                mystr_next,
                                                mystr_to_upper,
-                                               mystr_to_lower};
+                                               mystr_to_lower,
+                                               mystr_cut,
+                                               mystr_rcut,
+                                               mystr_trim_prefix,
+                                               mystr_trim_suffix,
+                                               mystr_trim_chars,
+                                               mystr_find_not_any,
+                                               mystr_rfind_any,
+                                               mystr_rfind_not_any,
+                                               mystr_find_nocase,
+                                               mystr_starts_with_nocase,
+                                               mystr_ends_with_nocase};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -3282,6 +3304,38 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     char* d = out->bytes;
     uint32_t pos = 0;
     uint32_t done = 0;
+#ifdef MYSTR_SWAR
+    if (most > 1 && fn >= 2 && fn <= 8) {
+        // Many matches close together: candidates where the first and last
+        // bytes of `from` both match, eight starts a word, each checked in
+        // place, so there is no search call per match.
+        const uint64_t f8 = BYTES_01 * (uchar)from[0];
+        const uint64_t l8 = BYTES_01 * (uchar)from[fn - 1];
+        const uint32_t last = len - (uint32_t)fn;
+        uint32_t i = at; // the first match, already found
+        while (i + 7 <= last) {
+            uint64_t m = byte_matches(src + i, f8) &
+                         byte_matches(src + i + fn - 1, l8);
+            uint32_t next = i + 8;
+            while (m != 0) {
+                const uint32_t c = i + (low_bit(m) >> 3);
+                m &= m - 1;
+                // First and last already match: only the bytes between.
+                if (c < pos ||
+                    (fn > 2 && memcmp(src + c + 1, from + 1, fn - 2) != 0)) {
+                    continue; // inside the last match, or not a match
+                }
+                copy_run(d, src + pos, c - pos);
+                d += c - pos;
+                copy_run(d, to, tn);
+                d += tn;
+                pos = c + (uint32_t)fn;
+            }
+            i = next > pos ? next : pos;
+        }
+        at = i <= last ? find_in(src, len, i, from, fn) : MYSTR_NPOS;
+    }
+#endif
     while (at != MYSTR_NPOS) {
         copy_run(d, src + pos, at - pos);
         d += at - pos;
@@ -3328,8 +3382,9 @@ MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
 
 // --- Cutting at one separator ------------------------------------------------
 
-static uint32_t cut_at(const char* b, uint32_t len, uint32_t at, size_t n,
-                       MyStrView* before, MyStrView* after) {
+MYSTR_HOT_HELPER uint32_t cut_at(const char* b, uint32_t len, uint32_t at,
+                                 size_t n, MyStrView* before,
+                                 MyStrView* after) {
 
     if (at == MYSTR_NPOS) {
         *before = view(b, len);
@@ -3341,8 +3396,8 @@ static uint32_t cut_at(const char* b, uint32_t len, uint32_t at, size_t n,
     return 1;
 }
 
-uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
-                   MyStrView* after) {
+MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
+                             MyStrView* after) {
 
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3351,8 +3406,8 @@ uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
     return cut_at(b, len, at, n, before, after);
 }
 
-uint32_t mystr_rcut(const MyStr* s, const char* sep, MyStrView* before,
-                    MyStrView* after) {
+MYSTR_HOT uint32_t mystr_rcut(const MyStr* s, const char* sep,
+                              MyStrView* before, MyStrView* after) {
 
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3475,33 +3530,92 @@ MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
     return views;
 }
 
-MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
+// One line, from `pos` to the '\n' at `at` (or the end), without a '\r'
+// before it.
+static inline MyStrView line_view(const char* p, uint32_t pos, uint32_t at) {
 
-    const uint32_t len = s != NULL ? s->len : 0;
-    uint32_t n = 0;
-    MyStrView* lines = mystr_split(arena, s, "\n", &n);
-    if (lines == NULL) {
-        return NULL;
-    }
-    // The empty text has no lines, and a text ending in a newline has no
-    // line after it: split gave one empty piece there.
-    if (len == 0) {
-        n = 0;
-    } else if (s->bytes[len - 1] == '\n') {
-        --n;
-    }
-    for (uint32_t i = 0; i < n; ++i) {
-        if (lines[i].len != 0 && lines[i].data[lines[i].len - 1] == '\r') {
-            --lines[i].len;
+    const uint32_t end = at > pos && p[at - 1] == '\r' ? at - 1 : at;
+    return view(p + pos, end - pos);
+}
+
+// The lines of `p` into `views` (room for one per '\n', plus one); returns
+// how many. As split_into: one word compare finds every '\n' among eight
+// bytes, and the '\r' test is made as each view is written, so no view is
+// read back.
+static uint32_t lines_into(MyStrView* views, const char* p, uint32_t len) {
+
+    uint32_t pos = 0;
+    uint32_t k = 0;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    const uint64_t nl8 = BYTES_01 * (uchar)'\n';
+    for (; len - i >= 8; i += 8) {
+        uint64_t m = byte_matches(p + i, nl8);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            views[k++] = line_view(p, pos, at);
+            pos = at + 1;
+            m &= m - 1;
         }
     }
-    *count = n;
-    return lines;
+    if (i < len && len >= 8) {
+        const unsigned skip = 8u - (len - i);
+        uint64_t m = byte_matches(p + len - 8, nl8) >> (skip * 8u);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            views[k++] = line_view(p, pos, at);
+            pos = at + 1;
+            m &= m - 1;
+        }
+        i = len;
+    }
+#endif
+    for (; i < len; ++i) {
+        if (p[i] == '\n') {
+            views[k++] = line_view(p, pos, i);
+            pos = i + 1;
+        }
+    }
+    // A last line with no '\n' after it; none after a final '\n'.
+    if (pos < len) {
+        views[k++] = line_view(p, pos, len);
+    }
+    return k;
+}
+
+MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
+    const uint64_t most = (uint64_t)len + 1;
+    MyStrView* views = NULL;
+    uint32_t k = 0;
+    if (most * sizeof(MyStrView) + align <
+        (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
+        // As mystr_split: at the largest, then the room not used given back.
+        int fast = 0;
+        views = (MyStrView*)mymem_arena_push_fast(
+            arena, (size_t)most * sizeof(MyStrView), align, &fast);
+        k = lines_into(views, p, len);
+        mymem_arena_discard_to(
+            arena, (uint32_t)((const uchar*)(views + k) - arena->data));
+    } else {
+        const uint32_t room = count_byte(p, len, '\n') + 1;
+        views = (MyStrView*)mymem_arena_push(
+            arena, sizeof(MyStrView), room, align);
+        if (views == NULL) {
+            return NULL;
+        }
+        k = lines_into(views, p, len);
+    }
+    *count = k;
+    return views;
 }
 
 // --- Prefixes, suffixes and byte sets ----------------------------------------
 
-MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
+MYSTR_HOT MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
 
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3512,7 +3626,7 @@ MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
     return view(b, len);
 }
 
-MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix) {
+MYSTR_HOT MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix) {
 
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3523,99 +3637,146 @@ MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix) {
     return view(b, len);
 }
 
-// A set of bytes as 256 bits: 32 bytes to clear, one shift and mask to test.
+// A set of bytes as 256 bits in four words, built and tested in registers
+// once inlined: no array to clear, and no store read straight back.
 typedef struct MyStrByteSet {
-    uint32_t bits[8];
+    uint64_t w0, w1, w2, w3;
 } MyStrByteSet;
 
-static inline void byte_set(MyStrByteSet* set, const char* chars) {
+MYSTR_HOT_HELPER MyStrByteSet byte_set(const char* chars) {
 
-    memset(set, 0, sizeof *set);
+    MyStrByteSet set = {0, 0, 0, 0};
     for (const uchar* c = (const uchar*)chars; *c != '\0'; ++c) {
-        set->bits[*c >> 5] |= 1u << (*c & 31u);
+        const uint64_t bit = 1ull << (*c & 63u);
+        const unsigned q = *c >> 6;
+        set.w0 |= q == 0 ? bit : 0;
+        set.w1 |= q == 1 ? bit : 0;
+        set.w2 |= q == 2 ? bit : 0;
+        set.w3 |= q == 3 ? bit : 0;
     }
+    return set;
 }
 
-static inline uint32_t in_byte_set(const MyStrByteSet* set, uchar c) {
+MYSTR_HOT_HELPER uint32_t in_byte_set(MyStrByteSet set, uchar c) {
 
-    return (set->bits[c >> 5] >> (c & 31u)) & 1u;
+    const unsigned q = c >> 6;
+    const uint64_t w = q == 0   ? set.w0
+                       : q == 1 ? set.w1
+                       : q == 2 ? set.w2
+                                : set.w3;
+    return (uint32_t)(w >> (c & 63u)) & 1u;
 }
 
-MyStrView mystr_trim_chars(const MyStr* s, const char* set) {
+#ifdef MYSTR_SWAR
+// The high bit of each of the eight bytes at `p` that is one of the set's
+// first one to three bytes (`set` has 1 to 3).
+MYSTR_HOT_HELPER uint64_t few_matches(const char* p, const char* set) {
+
+    const uint64_t x = mystr_read64((const uchar*)p);
+    uint64_t m = zero_bytes(x ^ (BYTES_01 * (uchar)set[0]));
+    if (set[1] != '\0') {
+        m |= zero_bytes(x ^ (BYTES_01 * (uchar)set[1]));
+        if (set[2] != '\0') {
+            m |= zero_bytes(x ^ (BYTES_01 * (uchar)set[2]));
+        }
+    }
+    return m;
+}
+
+// 1 if `set` has 1 to 3 bytes.
+MYSTR_HOT_HELPER int is_few(const char* set) {
+
+    return set[0] != '\0' &&
+           (set[1] == '\0' || set[2] == '\0' || set[3] == '\0');
+}
+#endif
+
+MYSTR_HOT MyStrView mystr_trim_chars(const MyStr* s, const char* set) {
 
     const uchar* b = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
     uint32_t end = s != NULL ? s->len : 0;
-    MyStrByteSet in;
-    byte_set(&in, set);
+    const MyStrByteSet in = byte_set(set);
     uint32_t start = 0;
-    while (start < end && in_byte_set(&in, b[start])) {
+    while (start < end && in_byte_set(in, b[start])) {
         ++start;
     }
-    while (end > start && in_byte_set(&in, b[end - 1])) {
+    while (end > start && in_byte_set(in, b[end - 1])) {
         --end;
     }
     return view((const char*)b + start, end - start);
 }
 
-uint32_t mystr_find_not_any(const MyStr* s, const char* set) {
+// The four any-set searches share a shape: a set of one to three bytes is
+// matched eight bytes a word (the last word overlapping, or the first one
+// for a backward search), any other set a byte at a time from a bitmap.
+// `want` is 1 to find a byte in the set, 0 for one not in it.
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->len : 0;
-    uint32_t i = 0;
+MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
+                                   uint32_t want) {
+
 #ifdef MYSTR_SWAR
-    if (set[0] != '\0' && set[1] == '\0') {
-        // One byte: the first word with a byte that is not it.
-        const uint64_t c8 = BYTES_01 * (uchar)set[0];
-        for (; len - i >= 8; i += 8) {
-            const uint64_t other = ~byte_matches(p + i, c8) & BYTES_80;
-            if (other != 0) {
-                return i + (low_bit(other) >> 3);
+    if (len >= 8 && is_few(set)) {
+        const uint64_t flip = want ? 0 : BYTES_80;
+        uint32_t i = 0;
+        for (; len - i > 8; i += 8) {
+            const uint64_t m = few_matches(p + i, set) ^ flip;
+            if (m != 0) {
+                return i + (low_bit(m) >> 3);
             }
         }
+        const uint64_t m = few_matches(p + len - 8, set) ^ flip;
+        return m != 0 ? len - 8 + (low_bit(m) >> 3) : MYSTR_NPOS;
     }
 #endif
-    MyStrByteSet in;
-    byte_set(&in, set);
-    for (; i < len; ++i) {
-        if (!in_byte_set(&in, (uchar)p[i])) {
+    const MyStrByteSet in = byte_set(set);
+    for (uint32_t i = 0; i < len; ++i) {
+        if (in_byte_set(in, (uchar)p[i]) == want) {
             return i;
         }
     }
     return MYSTR_NPOS;
 }
 
-uint32_t mystr_rfind_any(const MyStr* s, const char* set) {
+MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
+                                    const char* set, uint32_t want) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->len : 0;
-    if (set[0] == '\0') {
-        return MYSTR_NPOS;
+#ifdef MYSTR_SWAR
+    if (len >= 8 && is_few(set)) {
+        const uint64_t flip = want ? 0 : BYTES_80;
+        uint32_t i = len;
+        for (; i > 8; i -= 8) {
+            const uint64_t m = few_matches(p + i - 8, set) ^ flip;
+            if (m != 0) {
+                return i - 8 + (high_bit(m) >> 3);
+            }
+        }
+        const uint64_t m = few_matches(p, set) ^ flip;
+        return m != 0 ? high_bit(m) >> 3 : MYSTR_NPOS;
     }
-    if (set[1] == '\0') {
-        return rfind_byte(p, len, set[0]);
-    }
-    MyStrByteSet in;
-    byte_set(&in, set);
+#endif
+    const MyStrByteSet in = byte_set(set);
     for (uint32_t i = len; i-- > 0;) {
-        if (in_byte_set(&in, (uchar)p[i])) {
+        if (in_byte_set(in, (uchar)p[i]) == want) {
             return i;
         }
     }
     return MYSTR_NPOS;
 }
 
-uint32_t mystr_rfind_not_any(const MyStr* s, const char* set) {
+MYSTR_HOT uint32_t mystr_find_not_any(const MyStr* s, const char* set) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->len : 0;
-    MyStrByteSet in;
-    byte_set(&in, set);
-    for (uint32_t i = len; i-- > 0;) {
-        if (!in_byte_set(&in, (uchar)p[i])) {
-            return i;
-        }
-    }
-    return MYSTR_NPOS;
+    return s == NULL ? MYSTR_NPOS : find_set(s->bytes, s->len, set, 0);
+}
+
+MYSTR_HOT uint32_t mystr_rfind_any(const MyStr* s, const char* set) {
+
+    return s == NULL || set[0] == '\0' ? MYSTR_NPOS
+                                       : rfind_set(s->bytes, s->len, set, 1);
+}
+
+MYSTR_HOT uint32_t mystr_rfind_not_any(const MyStr* s, const char* set) {
+
+    return s == NULL ? MYSTR_NPOS : rfind_set(s->bytes, s->len, set, 0);
 }
 
 // --- Without case ------------------------------------------------------------
@@ -3634,7 +3795,7 @@ static inline uint64_t fold_word(uint64_t x) {
 #endif
 
 // 1 if the `n` bytes at `a` and `b` are equal with ASCII case folded.
-static uint32_t equal_nocase(const char* a, const char* b, size_t n) {
+MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
 
     size_t i = 0;
 #ifdef MYSTR_SWAR
@@ -3659,14 +3820,15 @@ static uint32_t equal_nocase(const char* a, const char* b, size_t n) {
     return 1;
 }
 
-uint32_t mystr_starts_with_nocase(const MyStr* s, const char* prefix) {
+MYSTR_HOT uint32_t mystr_starts_with_nocase(const MyStr* s,
+                                            const char* prefix) {
 
     const size_t n = strlen(prefix);
     const uint32_t len = s != NULL ? s->len : 0;
     return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n));
 }
 
-uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
+MYSTR_HOT uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
 
     const size_t n = strlen(suffix);
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3675,7 +3837,7 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
 
 // Candidates are the bytes equal to the needle's first byte in either case,
 // eight at a time; each is checked with equal_nocase.
-uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
+MYSTR_HOT uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
     const uint32_t len = s != NULL ? s->len : 0;
@@ -3691,10 +3853,20 @@ uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
     const uint32_t last = len - (uint32_t)n; // the last start
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
+    // A candidate start has the needle's first byte there and its last byte
+    // n - 1 on, either case: two tests, so a needle whose first byte fills
+    // the text (as "xxy" in "xxxx") still finds few candidates.
+    const uchar zlo = fold_ascii((uchar)needle[n - 1]);
+    const uchar zup = (uchar)(zlo - 'a') < 26u ? (uchar)(zlo - ('a' - 'A'))
+                                               : zlo;
     const uint64_t lo8 = BYTES_01 * lo;
     const uint64_t up8 = BYTES_01 * up;
+    const uint64_t zlo8 = BYTES_01 * zlo;
+    const uint64_t zup8 = BYTES_01 * zup;
     for (; i + 7 <= last; i += 8) { // all eight starts are starts
-        uint64_t m = byte_matches(p + i, lo8) | byte_matches(p + i, up8);
+        const char* z = p + i + n - 1;
+        uint64_t m = (byte_matches(p + i, lo8) | byte_matches(p + i, up8)) &
+                     (byte_matches(z, zlo8) | byte_matches(z, zup8));
         while (m != 0) {
             const uint32_t at = i + (low_bit(m) >> 3);
             if (equal_nocase(p + at + 1, needle + 1, n - 1)) {
