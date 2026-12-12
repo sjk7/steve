@@ -793,8 +793,6 @@ static uint64_t to_i64_rs(long n) {
 
 static uint64_t trim_my(long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, (size_t)n * 16);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const MyStrView v = mystr_trim(my_padded[i]);

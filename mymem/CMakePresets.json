@@ -22,15 +22,14 @@
     {
       "name": "debug",
       "displayName": "Debug",
-      "description": "Debug build with symbols. Reports every PUN() size mismatch, so the three expected warnings in tests/mypun_test.c are the only diagnostics.",
+      "description": "Debug build with symbols. Warnings are errors; the three deliberate PUN() size mismatches in tests/mypun_test.c are silenced per call by pragma.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "MYMEM_BUILD_TESTS": "ON",
-        "MYMEM_SANITIZE": "OFF",
-        "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
+        "MYMEM_SANITIZE": "OFF"
       }
     },
     {
@@ -43,8 +42,7 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "MYMEM_BUILD_TESTS": "ON",
-        "MYMEM_SANITIZE": "OFF",
-        "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
+        "MYMEM_SANITIZE": "OFF"
       }
     },
     {
@@ -59,8 +57,7 @@
         "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O0 -g -DNDEBUG",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "MYMEM_BUILD_TESTS": "ON",
-        "MYMEM_SANITIZE": "OFF",
-        "MYMEM_SIZE_MISMATCH_WARNINGS": "ON"
+        "MYMEM_SANITIZE": "OFF"
       }
     },
     {

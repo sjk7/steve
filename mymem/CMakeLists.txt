@@ -41,9 +41,16 @@ option(MYMEM_BUILD_TESTS "Build the mymem runtime test executable" ON)
 if(MYMEM_BUILD_TESTS)
     enable_testing()
 endif()
-option(MYMEM_STRICT_WARNINGS "Enable -Wall -Wextra style warnings (never -Werror)" ON)
-option(MYMEM_SIZE_MISMATCH_WARNINGS
-       "Enable -Wconversion so PUN() reports size mismatches at compile time" OFF)
+option(MYMEM_STRICT_WARNINGS "Enable -Wall -Wextra style warnings" ON)
+# Every warning is an error in this repo's own targets (-Werror, /WX). Set
+# as CMake's per-target default before any target exists, so it reaches the
+# library, tests, examples and benchmarks, but never a program that links
+# the library from outside: the warning flags are PUBLIC, this is not.
+# Turn it off with -DMYMEM_WARNINGS_AS_ERRORS=OFF.
+option(MYMEM_WARNINGS_AS_ERRORS "Treat warnings as errors in mymem's own targets" ON)
+if(MYMEM_WARNINGS_AS_ERRORS)
+    set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
+endif()
 option(MYMEM_SANITIZE "Build with ASan/UBSan for debugging" OFF)
 
 # C99: declarations at first use, for (int i = ...), <stdint.h>,
@@ -114,14 +121,18 @@ target_include_directories(mymem
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/private)
 
 # Warning flags are PUBLIC so the library and everything linking it (the
-# tests) are built with the same diagnostics.
+# tests) are built with the same diagnostics. Implicit conversions are
+# warned on everywhere (-Wconversion -Wsign-conversion); that is also what
+# makes GCC report a PUN() size mismatch at compile time.
 if(MYMEM_STRICT_WARNINGS)
     if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # clang-cl reads -Wall as /Wall, which is -Weverything; /W4 is
         # -Wall -Wextra.
-        set(MYMEM_WARNING_FLAGS /W4 -Wshadow -Wcast-align)
+        set(MYMEM_WARNING_FLAGS /W4 -Wshadow -Wcast-align -Wconversion
+                                -Wsign-conversion)
     elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        set(MYMEM_WARNING_FLAGS -Wall -Wextra -Wshadow -Wcast-align)
+        set(MYMEM_WARNING_FLAGS -Wall -Wextra -Wshadow -Wcast-align
+                                -Wconversion -Wsign-conversion)
     elseif(MSVC)
         set(MYMEM_WARNING_FLAGS /W4)
     else()
@@ -136,13 +147,6 @@ set(MYMEM_WARNING_FLAGS "${MYMEM_WARNING_FLAGS}" CACHE INTERNAL "")
 # favour of its own _s variants. This code sticks to portable standard C.
 if(MSVC)
     target_compile_definitions(mymem PRIVATE _CRT_SECURE_NO_WARNINGS)
-endif()
-
-# PUN()'s size-mismatch diagnostic is a -Wconstant-conversion warning. Clang
-# enables that by default; GCC reports it only with -Wconversion, so turn this
-# on for GCC builds (or to be explicit about it).
-if(MYMEM_SIZE_MISMATCH_WARNINGS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(mymem PUBLIC -Wconversion)
 endif()
 
 # Tell anyone who asks that this library was built with optimisation. The
