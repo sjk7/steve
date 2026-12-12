@@ -45,10 +45,23 @@ struct MySlice {
     uint32_t len; // at sizeof(void*): mystr_slice_len relies on it
 };
 
+// A compile-time check. _Static_assert is C11; gcc and clang take it in
+// C99 mode too, but MSVC's C compiler only with /std:c11, so there a
+// typedef of an array whose size is -1 when the check fails does the same.
+#if defined(_MSC_VER) && !defined(__clang__) &&                                \
+    !(defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)
+#define MYMEM_CAT_(a, b) a##b
+#define MYMEM_CAT(a, b) MYMEM_CAT_(a, b)
+#define MYMEM_STATIC_ASSERT(cond, msg)                                         \
+    typedef char MYMEM_CAT(mymem_static_assert_, __LINE__)[(cond) ? 1 : -1]
+#else
+#define MYMEM_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+
 // mystr_slice_len in mystr.h reads the length in place; hold the two to one
 // comment, and to sizeof(void*) for the offset it uses.
-_Static_assert(__builtin_offsetof(struct MySlice, len) == sizeof(const void*),
-               "mystr_slice_len's offset is wrong");
+MYMEM_STATIC_ASSERT(offsetof(struct MySlice, len) == sizeof(const void*),
+                    "mystr_slice_len's offset is wrong");
 
 // Per-thread variables: the scratch arenas and the failure message buffer.
 // Thread-local storage arrived only in C11 (_Thread_local); in C99 use each

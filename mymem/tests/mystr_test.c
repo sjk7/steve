@@ -243,11 +243,11 @@ static void compares_match_memcmp(void) {
         }
         const int want = sign_of(n == 0 ? 0 : memcmp(x, y, n));
         assert(sign_of(mystr_bytes_order(x, y, n)) == want);
-        assert(mystr_bytes_equal(x, y, n) == (want == 0));
+        assert((mystr_bytes_equal(x, y, n) != 0) == (want == 0));
         MyStr* sx = mystr_new_exact(ca, x, n);
         MyStr* sy = mystr_new_exact(ca, y, n);
         assert(sign_of(mystr_cmp(sx, sy)) == want);
-        assert(mystr_eq(sx, sy) == (want == 0));
+        assert((mystr_eq(sx, sy) != 0) == (want == 0));
         mymem_arena_clear(ca);
     }
 
@@ -704,9 +704,10 @@ static void search_matches_naive(void) {
             assert(mystr_find_from(s, (uint32_t)from, nd) ==
                    naive_find(h, hn, from, nd, nn));
         }
-        assert(mystr_find_char(s, nd[0]) == naive_find(h, hn, 0, nd, 1));
+        assert(mystr_find_char(s, nd[0]) ==
+               (uint32_t)naive_find(h, hn, 0, nd, 1));
         assert(mystr_rfind_char(s, nd[0]) == naive_rfind(h, hn, nd, 1));
-        assert(mystr_contains(s, nd) ==
+        assert((mystr_contains(s, nd) != 0) ==
                (naive_find(h, hn, 0, nd, nn) != MYSTR_NPOS));
 
         /* find_any with sets of 1 to 4 bytes from 'b'..'e': the haystack
@@ -729,7 +730,8 @@ static void search_matches_naive(void) {
 
         /* eq_cstr against strlen + memcmp: the needle, the string itself,
          * and the string with its last byte changed. */
-        assert(mystr_eq_cstr(s, nd) == (nn == hn && memcmp(h, nd, nn) == 0));
+        assert((mystr_eq_cstr(s, nd) != 0) ==
+               (nn == hn && memcmp(h, nd, nn) == 0));
         assert(mystr_eq_cstr(s, h) == 1);
         if (hn != 0) {
             char g[40];
@@ -739,9 +741,9 @@ static void search_matches_naive(void) {
             g[hn - 1] = '\0'; /* one byte shorter */
             assert(mystr_eq_cstr(s, g) == 0);
         }
-        assert(mystr_starts_with(s, nd) ==
+        assert((mystr_starts_with(s, nd) != 0) ==
                (nn <= hn && memcmp(h, nd, nn) == 0));
-        assert(mystr_ends_with(s, nd) ==
+        assert((mystr_ends_with(s, nd) != 0) ==
                (nn <= hn && memcmp(h + hn - nn, nd, nn) == 0));
 
         /* count, split and split_next agree with a naive walk, and joining
@@ -1033,7 +1035,7 @@ static void batch_a_matches_naive(void) {
                 assert(view_is(v[i], mystr_cstr(ps[i]), mystr_len(ps[i])));
                 assert(view_is(v[i], mystr_cstr(is[i]), mystr_len(is[i])));
                 for (uint32_t j = 0; j < i; ++j) {
-                    assert((is[i] == is[j]) ==
+                    assert((uint32_t)(is[i] == is[j]) ==
                            (uint32_t)view_is(
                                v[i], (const char*)v[j].data, v[j].len));
                 }

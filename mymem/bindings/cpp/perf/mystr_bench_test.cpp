@@ -1748,6 +1748,31 @@ inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
         return sum;                                                            \
     }
 
+// As VIEW_ROW, for a std row that takes the std::string itself.
+#define STRING_VIEW_ROW(name, mystrs, strs, mystr_expr, std_expr)              \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const MyStr* s = bench.mystrs##_at[i];                             \
+            sum += slice_sum(mystr_expr);                                      \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(Bench& bench, long n) {                                \
+                                                                               \
+        std::vector<std::string_view>& kept = bench.views;                     \
+        kept.clear();                                                          \
+        kept.reserve((std::size_t)n);                                          \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const std::string& s = strs[(std::size_t)i];                       \
+            kept.push_back(std_expr);                                          \
+            sum += view_sum(kept.back());                                      \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
 const char kSpace[] = " \t\n\v\f\r";
 
 std::string_view std_trim(std::string_view v, bool left, bool right) {
@@ -1764,15 +1789,32 @@ std::string_view std_trim(std::string_view v, bool left, bool right) {
     return v;
 }
 
+// The trim rows. std_trim above builds its std::string_view from the piece's
+// C string, through strlen; these read the std::string the row already holds,
+// which is what a typical C++23 program trims.
+std::string_view std_trim(const std::string& s) {
+
+    return std_trim(std::string_view(s), true, true);
+}
+
+std::string_view std_trim_left(const std::string& s) {
+
+    return std_trim(std::string_view(s), true, false);
+}
+
+std::string_view std_trim_right(const std::string& s) {
+
+    return std_trim(std::string_view(s), false, true);
+}
+
 VIEW_ROW(sub, strs, bench.pieces,
          mystr_sub(s, 2, (uint32_t)bench.piece_size / 2),
          s.substr(2, (std::size_t)bench.piece_size / 2))
-VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s),
-         std_trim(s, true, true))
-VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),
-         std_trim(s, true, false))
-VIEW_ROW(trim_right, padded_strs, bench.padded, mystr_trim_right(s),
-         std_trim(s, false, true))
+STRING_VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s), std_trim(s))
+STRING_VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),
+                std_trim_left(s))
+STRING_VIEW_ROW(trim_right, padded_strs, bench.padded, mystr_trim_right(s),
+                std_trim_right(s))
 
 // slice_trim starts from a view: the whole padded string as one, made before
 // the clock (in Bench) on both sides.
@@ -2722,9 +2764,16 @@ std::size_t std_edit_distance(const std::string& a, const std::string& b) {
         row[0] = j;
         for (std::size_t i = 1; i <= a.size(); ++i) {
             const std::size_t up = row[i];
-            row[i] = std::min({diag + (a[i - 1] != b[j - 1] ? 1u : 0u),
-                               row[i - 1] + 1,
-                               up + 1});
+            // Not std::min({a, b, c}): MSVC needs <algorithm> for that
+            // overload, and MinGW's windows.h defines min as a macro.
+            std::size_t best = diag + (a[i - 1] != b[j - 1] ? 1u : 0u);
+            if (row[i - 1] + 1 < best) {
+                best = row[i - 1] + 1;
+            }
+            if (up + 1 < best) {
+                best = up + 1;
+            }
+            row[i] = best;
             diag = up;
         }
     }
@@ -2902,7 +2951,7 @@ int run_checks() {
                 if (i > 0) {
                     const std::string& u = bench.pieces[i - 1];
                     bad += (mystr_cmp_lex(p, s) < 0) != (u.compare(t) < 0);
-                    bad += mystr_eq_cstr(p, t.c_str()) != (u == t ? 1 : 0);
+                    bad += mystr_eq_cstr(p, t.c_str()) != (u == t ? 1u : 0u);
                 }
                 const MyStr* up = mystr_to_upper(a, s);
                 std::string want = t;
@@ -3003,6 +3052,15 @@ int run_checks() {
                     bad += mystr_ends_with_nocase(s, nd) !=
                            (uint32_t)std_ends_with_nocase(t, nd);
                 }
+                // The rows time these needles: a hit (the pieces end in
+                // "xx") and a miss.
+                const char* const tails[] = {"XX", "XY"};
+                for (const char* tail : tails) {
+                    bad += mystr_ends_with_nocase(s, tail) !=
+                           (uint32_t)std_ends_with_nocase(t, tail);
+                }
+                bad += mystr_rfind_any(s, ":;") !=
+                       (uint32_t)t.find_last_of(":;");
                 {
                     uint32_t wn = 0;
                     MyStrView* w = mystr_fields(a, bench.word_strs_at[i], &wn);
