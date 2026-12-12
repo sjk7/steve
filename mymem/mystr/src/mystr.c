@@ -2371,47 +2371,106 @@ uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
     return 1;
 }
 
-MySlice** mystr_split(MyArena* arena, const MyStr* s, const char* sep,
-                      uint32_t* count) {
+// The pieces of `s` between each `sep` (`n` bytes long), into `views`,
+// which has room for all of them; returns how many there are.
+static uint32_t split_into(MyStrView* views, const MyStr* s, const char* sep,
+                           size_t n) {
+
+    const char* bytes = s->bytes;
+    const uint32_t len = s->len;
+    uint32_t pos = 0;
+    uint32_t k = 0;
+#ifdef MYSTR_SWAR
+    if (n == 1 && len >= 8) {
+        // A one-byte separator, nearly every call: one word compare finds
+        // every separator among eight bytes, and each set bit ends a piece,
+        // so there is no search call per piece. The last 1 to 7 bytes are
+        // the word that ends the string, shifted past the bytes already seen.
+        const uint64_t c8 = BYTES_01 * (uchar)sep[0];
+        uint32_t i = 0;
+        for (; len - i >= 8; i += 8) {
+            uint64_t m = byte_matches(bytes + i, c8);
+            while (m != 0) {
+                const uint32_t at = i + (low_bit(m) >> 3);
+                views[k].data = (const uchar*)bytes + pos;
+                views[k].len = at - pos;
+                ++k;
+                pos = at + 1;
+                m &= m - 1;
+            }
+        }
+        if (i < len) {
+            const unsigned skip = 8u - (len - i);
+            uint64_t m = byte_matches(bytes + len - 8, c8) >> (skip * 8u);
+            while (m != 0) {
+                const uint32_t at = i + (low_bit(m) >> 3);
+                views[k].data = (const uchar*)bytes + pos;
+                views[k].len = at - pos;
+                ++k;
+                pos = at + 1;
+                m &= m - 1;
+            }
+        }
+        views[k].data = (const uchar*)bytes + pos;
+        views[k].len = len - pos;
+        return k + 1;
+    }
+#endif
+    for (;;) {
+        // A one-byte separator, nearly every call, needs no find_bytes:
+        // find_byte says where each piece ends.
+        const uint32_t at = n == 1 ? find_byte(bytes, len, pos, sep[0])
+                                   : find_bytes(bytes, len, pos, sep, n);
+        if (at == MYSTR_NPOS) {
+            views[k].data = (const uchar*)bytes + pos;
+            views[k].len = len - pos;
+            return k + 1;
+        }
+        views[k].data = (const uchar*)bytes + pos;
+        views[k].len = at - pos;
+        ++k;
+        pos = at + (uint32_t)n;
+    }
+}
+
+// One pass when it can: a string of len bytes has at most len / n + 1
+// pieces, and when the arena has that much room committed the views are
+// written straight into it and the room not used is given back, as a
+// builder gives back its spare room. Only a string whose worst case does not
+// fit counts its separators first, to push exactly what it needs.
+MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
+                       uint32_t* count) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
         (void)empty_separator();
         return NULL;
     }
-    const uint32_t pieces = mystr_count(s, sep) + 1;
-    // One push: the views first, then the array of pointers to them. A
-    // MySlice holds a pointer, so its size is a multiple of a pointer's
-    // alignment and the array after the views is aligned. Inline when the
-    // room is there; mymem_arena_push checks and reports the rest.
-    const size_t each = sizeof(MySlice) + sizeof(MySlice*);
-    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MySlice);
-    uchar* room = (uint64_t)pieces * each <= MYMEM_MAX_SIZE
-                      ? (uchar*)push(arena, each * pieces, align)
-                      : (uchar*)mymem_arena_push(arena, each, pieces, align);
-    if (room == NULL) {
-        return NULL;
-    }
-    MySlice* views = (MySlice*)(void*)room;
-    MySlice** out = (MySlice**)(void*)(room + sizeof(MySlice) * pieces);
-    // A one-byte separator, nearly every call, needs no strlen and no
-    // find_bytes: find_byte says where each piece ends.
-    const char one = sep[0];
-    uint32_t pos = 0;
-    for (uint32_t i = 0; i < pieces; ++i) {
-        // The count found pieces - 1 separators, so the last piece runs to
-        // the end and every other one ends at the next separator.
-        const uint32_t at = i + 1 == pieces ? s->len
-                            : n == 1
-                                ? find_byte(s->bytes, s->len, pos, one)
-                                : find_bytes(s->bytes, s->len, pos, sep, n);
-        views[i].data = (const uchar*)s->bytes + pos;
-        views[i].len = at - pos;
-        out[i] = &views[i];
-        pos = at + (uint32_t)n;
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
+    const uint64_t most = (uint64_t)(s->len / n) + 1;
+    MyStrView* views = NULL;
+    uint32_t pieces = 0;
+    if (most * sizeof(MyStrView) + align <
+        (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
+        int fast = 0;
+        views = (MyStrView*)mymem_arena_push_fast(
+            arena, (size_t)most * sizeof(MyStrView), align, &fast);
+        pieces = split_into(views, s, sep, n);
+        mymem_arena_discard_to(
+            arena, (uint32_t)((const uchar*)(views + pieces) - arena->data));
+    } else {
+        pieces = mystr_count(s, sep) + 1;
+        const size_t each = sizeof(MyStrView);
+        views = (uint64_t)pieces * each <= MYMEM_MAX_SIZE
+                    ? (MyStrView*)push(arena, each * pieces, align)
+                    : (MyStrView*)mymem_arena_push(arena, each, pieces, align);
+        if (views == NULL) {
+            return NULL;
+        }
+        (void)split_into(views, s, sep, n);
     }
     *count = pieces;
-    return out;
+    return views;
 }
 
 // --- Making new strings from old ones ----------------------------------------

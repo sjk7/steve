@@ -137,14 +137,14 @@ static void pieces(MyArena* arena) {
     /* split gives every field at once; slice_trim tidies one. */
     MyStr* csv = mystr_new(arena, "alice, 30 ,,London");
     uint32_t n = 0;
-    MySlice** fields = mystr_split(arena, csv, ",", &n);
+    MyStrView* fields = mystr_split(arena, csv, ",", &n);
     printf("    split(\",\") gives %u fields\n", n);
     for (uint32_t i = 0; i < n; ++i) {
-        show("  field, trimmed", mystr_slice_trim(fields[i]));
+        show("  field, trimmed", mystr_slice_trim((const MySlice*)&fields[i]));
     }
     CHECK(n == 4);
-    CHECK(view_is(mystr_slice_trim(fields[1]), "30"));
-    CHECK(mymem_slice_len(fields[2]) == 0);
+    CHECK(view_is(mystr_slice_trim((const MySlice*)&fields[1]), "30"));
+    CHECK(fields[2].len == 0);
 
     /* split_next walks the same fields with no allocation at all. */
     uint32_t pos = 0;
@@ -205,14 +205,14 @@ static void numbers(MyArena* arena) {
     /* The slice forms read fields straight out of a split. */
     MyStr* row = mystr_new(arena, "7,2.5,-1");
     uint32_t n = 0;
-    MySlice** f = mystr_split(arena, row, ",", &n);
+    MyStrView* f = mystr_split(arena, row, ",", &n);
     uint64_t count = 0;
     double price = 0;
     int64_t delta = 0;
     CHECK(n == 3);
-    CHECK(mystr_slice_to_u64(f[0], &count) && count == 7);
-    CHECK(mystr_slice_to_double(f[1], &price) && price == 2.5);
-    CHECK(mystr_slice_to_i64(f[2], &delta) && delta == -1);
+    CHECK(mystr_slice_to_u64((const MySlice*)&f[0], &count) && count == 7);
+    CHECK(mystr_slice_to_double((const MySlice*)&f[1], &price) && price == 2.5);
+    CHECK(mystr_slice_to_i64((const MySlice*)&f[2], &delta) && delta == -1);
     printf("    fields of \"%s\":     %llu, %g, %lld\n",
            mystr_cstr(row),
            (unsigned long long)count,
