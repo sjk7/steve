@@ -302,6 +302,8 @@ struct Bench {
     std::vector<std::string> ints;    // number_for(i) as text
     std::vector<std::string> uints;   // its magnitude: no sign
     std::vector<std::string> doubles; // number_for(i) / 1000, "%.3f"
+    std::vector<std::string> words;   // the csv piece with ' ' for ','
+    std::vector<std::string> lines;   // the csv piece with '\n' for ','
 
     // The mystr side: the same text, one arena per set.
     MyArena* strs;
@@ -310,12 +312,16 @@ struct Bench {
     MyArena* int_strs;
     MyArena* uint_strs;
     MyArena* double_strs;
+    MyArena* word_strs;
+    MyArena* line_strs;
     const MyStr** strs_at; // string i of each set, in the `made` arena
     const MyStr** padded_strs_at;
     const MyStr** csv_strs_at;
     const MyStr** int_strs_at;
     const MyStr** uint_strs_at;
     const MyStr** double_strs_at;
+    const MyStr** word_strs_at;
+    const MyStr** line_strs_at;
 
     // Made before the clock, in one arena of their own: the whole of each
     // string as a view, for the rows that start from a view (as std's start
@@ -1075,9 +1081,10 @@ MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
 
 Bench::Bench(long size, long n)
     : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
-      int_strs(NULL), uint_strs(NULL), double_strs(NULL), strs_at(NULL),
-      padded_strs_at(NULL), csv_strs_at(NULL), int_strs_at(NULL),
-      uint_strs_at(NULL), double_strs_at(NULL), made(NULL), padded_views(NULL),
+      int_strs(NULL), uint_strs(NULL), double_strs(NULL), word_strs(NULL),
+      line_strs(NULL), strs_at(NULL), padded_strs_at(NULL), csv_strs_at(NULL),
+      int_strs_at(NULL), uint_strs_at(NULL), double_strs_at(NULL),
+      word_strs_at(NULL), line_strs_at(NULL), made(NULL), padded_views(NULL),
       int_views(NULL), uint_views(NULL), double_views(NULL), join_parts(NULL),
       scratch_arena(NULL) {
 
@@ -1088,6 +1095,8 @@ Bench::Bench(long size, long n)
     ints.reserve(count);
     uints.reserve(count);
     doubles.reserve(count);
+    words.reserve(count);
+    lines.reserve(count);
     for (long i = 0; i < n; ++i) {
         char out[16];
         std::string piece;
@@ -1099,6 +1108,10 @@ Bench::Bench(long size, long n)
             c[k] = ',';
         }
         csv.push_back(c);
+        std::replace(c.begin(), c.end(), ',', ' ');
+        words.push_back(c);
+        std::replace(c.begin(), c.end(), ' ', '\n');
+        lines.push_back(c);
         const long long v = number_for(i);
         ints.push_back(std::to_string(v));
         uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
@@ -1117,8 +1130,10 @@ Bench::Bench(long size, long n)
     int_strs = strings_arena(ints);
     uint_strs = strings_arena(uints);
     double_strs = strings_arena(doubles);
+    word_strs = strings_arena(words);
+    line_strs = strings_arena(lines);
 
-    made = start_arena(count * (4 * sizeof(MyStrView) + 7 * sizeof(MyStr*)) +
+    made = start_arena(count * (4 * sizeof(MyStrView) + 9 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
     padded_strs_at = array_of(made, padded_strs, n);
@@ -1126,6 +1141,8 @@ Bench::Bench(long size, long n)
     int_strs_at = array_of(made, int_strs, n);
     uint_strs_at = array_of(made, uint_strs, n);
     double_strs_at = array_of(made, double_strs, n);
+    word_strs_at = array_of(made, word_strs, n);
+    line_strs_at = array_of(made, line_strs, n);
     padded_views = views_of(made, padded_strs_at, n);
     int_views = views_of(made, int_strs_at, n);
     uint_views = views_of(made, uint_strs_at, n);
@@ -1145,6 +1162,8 @@ Bench::~Bench() {
                          int_strs,
                          uint_strs,
                          double_strs,
+                         word_strs,
+                         line_strs,
                          made,
                          scratch_arena};
     for (MyArena* a : arenas) {
@@ -1762,6 +1781,397 @@ uint64_t split_next_std(Bench& bench, long n) {
     }
     return sum;
 }
+// --- Replace, cut, fields, lines, any-sets, nocase, split into strings ------
+
+// A row that makes one string per piece: mystr's in the reuse arena, std's
+// kept in a vector (as CASE_ROW).
+#define MAKE_ROW(name, mystrs, strs, mystr_expr, std_expr)                     \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
+                                                                               \
+        MyArena* a = bench.scratch(bench.bytes_for(n) * 2);                    \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const MyStr* s = bench.mystrs##_at[i];                             \
+            sum += sum_of(mystr_expr);                                         \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(Bench& bench, long n) {                                \
+                                                                               \
+        std::vector<std::string>& kept = bench.strings;                        \
+        kept.clear();                                                          \
+        kept.reserve((std::size_t)n);                                          \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const std::string& s = strs[(std::size_t)i];                       \
+            kept.push_back(std_expr);                                          \
+            sum += std_sum(kept.back());                                       \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+// The usual replace-all: find, append the run before, append the new text.
+std::string std_replace_all(const std::string& s, std::string_view from,
+                            std::string_view to) {
+
+    std::string out;
+    out.reserve(s.size());
+    std::size_t pos = 0;
+    for (;;) {
+        const std::size_t at = s.find(from.data(), pos, from.size());
+        if (at == std::string::npos) {
+            break;
+        }
+        out.append(s, pos, at - pos);
+        out.append(to);
+        pos = at + from.size();
+    }
+    out.append(s, pos, std::string::npos);
+    return out;
+}
+
+std::string std_replace_first(const std::string& s, std::string_view from,
+                              std::string_view to) {
+
+    std::string out = s;
+    const std::size_t at = out.find(from.data(), 0, from.size());
+    if (at != std::string::npos) {
+        out.replace(at, from.size(), to);
+    }
+    return out;
+}
+
+std::string std_replace_char(const std::string& s, char from, char to) {
+
+    std::string out = s;
+    std::replace(out.begin(), out.end(), from, to);
+    return out;
+}
+
+// Shrinking: "xx" is most of every piece. Growing: one "k" at the start.
+MAKE_ROW(replace_all_shrink, strs, bench.pieces,
+         mystr_replace_all(a, s, "xx", "y"), std_replace_all(s, "xx", "y"))
+MAKE_ROW(replace_all_grow, strs, bench.pieces,
+         mystr_replace_all(a, s, "k", "key"), std_replace_all(s, "k", "key"))
+MAKE_ROW(replace_first, strs, bench.pieces, mystr_replace_first(a, s, ":", "="),
+         std_replace_first(s, ":", "="))
+MAKE_ROW(replace_char, strs, bench.pieces, mystr_replace_char(a, s, 'x', 'y'),
+         std_replace_char(s, 'x', 'y'))
+
+// Cut at a separator: both halves as views, nothing kept.
+inline uint64_t cut_sum(uint32_t found, MyStrView b, MyStrView a) {
+
+    return 1 + (uint64_t)found + b.len + 2 * (uint64_t)a.len;
+}
+
+inline uint64_t std_cut_sum(std::string_view s, std::size_t at, std::size_t n) {
+
+    if (at == std::string_view::npos) {
+        return 1 + (uint64_t)s.size();
+    }
+    const std::string_view b = s.substr(0, at);
+    const std::string_view a = s.substr(at + n);
+    return 2 + (uint64_t)b.size() + 2 * (uint64_t)a.size();
+}
+
+#define CUT_ROW(name, fn, sep, std_find)                                       \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            MyStrView b;                                                       \
+            MyStrView a;                                                       \
+            const uint32_t f = fn(bench.strs_at[i], sep, &b, &a);              \
+            sum += cut_sum(f, b, a);                                           \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    uint64_t name##_std(Bench& bench, long n) {                                \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const std::string_view s = bench.pieces[(std::size_t)i];           \
+            sum += std_cut_sum(s, s.std_find(sep), std::strlen(sep));          \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+CUT_ROW(cut_hit, mystr_cut, ":", find)
+CUT_ROW(cut_miss, mystr_cut, "#", find)
+CUT_ROW(rcut_hit, mystr_rcut, ":", rfind)
+CUT_ROW(rcut_miss, mystr_rcut, "#", rfind)
+
+// The words of each piece (a ' ' every 4th byte), all kept as views.
+inline bool std_is_space(char c) {
+
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+uint64_t fields_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(
+        (std::size_t)n * (((std::size_t)bench.piece_size / 2 + 2) * 16 + 64));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t count = 0;
+        MyStrView* w = mystr_fields(a, bench.word_strs_at[i], &count);
+        if (w == NULL) {
+            return 0;
+        }
+        sum += 1 + (uint64_t)count;
+    }
+    return sum;
+}
+
+uint64_t fields_std(Bench& bench, long n) {
+
+    std::vector<std::string_view>& kept = bench.views;
+    kept.clear();
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string_view s = bench.words[(std::size_t)i];
+        std::size_t count = 0;
+        std::size_t k = 0;
+        while (k < s.size()) {
+            while (k < s.size() && std_is_space(s[k])) {
+                ++k;
+            }
+            if (k == s.size()) {
+                break;
+            }
+            const std::size_t start = k;
+            while (k < s.size() && !std_is_space(s[k])) {
+                ++k;
+            }
+            kept.push_back(s.substr(start, k - start));
+            ++count;
+        }
+        sum += 1 + (uint64_t)count;
+    }
+    return sum;
+}
+
+// The lines of each piece (a '\n' every 4th byte), all kept as views.
+uint64_t lines_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(
+        (std::size_t)n * (((std::size_t)bench.piece_size / 4 + 2) * 24 + 64));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t count = 0;
+        MyStrView* l = mystr_lines(a, bench.line_strs_at[i], &count);
+        if (l == NULL) {
+            return 0;
+        }
+        sum += 1 + (uint64_t)count;
+    }
+    return sum;
+}
+
+uint64_t lines_std(Bench& bench, long n) {
+
+    std::vector<std::string_view>& kept = bench.views;
+    kept.clear();
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string_view s = bench.lines[(std::size_t)i];
+        std::size_t count = 0;
+        std::size_t pos = 0;
+        while (pos < s.size()) {
+            std::size_t at = s.find('\n', pos);
+            if (at == std::string_view::npos) {
+                at = s.size();
+            }
+            std::string_view line = s.substr(pos, at - pos);
+            if (!line.empty() && line.back() == '\r') {
+                line.remove_suffix(1);
+            }
+            kept.push_back(line);
+            ++count;
+            pos = at + 1;
+        }
+        sum += 1 + (uint64_t)count;
+    }
+    return sum;
+}
+
+std::string_view std_trim_prefix(std::string_view s, std::string_view p) {
+
+    if (s.size() >= p.size() && s.compare(0, p.size(), p) == 0) {
+        s.remove_prefix(p.size());
+    }
+    return s;
+}
+
+std::string_view std_trim_suffix(std::string_view s, std::string_view p) {
+
+    if (s.size() >= p.size() &&
+        s.compare(s.size() - p.size(), p.size(), p) == 0) {
+        s.remove_suffix(p.size());
+    }
+    return s;
+}
+
+std::string_view std_trim_set(std::string_view v, const char* set) {
+
+    const std::size_t b = v.find_first_not_of(set);
+    if (b == std::string_view::npos) {
+        return v.substr(v.size());
+    }
+    const std::size_t e = v.find_last_not_of(set);
+    return v.substr(b, e + 1 - b);
+}
+
+VIEW_ROW(trim_prefix_hit, strs, bench.pieces, mystr_trim_prefix(s, "k"),
+         std_trim_prefix(s, "k"))
+VIEW_ROW(trim_prefix_miss, strs, bench.pieces, mystr_trim_prefix(s, "q"),
+         std_trim_prefix(s, "q"))
+VIEW_ROW(trim_suffix_hit, strs, bench.pieces, mystr_trim_suffix(s, "x"),
+         std_trim_suffix(s, "x"))
+VIEW_ROW(trim_suffix_miss, strs, bench.pieces, mystr_trim_suffix(s, "y"),
+         std_trim_suffix(s, "y"))
+VIEW_ROW(trim_chars, padded_strs, bench.padded, mystr_trim_chars(s, " \n"),
+         std_trim_set(s, " \n"))
+
+// Any-set searches: "k" or "x" stop at the first byte or two; the long set
+// holds every byte a piece has, so a miss reads it all.
+SEARCH_ROW(find_not_any_hit, pos_sum(mystr_find_not_any(s, "k")),
+           std_pos_sum(s.find_first_not_of("k")))
+SEARCH_ROW(find_not_any_miss, pos_sum(mystr_find_not_any(s, "k:x0123456789")),
+           std_pos_sum(s.find_first_not_of("k:x0123456789")))
+SEARCH_ROW(rfind_any_hit, pos_sum(mystr_rfind_any(s, ":;")),
+           std_pos_sum(s.find_last_of(":;")))
+SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;")),
+           std_pos_sum(s.find_last_of("#;")))
+SEARCH_ROW(rfind_not_any_hit, pos_sum(mystr_rfind_not_any(s, "x")),
+           std_pos_sum(s.find_last_not_of("x")))
+SEARCH_ROW(rfind_not_any_miss, pos_sum(mystr_rfind_not_any(s, "k:x0123456789")),
+           std_pos_sum(s.find_last_not_of("k:x0123456789")))
+
+// Without case: std::search, std::equal with the same ASCII fold.
+std::size_t std_find_nocase(const std::string& s, const char* needle) {
+
+    const char* const e = needle + std::strlen(needle);
+    const auto at = std::search(s.begin(), s.end(), needle, e, eq_folded);
+    return at == s.end() && needle != e ? std::string::npos
+                                        : (std::size_t)(at - s.begin());
+}
+
+bool std_starts_with_nocase(const std::string& s, const char* p) {
+
+    const std::size_t n = std::strlen(p);
+    return s.size() >= n && std::equal(p, p + n, s.begin(), eq_folded);
+}
+
+bool std_ends_with_nocase(const std::string& s, const char* p) {
+
+    const std::size_t n = std::strlen(p);
+    return s.size() >= n &&
+           std::equal(p, p + n, s.end() - (std::ptrdiff_t)n, eq_folded);
+}
+
+SEARCH_ROW(find_nocase_hit, pos_sum(mystr_find_nocase(s, ":X")),
+           std_pos_sum(std_find_nocase(s, ":X")))
+SEARCH_ROW(find_nocase_miss, pos_sum(mystr_find_nocase(s, "XXY")),
+           std_pos_sum(std_find_nocase(s, "XXY")))
+SEARCH_ROW(starts_with_nocase_hit,
+           1 + (uint64_t)mystr_starts_with_nocase(s, "K"),
+           1 + (uint64_t)std_starts_with_nocase(s, "K"))
+SEARCH_ROW(starts_with_nocase_miss,
+           1 + (uint64_t)mystr_starts_with_nocase(s, "Q"),
+           1 + (uint64_t)std_starts_with_nocase(s, "Q"))
+SEARCH_ROW(ends_with_nocase_hit, 1 + (uint64_t)mystr_ends_with_nocase(s, "XX"),
+           1 + (uint64_t)std_ends_with_nocase(s, "XX"))
+SEARCH_ROW(ends_with_nocase_miss, 1 + (uint64_t)mystr_ends_with_nocase(s, "XY"),
+           1 + (uint64_t)std_ends_with_nocase(s, "XY"))
+
+// Split each CSV piece into owning strings: mystr's in the arena (plain, or
+// interned so equal pieces are one string), std's as std::string in a
+// vector (or in an unordered_set, for the interned row).
+uint64_t split_strs_bytes(const Bench& bench, long n) {
+
+    return (uint64_t)n * (((uint64_t)bench.piece_size / 4 + 2) * 48 + 64);
+}
+
+uint64_t split_strs_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch((std::size_t)split_strs_bytes(bench, n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t count = 0;
+        MyStr** parts = mystr_split_strs(
+            a, bench.csv_strs_at[i], ",", &count, 0);
+        if (parts == NULL) {
+            return 0;
+        }
+        for (uint32_t k = 0; k < count; ++k) {
+            sum += sum_of(parts[k]);
+        }
+    }
+    return sum;
+}
+
+uint64_t split_strs_std(Bench& bench, long n) {
+
+    std::vector<std::string>& kept = bench.strings;
+    kept.clear();
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string& s = bench.csv[(std::size_t)i];
+        std::size_t pos = 0;
+        for (;;) {
+            const std::size_t at = s.find(',', pos);
+            const std::size_t end = at == std::string::npos ? s.size() : at;
+            kept.emplace_back(s, pos, end - pos);
+            sum += std_sum(kept.back());
+            if (at == std::string::npos) {
+                break;
+            }
+            pos = at + 1;
+        }
+    }
+    return sum;
+}
+
+uint64_t split_strs_intern_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch((std::size_t)split_strs_bytes(bench, n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        uint32_t count = 0;
+        MyStr** parts = mystr_split_strs(
+            a, bench.csv_strs_at[i], ",", &count, MYSTR_SPLIT_INTERN);
+        if (parts == NULL) {
+            return 0;
+        }
+        for (uint32_t k = 0; k < count; ++k) {
+            sum += sum_of(parts[k]);
+        }
+    }
+    return sum;
+}
+
+uint64_t split_strs_intern_std(Bench& bench, long n) {
+
+    std::unordered_set<std::string>& seen = bench.set;
+    seen.clear();
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string_view s = bench.csv[(std::size_t)i];
+        std::size_t pos = 0;
+        for (;;) {
+            const std::size_t at = s.find(',', pos);
+            const std::size_t end = at == std::string_view::npos ? s.size()
+                                                                 : at;
+            sum += std_sum(*seen.emplace(s.substr(pos, end - pos)).first);
+            if (at == std::string_view::npos) {
+                break;
+            }
+            pos = at + 1;
+        }
+    }
+    return sum;
+}
 #endif // HAVE_STRING_VIEW
 
 // --- The table
@@ -1930,6 +2340,112 @@ int run_checks() {
                      ++k) {
                     bad += std::string_view((const char*)parts[k].data,
                                             parts[k].len) != want_parts[k];
+                }
+                // Batch A, each against the std code its row times.
+                const auto same = [](const MyStr* m, const std::string& w) {
+                    return m != NULL && w == mystr_cstr(m) &&
+                           mystr_len(m) == w.size();
+                };
+                const auto sv = [](MyStrView v) {
+                    return std::string_view((const char*)v.data, v.len);
+                };
+                bad += !same(mystr_replace_all(a, s, "xx", "y"),
+                             std_replace_all(t, "xx", "y"));
+                bad += !same(mystr_replace_all(a, s, "k", "key"),
+                             std_replace_all(t, "k", "key"));
+                bad += !same(mystr_replace_first(a, s, ":", "="),
+                             std_replace_first(t, ":", "="));
+                bad += !same(mystr_replace_char(a, s, 'x', 'y'),
+                             std_replace_char(t, 'x', 'y'));
+                const char* seps[] = {":", "#", "x", "xx"};
+                for (const char* sep : seps) {
+                    MyStrView bf;
+                    MyStrView af;
+                    const std::string_view tv2 = t;
+                    const uint32_t f = mystr_cut(s, sep, &bf, &af);
+                    bad += cut_sum(f, bf, af) !=
+                           std_cut_sum(tv2, tv2.find(sep), std::strlen(sep));
+                    const uint32_t rf = mystr_rcut(s, sep, &bf, &af);
+                    bad += cut_sum(rf, bf, af) !=
+                           std_cut_sum(tv2, tv2.rfind(sep), std::strlen(sep));
+                    bad += sv(mystr_trim_prefix(s, sep)) !=
+                           std_trim_prefix(t, sep);
+                    bad += sv(mystr_trim_suffix(s, sep)) !=
+                           std_trim_suffix(t, sep);
+                    bad += mystr_find_not_any(s, sep) !=
+                           (uint32_t)t.find_first_not_of(sep);
+                    bad += mystr_rfind_any(s, sep) !=
+                           (uint32_t)t.find_last_of(sep);
+                    bad += mystr_rfind_not_any(s, sep) !=
+                           (uint32_t)t.find_last_not_of(sep);
+                }
+                bad += sv(mystr_trim_chars(ps, " \n")) !=
+                       std_trim_set(bench.padded[i], " \n");
+                const char* folded[] = {":X", "XXY", "K", "Q", "XX", "XY"};
+                for (const char* nd : folded) {
+                    bad += mystr_find_nocase(s, nd) !=
+                           (uint32_t)std_find_nocase(t, nd);
+                    bad += mystr_starts_with_nocase(s, nd) !=
+                           (uint32_t)std_starts_with_nocase(t, nd);
+                    bad += mystr_ends_with_nocase(s, nd) !=
+                           (uint32_t)std_ends_with_nocase(t, nd);
+                }
+                {
+                    uint32_t wn = 0;
+                    MyStrView* w = mystr_fields(a, bench.word_strs_at[i], &wn);
+                    std::vector<std::string_view> want_w;
+                    const std::string_view ws = bench.words[i];
+                    for (std::size_t k = 0; k < ws.size();) {
+                        while (k < ws.size() && std_is_space(ws[k])) {
+                            ++k;
+                        }
+                        const std::size_t st = k;
+                        while (k < ws.size() && !std_is_space(ws[k])) {
+                            ++k;
+                        }
+                        if (k > st) {
+                            want_w.push_back(ws.substr(st, k - st));
+                        }
+                    }
+                    bad += w == NULL || wn != want_w.size();
+                    for (uint32_t k = 0;
+                         w != NULL && k < wn && k < want_w.size();
+                         ++k) {
+                        bad += sv(w[k]) != want_w[k];
+                    }
+                    uint32_t ln = 0;
+                    MyStrView* l = mystr_lines(a, bench.line_strs_at[i], &ln);
+                    std::vector<std::string_view> want_l;
+                    const std::string_view ls = bench.lines[i];
+                    for (std::size_t pos = 0; pos < ls.size();) {
+                        std::size_t e = ls.find('\n', pos);
+                        e = e == std::string_view::npos ? ls.size() : e;
+                        want_l.push_back(ls.substr(pos, e - pos));
+                        pos = e + 1;
+                    }
+                    bad += l == NULL || ln != want_l.size();
+                    for (uint32_t k = 0;
+                         l != NULL && k < ln && k < want_l.size();
+                         ++k) {
+                        bad += sv(l[k]) != want_l[k];
+                    }
+                    uint32_t pn = 0;
+                    uint32_t in = 0;
+                    MyStr** pstr = mystr_split_strs(a, csv_s, ",", &pn, 0);
+                    MyStr** istr = mystr_split_strs(
+                        a, csv_s, ",", &in, MYSTR_SPLIT_INTERN);
+                    bad += pstr == NULL || istr == NULL ||
+                           pn != want_parts.size() || in != want_parts.size();
+                    for (uint32_t k = 0; pstr != NULL && istr != NULL &&
+                                         k < pn && k < want_parts.size();
+                         ++k) {
+                        bad += std::string_view(mystr_cstr(pstr[k]),
+                                                mystr_len(pstr[k])) !=
+                               want_parts[k];
+                        bad += std::string_view(mystr_cstr(istr[k]),
+                                                mystr_len(istr[k])) !=
+                               want_parts[k];
+                    }
                 }
 #endif
                 p = s;
@@ -2150,6 +2666,101 @@ int main(int argc, char** argv) {
          0},
         {"split vs string_view split", split_mystr, split_std, 0},
         {"split_next vs find loop", split_next_mystr, split_next_std, 0},
+        {"replace_all (shrink) vs find/append",
+         replace_all_shrink_mystr,
+         replace_all_shrink_std,
+         0},
+        {"replace_all (grow) vs find/append",
+         replace_all_grow_mystr,
+         replace_all_grow_std,
+         0},
+        {"replace_first vs find/replace",
+         replace_first_mystr,
+         replace_first_std,
+         0},
+        {"replace_char vs std::replace",
+         replace_char_mystr,
+         replace_char_std,
+         0},
+        {"cut (hit) vs find + views", cut_hit_mystr, cut_hit_std, 0},
+        {"cut (miss) vs find + views", cut_miss_mystr, cut_miss_std, 0},
+        {"rcut (hit) vs rfind + views", rcut_hit_mystr, rcut_hit_std, 0},
+        {"rcut (miss) vs rfind + views", rcut_miss_mystr, rcut_miss_std, 0},
+        {"fields vs string_view loop", fields_mystr, fields_std, 0},
+        {"lines vs string_view loop", lines_mystr, lines_std, 0},
+        {"trim_prefix (hit) vs compare",
+         trim_prefix_hit_mystr,
+         trim_prefix_hit_std,
+         0},
+        {"trim_prefix (miss) vs compare",
+         trim_prefix_miss_mystr,
+         trim_prefix_miss_std,
+         0},
+        {"trim_suffix (hit) vs compare",
+         trim_suffix_hit_mystr,
+         trim_suffix_hit_std,
+         0},
+        {"trim_suffix (miss) vs compare",
+         trim_suffix_miss_mystr,
+         trim_suffix_miss_std,
+         0},
+        {"trim_chars vs find_first/last_not_of",
+         trim_chars_mystr,
+         trim_chars_std,
+         0},
+        {"find_not_any (hit) vs find_first_not_of",
+         find_not_any_hit_mystr,
+         find_not_any_hit_std,
+         0},
+        {"find_not_any (miss) vs find_first_not_of",
+         find_not_any_miss_mystr,
+         find_not_any_miss_std,
+         0},
+        {"rfind_any (hit) vs find_last_of",
+         rfind_any_hit_mystr,
+         rfind_any_hit_std,
+         0},
+        {"rfind_any (miss) vs find_last_of",
+         rfind_any_miss_mystr,
+         rfind_any_miss_std,
+         0},
+        {"rfind_not_any (hit) vs find_last_not_of",
+         rfind_not_any_hit_mystr,
+         rfind_not_any_hit_std,
+         0},
+        {"rfind_not_any (miss) vs find_last_not_of",
+         rfind_not_any_miss_mystr,
+         rfind_not_any_miss_std,
+         0},
+        {"find_nocase (hit) vs std::search",
+         find_nocase_hit_mystr,
+         find_nocase_hit_std,
+         0},
+        {"find_nocase (miss) vs std::search",
+         find_nocase_miss_mystr,
+         find_nocase_miss_std,
+         0},
+        {"starts_with_nocase (hit) vs std::equal",
+         starts_with_nocase_hit_mystr,
+         starts_with_nocase_hit_std,
+         0},
+        {"starts_with_nocase (miss) vs std::equal",
+         starts_with_nocase_miss_mystr,
+         starts_with_nocase_miss_std,
+         0},
+        {"ends_with_nocase (hit) vs std::equal",
+         ends_with_nocase_hit_mystr,
+         ends_with_nocase_hit_std,
+         0},
+        {"ends_with_nocase (miss) vs std::equal",
+         ends_with_nocase_miss_mystr,
+         ends_with_nocase_miss_std,
+         0},
+        {"split_strs vs vector<string>", split_strs_mystr, split_strs_std, 0},
+        {"split_strs intern vs unordered_set",
+         split_strs_intern_mystr,
+         split_strs_intern_std,
+         0},
 #endif
     };
     const std::size_t nrow = sizeof rows / sizeof rows[0];
