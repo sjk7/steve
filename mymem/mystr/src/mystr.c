@@ -2086,6 +2086,23 @@ MYSTR_HOT_HELPER uint32_t find_bytes(const char* hay, uint32_t hay_len,
         }
         return MYSTR_NPOS;
     }
+    if (n >= 2 && n < 8 && from <= hay_len &&
+        (size_t)(hay_len - from) >= n + 8) {
+        // Longer: the first eight starts here too, so a hit near the start
+        // (most hits: a key's separator, a field's marker) never pays the
+        // general search's frame; a miss there goes on from start 8.
+        uint64_t m = byte_matches(hay + from, BYTES_01 * (uchar)needle[0]) &
+                     byte_matches(hay + from + n - 1,
+                                  BYTES_01 * (uchar)needle[n - 1]);
+        while (m != 0) {
+            const uint32_t at = from + (low_bit(m) >> 3);
+            if (middle_matches(hay + at, needle, n)) {
+                return at;
+            }
+            m &= m - 1;
+        }
+        return find_bytes_long(hay, hay_len, from + 8, needle, n);
+    }
 #endif
     return find_bytes_long(hay, hay_len, from, needle, n);
 }
