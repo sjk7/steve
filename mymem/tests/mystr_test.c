@@ -288,6 +288,90 @@ static void compares_match_memcmp(void) {
  * at end; a long one moves to the arena partway. Every way in and every
  * length across the move must give the same bytes as one plain copy, and the
  * arena must be free for other use while a short builder is open. */
+/* An in-place builder takes nothing from its arena until it ends, so the
+ * arena can be used while it is open: strings made, pushes given back,
+ * nested builders ended or abandoned, a clear. None of that may change the
+ * builder's bytes or anyone else's. */
+static void stack_builder_shares_arena(void) {
+
+    MyArena* a = mymem_arena_create(1u << 20);
+    assert(a != NULL);
+    for (int mode = 0; mode < 7; ++mode) {
+        mymem_arena_clear(a);
+        MyStr* before = mystr_new(a, "kept");
+        MyStrBuilderStorage storage;
+        MyStrBuilder* b = mystr_builder_init(&storage, a);
+        mystr_builder_add_cstr(b, "item ");
+        MyStr* other = NULL;
+        if (mode == 1) { /* a string made in the middle stays whole */
+            other = mystr_new(a, "middle-string-xyz");
+        } else if (mode == 2) { /* pushed and given back to the same mark */
+            const uint32_t mark = mymem_arena_get_used(a);
+            assert(mymem_arena_push(a, 40, 1, 1) != NULL);
+            memset(mymem_arena_get_data(a) + mark, '#', 40);
+            mymem_arena_pop_to(a, mark);
+        } else if (mode == 3) { /* a nested builder, ended */
+            MyStrBuilderStorage inner_storage;
+            MyStrBuilder* inner = mystr_builder_init(&inner_storage, a);
+            mystr_builder_add_cstr(inner, "INNER-INNER");
+            other = mystr_builder_end(inner);
+        } else if (mode == 4) { /* a nested builder, abandoned */
+            MyStrBuilderStorage inner_storage;
+            MyStrBuilder* inner = mystr_builder_init(&inner_storage, a);
+            mystr_builder_add_cstr(inner, "ABANDONED-ABANDONED");
+            mystr_builder_add_char(inner, '!');
+        } else if (mode == 5) { /* formatted text: no second copy */
+            mystr_builder_add_fmt(b, "%d-", 42);
+        } else if (mode == 6) { /* past the in-place room */
+            for (int i = 0; i < 30; ++i) {
+                mystr_builder_add_cstr(b, "0123456789");
+            }
+        }
+        mystr_builder_add_cstr(b, "k123:xxx");
+        mystr_builder_add_char(b, ';');
+        MyStr* s = mystr_builder_end(b);
+        assert(s != NULL);
+        char want[400] = "item ";
+        if (mode == 5) {
+            strcat(want, "42-");
+        } else if (mode == 6) {
+            for (int i = 0; i < 30; ++i) {
+                strcat(want, "0123456789");
+            }
+        }
+        strcat(want, "k123:xxx;");
+        assert(strcmp(mystr_cstr(s), want) == 0);
+        assert(mystr_len(s) == strlen(want));
+        assert(strcmp(mystr_cstr(before), "kept") == 0);
+        if (mode == 1) {
+            assert(strcmp(mystr_cstr(other), "middle-string-xyz") == 0);
+        } else if (mode == 3) {
+            assert(strcmp(mystr_cstr(other), "INNER-INNER") == 0);
+        }
+        /* The next string lands after it, unharmed by it. */
+        MyStr* after = mystr_new(a, "after");
+        assert(strcmp(mystr_cstr(after), "after") == 0);
+        assert(strcmp(mystr_cstr(s), want) == 0);
+        if (mode == 0) {
+            /* Nothing else ran: the string is made at the arena's top. */
+            assert((const void*)s ==
+                   (const void*)(mymem_arena_get_data(a) + 20));
+        }
+    }
+    /* A clear while it is open: the builder still ends with its bytes. */
+    mymem_arena_clear(a);
+    MyStrBuilderStorage storage;
+    MyStrBuilder* b = mystr_builder_init(&storage, a);
+    mystr_builder_add_cstr(b, "before-clear ");
+    mymem_arena_clear(a);
+    MyStr* z = mystr_new(a, "zzzzzzzzzzzzzzzzzzzzzzzzzz");
+    mystr_builder_add_cstr(b, "after");
+    MyStr* s = mystr_builder_end(b);
+    assert(strcmp(mystr_cstr(s), "before-clear after") == 0);
+    assert(strcmp(mystr_cstr(z), "zzzzzzzzzzzzzzzzzzzzzzzzzz") == 0);
+    mymem_arena_destroy(a);
+}
+
 static void stack_builder_in_place(void) {
 
     MyArena* a = mymem_arena_create(1u << 20);
@@ -990,6 +1074,7 @@ int mystr_test_main(void) {
     walk_matches_made();
     search_matches_naive();
     stack_builder_in_place();
+    stack_builder_shares_arena();
     doubles_match_strtod();
     string_functions();
     compares_match_memcmp();
