@@ -139,6 +139,24 @@ _Static_assert(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
 // bytes after len, hash and the arena id. No packing; the header is three
 // uint32_t, so the bytes start 12 bytes in.
 
+MYSTR_HOT const MyStr* mystr_first(const MyArena* arena) {
+
+    return arena->used_bytes != 0 ? (const MyStr*)(const void*)arena->data
+                                  : NULL;
+}
+
+// The push every string makes is (header + len + NUL) rounded up to 4, the
+// same sum new_exact, new_exact_other and alloc push.
+MYSTR_HOT const MyStr* mystr_next(const MyArena* arena, const MyStr* s) {
+
+    const uint32_t at = (uint32_t)((const uchar*)(const void*)s - arena->data) +
+                        (((uint32_t)sizeof(MyStr) + s->len + 4u) &
+                         ~(uint32_t)3);
+    return at < arena->used_bytes
+               ? (const MyStr*)(const void*)(arena->data + at)
+               : NULL;
+}
+
 MYSTR_HOT uint32_t mystr_eq(const MyStr* a, const MyStr* b) {
 
     if (a == b) {
@@ -200,6 +218,8 @@ typedef struct MyStrHotFunctions {
     uint32_t (*contains)(const MyStr*, const char*);
     uint32_t (*rfind)(const MyStr*, const char*);
     uint32_t (*find_char)(const MyStr*, char);
+    const MyStr* (*first)(const MyArena*);
+    const MyStr* (*next)(const MyArena*, const MyStr*);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
     MyStr* (*to_lower)(MyArena*, const MyStr*);
 } MyStrHotFunctions;
@@ -1714,6 +1734,8 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_contains,
                                                mystr_rfind,
                                                mystr_find_char,
+                                               mystr_first,
+                                               mystr_next,
                                                mystr_to_upper,
                                                mystr_to_lower};
 #endif

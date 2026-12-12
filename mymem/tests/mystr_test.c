@@ -508,6 +508,35 @@ static uint32_t naive_rfind(const char* h, size_t hn, const char* nd,
     return found;
 }
 
+/* mystr_first / mystr_next visit every string of an arena of strings, in
+ * the order made, for every length 0..40 and each way of making one. */
+static void walk_matches_made(void) {
+
+    MyArena* a = mymem_arena_create(1 << 16);
+    assert(a != NULL);
+    assert(mystr_first(a) == NULL); /* an empty arena has none */
+    const MyStr* made[123];
+    uint32_t count = 0;
+    char text[48];
+    for (uint32_t len = 0; len <= 40; ++len) {
+        for (uint32_t k = 0; k < len; ++k) {
+            text[k] = (char)('a' + (len + k) % 26);
+        }
+        text[len] = '\0';
+        made[count++] = mystr_new(a, text);
+        made[count] = mystr_new_n(a, text, len);
+        made[count + 1] = mystr_to_upper(a, made[count]);
+        count += 2;
+    }
+    uint32_t seen = 0;
+    for (const MyStr* s = mystr_first(a); s != NULL; s = mystr_next(a, s)) {
+        assert(seen < count && s == made[seen]);
+        ++seen;
+    }
+    assert(seen == count);
+    mymem_arena_destroy(a);
+}
+
 /* Random strings over a small alphabet, so needles are found often, checked
  * against the naive search, count and split. Needles run to 12 bytes, past
  * the 8-byte word, so a long needle's middle compare is reached on short
@@ -940,6 +969,7 @@ static void string_functions(void) {
 
 int mystr_test_main(void) {
 
+    walk_matches_made();
     search_matches_naive();
     stack_builder_in_place();
     doubles_match_strtod();
