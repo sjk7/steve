@@ -8,6 +8,15 @@
 // hash is 0 until first asked for (see mystr_hash). arena is the id of the
 // arena the string was made in (mymem_arena_id): a MyStr* from a different
 // arena, or one that has been popped and reused, is caught rather than read.
+
+// C only. MyStr's head and len share a union, and the library reads it by
+// either name: defined in C, undefined in C++ (only the member last written
+// may be read there). C++ code includes mystr.h alone, where MyStr is
+// incomplete, there is no MyStrHead, and mystr_len copies the length out.
+#ifdef __cplusplus
+#error "mystr_private.h is C only: include mystr.h from C++"
+#endif
+
 #include "mystr.h"
 #include <stdlib.h> /* _byteswap_* on MSVC */
 #include <string.h>
@@ -37,7 +46,7 @@
 // Reading either name is defined in C (C11 6.5.2.3: a union member read
 // as another reinterprets the bytes, and here both are the same uint32_t).
 // C++ forbids reading a union member that was not the last written, so
-// this header is C only; C++ sees MyStr as incomplete and uses MYSTR_HEAD.
+// this header is C only; C++ sees MyStr as incomplete and has no MyStrHead.
 struct MyStr {
     union {
         MyStrHead head; // the public base: mystr_len reads it in place

@@ -1417,6 +1417,226 @@ static void batch_b_matches_naive(void) {
     mymem_arena_destroy(a);
 }
 
+/* --- Batch C: base64, URL, edit distance, wrap, reverse ------------------- */
+
+static size_t naive_edit(const unsigned char* a, size_t an,
+                         const unsigned char* b, size_t bn) {
+
+    size_t row[200];
+    for (size_t i = 0; i <= an; ++i) {
+        row[i] = i;
+    }
+    for (size_t j = 1; j <= bn; ++j) {
+        size_t diag = row[0];
+        row[0] = j;
+        for (size_t i = 1; i <= an; ++i) {
+            const size_t up = row[i];
+            size_t best = diag + (a[i - 1] != b[j - 1]);
+            if (row[i - 1] + 1 < best) {
+                best = row[i - 1] + 1;
+            }
+            if (up + 1 < best) {
+                best = up + 1;
+            }
+            row[i] = best;
+            diag = up;
+        }
+    }
+    return row[an];
+}
+
+/* Greedy wrap by words: a word goes on the line if the line stays within
+ * `width`, else (if the line has a word already) a new line starts. */
+static void naive_wrap(char* s, size_t n, size_t width) {
+
+    size_t line = 0;
+    size_t i = 0;
+    int have_space = 0;
+    size_t space = 0;
+    while (i <= n) {
+        size_t e = i;
+        while (e < n && s[e] != ' ' && s[e] != '\n') {
+            ++e;
+        }
+        if (e - line > width && have_space) {
+            s[space] = '\n';
+            line = space + 1;
+        }
+        if (e == n) {
+            break;
+        }
+        if (s[e] == '\n') {
+            line = e + 1;
+            have_space = 0;
+        } else {
+            have_space = 1;
+            space = e;
+        }
+        i = e + 1;
+    }
+}
+
+static void batch_c_matches_naive(void) {
+
+    MyArena* a = mymem_arena_create(1 << 20);
+    assert(a != NULL);
+    const char b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned seed = 999u;
+    unsigned char h[160];
+    unsigned char g[160];
+    char out[160 * 3 + 8];
+    for (int round = 0; round < 20000; ++round) {
+        mymem_arena_clear(a);
+        const size_t hn = next_rand(&seed) % ((round & 7) == 0 ? 150 : 40);
+        const unsigned kind = next_rand(&seed) % 3;
+        for (size_t i = 0; i < hn; ++i) {
+            const unsigned r = next_rand(&seed);
+            h[i] = kind == 0   ? (unsigned char)r
+                   : kind == 1 ? (unsigned char)("ab-._~ %+/Z9"[r % 12])
+                               : (unsigned char)("ab   c\ndefg"[r % 11]);
+        }
+        MyStr* s = hn != 0 || (round & 1)
+                       ? mystr_new_exact(a, (const char*)h, hn)
+                       : NULL;
+
+        /* base64 */
+        {
+            size_t o = 0;
+            for (size_t i = 0; i < hn; i += 3) {
+                const unsigned long n3 = ((unsigned long)h[i] << 16) |
+                                         (i + 1 < hn
+                                              ? (unsigned long)h[i + 1] << 8
+                                              : 0) |
+                                         (i + 2 < hn ? h[i + 2] : 0);
+                out[o++] = b64[(n3 >> 18) & 63];
+                out[o++] = b64[(n3 >> 12) & 63];
+                out[o++] = i + 1 < hn ? b64[(n3 >> 6) & 63] : '=';
+                out[o++] = i + 2 < hn ? b64[n3 & 63] : '=';
+            }
+            MyStr* e = mystr_to_base64(a, s);
+            assert(e != NULL && mystr_len(e) == o &&
+                   memcmp(mystr_cstr(e), out, o) == 0);
+            MyStr* d = mystr_from_base64(a, e);
+            assert(d != NULL && mystr_len(d) == hn &&
+                   memcmp(mystr_cstr(d), h, hn) == 0);
+            if (o != 0) {
+                char bad[160 * 2];
+                memcpy(bad, out, o);
+                bad[next_rand(&seed) % o] = "!*- \x80"[round % 5];
+                int still = 1; /* a '=' put where one already was is fine */
+                for (size_t i = 0; i < o; ++i) {
+                    still &= bad[i] == out[i];
+                }
+                assert((mystr_from_base64(a, mystr_new_exact(a, bad, o)) !=
+                        NULL) == still);
+                assert(mystr_from_base64(a, mystr_new_exact(a, out, o - 1)) ==
+                       NULL);
+                /* Bits past the data must be zero. */
+                if (out[o - 1] == '=') {
+                    memcpy(bad, out, o);
+                    const size_t at = out[o - 2] == '=' ? o - 3 : o - 2;
+                    const char* c = strchr(b64, bad[at]);
+                    const size_t mask = out[o - 2] == '=' ? 15 : 3;
+                    if (((size_t)(c - b64) & mask) == 0) {
+                        bad[at] = b64[(size_t)(c - b64) + 1];
+                        assert(mystr_from_base64(
+                                   a, mystr_new_exact(a, bad, o)) == NULL);
+                    }
+                }
+            }
+        }
+
+        /* URL */
+        {
+            size_t o = 0;
+            for (size_t i = 0; i < hn; ++i) {
+                const unsigned char c = h[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                    c == '_' || c == '~') {
+                    out[o++] = (char)c;
+                } else {
+                    snprintf(out + o, 4, "%%%02X", c);
+                    o += 3;
+                }
+            }
+            MyStr* e = mystr_url_encode(a, s);
+            assert(e != NULL && mystr_len(e) == o &&
+                   memcmp(mystr_cstr(e), out, o) == 0);
+            MyStr* d = mystr_url_decode(a, e);
+            assert(d != NULL && mystr_len(d) == hn &&
+                   memcmp(mystr_cstr(d), h, hn) == 0);
+            /* Raw text: valid exactly when each '%' has two hex digits. */
+            int ok = 1;
+            for (size_t i = 0; i < hn; ++i) {
+                if (h[i] == '%') {
+                    uint32_t v = 0;
+                    unsigned char two[4] = {'0', '0', 0, 0};
+                    if (i + 2 < hn) {
+                        two[2] = h[i + 1];
+                        two[3] = h[i + 2];
+                    }
+                    if (i + 2 >= hn || !naive_hex4(two, 4, &v)) {
+                        ok = 0;
+                        break;
+                    }
+                    i += 2;
+                }
+            }
+            assert((mystr_url_decode(a, s) != NULL) == ok);
+        }
+
+        /* edit distance, against a second string much like the first */
+        {
+            size_t gn = hn;
+            memcpy(g, h, hn);
+            const unsigned edits = next_rand(&seed) % 6;
+            for (unsigned k = 0; k < edits; ++k) {
+                const unsigned r = next_rand(&seed) % 3;
+                if (r == 0 && gn != 0) {
+                    g[next_rand(&seed) % gn] = (unsigned char)('a' + k);
+                } else if (r == 1 && gn != 0) {
+                    const size_t at = next_rand(&seed) % gn;
+                    memmove(g + at, g + at + 1, gn - at - 1);
+                    --gn;
+                } else if (gn < sizeof g - 1) {
+                    const size_t at = next_rand(&seed) % (gn + 1);
+                    memmove(g + at + 1, g + at, gn - at);
+                    g[at] = (unsigned char)('A' + k);
+                    ++gn;
+                }
+            }
+            if (round % 5 == 0) { /* sometimes wholly different */
+                gn = next_rand(&seed) % 150;
+                for (size_t i = 0; i < gn; ++i) {
+                    g[i] = (unsigned char)("abc"[next_rand(&seed) % 3]);
+                }
+            }
+            MyStr* t2 = mystr_new_exact(a, (const char*)g, gn);
+            const size_t want = naive_edit(h, hn, g, gn);
+            assert(mystr_edit_distance(a, s, t2) == want);
+            assert(mystr_edit_distance(a, t2, s) == want);
+        }
+
+        /* wrap and reverse */
+        {
+            const size_t w = next_rand(&seed) % 12;
+            memcpy(out, h, hn);
+            naive_wrap(out, hn, w);
+            MyStr* wr = mystr_wrap(a, s, (uint32_t)w);
+            assert(wr != NULL && mystr_len(wr) == hn &&
+                   memcmp(mystr_cstr(wr), out, hn) == 0);
+            MyStr* rv = mystr_reverse(a, s);
+            assert(rv != NULL && mystr_len(rv) == hn);
+            for (size_t i = 0; i < hn; ++i) {
+                assert((unsigned char)mystr_cstr(rv)[i] == h[hn - 1 - i]);
+            }
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void doubles_match_strtod(void) {
 
     MyArena* a = mymem_arena_create(1 << 20);
@@ -1774,6 +1994,7 @@ int mystr_test_main(void) {
     search_matches_naive();
     batch_a_matches_naive();
     batch_b_matches_naive();
+    batch_c_matches_naive();
     eq_cstr_at_page_edges();
     stack_builder_in_place();
     stack_builder_shares_arena();

@@ -3661,6 +3661,22 @@ MYSTR_HOT_HELPER MyStrByteSet byte_set(const char* chars) {
     return set;
 }
 
+// The same for `n` bytes that need not end in a NUL (and may hold one).
+MYSTR_HOT_HELPER MyStrByteSet byte_set_n(const char* chars, uint32_t n) {
+
+    MyStrByteSet set = {0, 0, 0, 0};
+    for (uint32_t i = 0; i < n; ++i) {
+        const uchar c = (uchar)chars[i];
+        const uint64_t bit = 1ull << (c & 63u);
+        const unsigned q = c >> 6;
+        set.w0 |= q == 0 ? bit : 0;
+        set.w1 |= q == 1 ? bit : 0;
+        set.w2 |= q == 2 ? bit : 0;
+        set.w3 |= q == 3 ? bit : 0;
+    }
+    return set;
+}
+
 MYSTR_HOT_HELPER uint32_t in_byte_set(MyStrByteSet set, uchar c) {
 
     const unsigned q = c >> 6;
@@ -4729,4 +4745,501 @@ uint32_t mystr_glob(const MyStr* s, const char* pattern) {
         seg = next + 1;
     }
     return 1;
+}
+
+// --- Base64 ------------------------------------------------------------------
+
+#ifdef MYSTR_SWAR
+// Eight 6-bit values (one a byte, below 64) as their base64 characters,
+// with no table: 'A' + v, then a further offset for each range v has
+// passed (26: 'a', 52: '0', 62: '+', 63: '/'), the ranges found as
+// space_bytes finds them.
+static inline uint64_t base64_chars(uint64_t v) {
+
+    const uint64_t ge26 = ((v + BYTES_01 * (128u - 26u)) & BYTES_80) >> 7;
+    const uint64_t ge52 = ((v + BYTES_01 * (128u - 52u)) & BYTES_80) >> 7;
+    const uint64_t ge62 = ((v + BYTES_01 * (128u - 62u)) & BYTES_80) >> 7;
+    const uint64_t ge63 = ((v + BYTES_01 * (128u - 63u)) & BYTES_80) >> 7;
+    // Each byte's offset (mod 256): 65 below 26, 71 to 51, -4 to 61, -19
+    // for 62, -16 for 63, chosen by xor so no byte carries into the next.
+    const uint64_t off = BYTES_01 * 65u ^ ge26 * (65u ^ 71u) ^
+                         ge52 * (71u ^ 252u) ^ ge62 * (252u ^ 237u) ^
+                         ge63 * (237u ^ 240u);
+    // v + off per byte, mod 256: the low seven bits added, the top bit by
+    // xor, so no carry crosses a byte.
+    return ((v & BYTES_7F) + (off & BYTES_7F)) ^ ((v ^ off) & BYTES_80);
+}
+
+// The four 6-bit values of the three bytes at `p`, one a byte, first lowest.
+static inline uint64_t base64_split(const uchar* p) {
+
+    const uint32_t n = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    return (uint64_t)(n >> 18) | ((uint64_t)((n >> 12) & 63u) << 8) |
+           ((uint64_t)((n >> 6) & 63u) << 16) | ((uint64_t)(n & 63u) << 24);
+}
+#endif
+
+MyStr* mystr_to_base64(MyArena* arena, const MyStr* s) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint64_t out_len = ((uint64_t)len + 2) / 3 * 4;
+    if (out_len > MYSTR_MAX_LEN) {
+        return too_long((size_t)out_len);
+    }
+    MyStr* out = alloc(arena, (size_t)out_len);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    char* d = out->bytes;
+    const char chars[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    // Six bytes to eight characters a step.
+    for (; len - i >= 6; i += 6) {
+        const uint64_t v = base64_split(p + i) |
+                           (base64_split(p + i + 3) << 32);
+        const uint64_t w = base64_chars(v);
+        memcpy(d, &w, 8);
+        d += 8;
+    }
+#endif
+    for (; len - i >= 3; i += 3) {
+        const uint32_t n = ((uint32_t)p[i] << 16) | ((uint32_t)p[i + 1] << 8) |
+                           p[i + 2];
+        d[0] = chars[n >> 18];
+        d[1] = chars[(n >> 12) & 63u];
+        d[2] = chars[(n >> 6) & 63u];
+        d[3] = chars[n & 63u];
+        d += 4;
+    }
+    if (len - i == 1) {
+        d[0] = chars[p[i] >> 2];
+        d[1] = chars[(p[i] & 3u) << 4];
+        d[2] = '=';
+        d[3] = '=';
+    } else if (len - i == 2) {
+        const uint32_t n = ((uint32_t)p[i] << 8) | p[i + 1];
+        d[0] = chars[n >> 10];
+        d[1] = chars[(n >> 4) & 63u];
+        d[2] = chars[(n << 2) & 63u];
+        d[3] = '=';
+    }
+    return finish(arena, out, (uint32_t)out_len);
+}
+
+// One base64 character's value, or 64 if it is not one.
+static inline uint32_t base64_value(uchar c) {
+
+    if ((uint32_t)(c - 'A') < 26u) {
+        return (uint32_t)(c - 'A');
+    }
+    if ((uint32_t)(c - 'a') < 26u) {
+        return (uint32_t)(c - 'a') + 26u;
+    }
+    if ((uint32_t)(c - '0') < 10u) {
+        return (uint32_t)(c - '0') + 52u;
+    }
+    return c == '+' ? 62u : c == '/' ? 63u : 64u;
+}
+
+static MYMEM_COLD MyStr* bad_base64(MyArena* arena, MyStr* out) {
+
+    if (out != NULL) {
+        mymem_arena_discard_to(arena,
+                               (uint32_t)((const uchar*)out - arena->data));
+    }
+    (void)mymem_fail("cannot read base64: a length that is not a multiple "
+                     "of 4, a byte outside the alphabet, or bad padding");
+    return NULL;
+}
+
+// Padded base64 only (the length a multiple of 4, '=' only at the end, and
+// the bits past the data zero), so each text has one reading.
+MyStr* mystr_from_base64(MyArena* arena, const MyStr* s) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    if (len % 4 != 0) {
+        return bad_base64(arena, NULL);
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uint32_t pad = len == 0 ? 0
+                                  : (p[len - 1] == '=') + (p[len - 2] == '=');
+    if (pad == 1 && p[len - 2] == '=') {
+        return bad_base64(arena, NULL);
+    }
+    const uint32_t out_len = len / 4 * 3 - pad;
+    MyStr* out = alloc(arena, out_len);
+    if (out == NULL) {
+        return NULL;
+    }
+    uchar* d = (uchar*)out->bytes;
+    const uint32_t full = pad != 0 ? len - 4 : len; // groups with no '='
+    uint32_t i = 0;
+    for (; i < full; i += 4) {
+        const uint32_t a = base64_value(p[i]);
+        const uint32_t b = base64_value(p[i + 1]);
+        const uint32_t c = base64_value(p[i + 2]);
+        const uint32_t e = base64_value(p[i + 3]);
+        if ((a | b | c | e) > 63u) {
+            return bad_base64(arena, out);
+        }
+        const uint32_t n = (a << 18) | (b << 12) | (c << 6) | e;
+        d[0] = (uchar)(n >> 16);
+        d[1] = (uchar)(n >> 8);
+        d[2] = (uchar)n;
+        d += 3;
+    }
+    if (pad != 0) {
+        const uint32_t a = base64_value(p[i]);
+        const uint32_t b = base64_value(p[i + 1]);
+        const uint32_t c = pad == 1 ? base64_value(p[i + 2]) : 0;
+        if ((a | b | c) > 63u || (pad == 2 && (b & 15u) != 0) ||
+            (pad == 1 && (c & 3u) != 0)) {
+            return bad_base64(arena, out);
+        }
+        const uint32_t n = (a << 18) | (b << 12) | (c << 6);
+        d[0] = (uchar)(n >> 16);
+        if (pad == 1) {
+            d[1] = (uchar)(n >> 8);
+        }
+    }
+    return finish(arena, out, out_len);
+}
+
+// --- URL (percent) encoding --------------------------------------------------
+
+// RFC 3986's unreserved bytes, kept as they are: A-Z a-z 0-9 - . _ ~
+static inline uint32_t url_plain(uchar c) {
+
+    return (uint32_t)((c | 0x20u) - 'a') < 26u || (uint32_t)(c - '0') < 10u ||
+           c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+#ifdef MYSTR_SWAR
+// The high bit of each of the eight bytes at `p` that is not unreserved.
+static inline uint64_t url_specials(const char* p) {
+
+    const uint64_t x = mystr_read64((const uchar*)p);
+    const uint64_t x7 = x & BYTES_7F;
+    const uint64_t l = x7 | BYTES_01 * 0x20u;
+    const uint64_t alpha = (l + BYTES_01 * (128u - 'a')) &
+                           ~(l + BYTES_01 * (128u - 'z' - 1u));
+    const uint64_t digit = (x7 + BYTES_01 * (128u - '0')) &
+                           ~(x7 + BYTES_01 * (128u - '9' - 1u));
+    const uint64_t mark = zero_bytes(x ^ (BYTES_01 * (uchar)'-')) |
+                          zero_bytes(x ^ (BYTES_01 * (uchar)'.')) |
+                          zero_bytes(x ^ (BYTES_01 * (uchar)'_')) |
+                          zero_bytes(x ^ (BYTES_01 * (uchar)'~'));
+    const uint64_t plain = ((alpha | digit) & ~x & BYTES_80) | mark;
+    return ~plain & BYTES_80;
+}
+#endif
+
+static inline uint32_t next_url_special(const char* p, uint32_t len,
+                                        uint32_t i) {
+
+#ifdef MYSTR_SWAR
+    for (; len - i >= 8; i += 8) {
+        const uint64_t m = url_specials(p + i);
+        if (m != 0) {
+            return i + (low_bit(m) >> 3);
+        }
+    }
+#endif
+    while (i < len && url_plain((uchar)p[i])) {
+        ++i;
+    }
+    return i;
+}
+
+// Every byte but the unreserved ones as %XX (upper case hex): a copy when
+// there are none (found eight bytes a step), else counted, then the runs
+// between copied whole.
+MyStr* mystr_url_encode(MyArena* arena, const MyStr* s) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t first = next_url_special(p, len, 0);
+    if (first == len) {
+        return new_exact(arena, p, len);
+    }
+    uint64_t out_len = len;
+    for (uint32_t i = first; i < len; i = next_url_special(p, len, i + 1)) {
+        out_len += 2;
+    }
+    if (out_len > MYSTR_MAX_LEN) {
+        return too_long((size_t)out_len);
+    }
+    MyStr* out = alloc(arena, (size_t)out_len);
+    if (out == NULL) {
+        return NULL;
+    }
+    const char digits[] = "0123456789ABCDEF";
+    char* d = out->bytes;
+    uint32_t pos = 0;
+    for (uint32_t i = first; i < len; i = next_url_special(p, len, i + 1)) {
+        copy_run(d, p + pos, i - pos);
+        d += i - pos;
+        d[0] = '%';
+        d[1] = digits[(uchar)p[i] >> 4];
+        d[2] = digits[(uchar)p[i] & 15u];
+        d += 3;
+        pos = i + 1;
+    }
+    copy_run(d, p + pos, len - pos);
+    return finish(arena, out, (uint32_t)out_len);
+}
+
+// %XX to its byte; every other byte as it is ('+' too: form decoding's
+// '+' for space is the caller's choice). NULL for a '%' without two hex
+// digits after it.
+MyStr* mystr_url_decode(MyArena* arena, const MyStr* s) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    uint32_t at = find_byte(p, len, 0, '%');
+    if (at == MYSTR_NPOS) {
+        return new_exact(arena, p, len);
+    }
+    MyStr* out = alloc(arena, len);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    uint32_t pos = 0;
+    while (at != MYSTR_NPOS) {
+        copy_run(d, p + pos, at - pos);
+        d += at - pos;
+        const uint32_t hi = len - at >= 3 ? hex_value((uchar)p[at + 1]) : 16u;
+        const uint32_t lo = len - at >= 3 ? hex_value((uchar)p[at + 2]) : 16u;
+        if ((hi | lo) > 15u) {
+            mymem_arena_discard_to(arena,
+                                   (uint32_t)((const uchar*)out - arena->data));
+            (void)mymem_fail("cannot URL-decode: a '%%' without two hex "
+                             "digits after it");
+            return NULL;
+        }
+        *d++ = (char)((hi << 4) | lo);
+        pos = at + 3;
+        at = find_byte(p, len, pos, '%');
+    }
+    copy_run(d, p + pos, len - pos);
+    d += len - pos;
+    return finish_shorter(arena, out, (uint32_t)(d - out->bytes));
+}
+
+// --- Edit distance -----------------------------------------------------------
+
+// Myers' bit-parallel edit distance (in Hyyro's form) for a pattern of at
+// most 64 bytes: one column of the table is a word of vertical +1/-1
+// deltas, and each byte of the text updates it in a dozen word operations,
+// whatever the pattern's length. The pattern's bytes are found by a
+// 256-bit set and their masks kept in a 256-word table, of which only the
+// pattern's own entries are written (and read).
+static uint32_t edit_bits(const uchar* pat, uint32_t m, const uchar* txt,
+                          uint32_t n) {
+
+    uint64_t peq[256];
+    const MyStrByteSet in = byte_set_n((const char*)pat, m);
+    for (uint32_t i = 0; i < m; ++i) {
+        peq[pat[i]] = 0;
+    }
+    for (uint32_t i = 0; i < m; ++i) {
+        peq[pat[i]] |= 1ull << i;
+    }
+    uint64_t pv = m == 64 ? ~0ull : (1ull << m) - 1;
+    uint64_t mv = 0;
+    const uint64_t last = 1ull << (m - 1);
+    uint32_t score = m;
+    for (uint32_t j = 0; j < n; ++j) {
+        const uint64_t eq = in_byte_set(in, txt[j]) ? peq[txt[j]] : 0;
+        const uint64_t xv = eq | mv;
+        const uint64_t xh = (((eq & pv) + pv) ^ pv) | eq;
+        uint64_t ph = mv | ~(xh | pv);
+        uint64_t mh = pv & xh;
+        score += (ph & last) != 0;
+        score -= (mh & last) != 0;
+        ph = (ph << 1) | 1u;
+        mh <<= 1;
+        pv = mh | ~(xv | ph);
+        mv = ph & xv;
+    }
+    return score;
+}
+
+// The classic table, one row at a time, for two strings both past 64
+// bytes: a row of `m + 1` counts pushed in the arena and given back.
+static uint32_t edit_rows(MyArena* arena, const uchar* a, uint32_t m,
+                          const uchar* b, uint32_t n) {
+
+    const uint32_t mark = arena->used_bytes;
+    uint32_t* row = (uint32_t*)mymem_arena_push(
+        arena, sizeof(uint32_t), (size_t)m + 1, (uint32_t)sizeof(uint32_t));
+    if (row == NULL) {
+        return MYSTR_NPOS;
+    }
+    for (uint32_t i = 0; i <= m; ++i) {
+        row[i] = i;
+    }
+    for (uint32_t j = 1; j <= n; ++j) {
+        uint32_t diag = row[0];
+        row[0] = j;
+        for (uint32_t i = 1; i <= m; ++i) {
+            const uint32_t up = row[i];
+            const uint32_t sub = diag + (a[i - 1] != b[j - 1]);
+            const uint32_t ins = row[i - 1] + 1;
+            const uint32_t del = up + 1;
+            uint32_t best = sub < ins ? sub : ins;
+            best = best < del ? best : del;
+            row[i] = best;
+            diag = up;
+        }
+    }
+    const uint32_t d = row[m];
+    mymem_arena_discard_to(arena, mark);
+    return d;
+}
+
+// The common prefix and suffix cost nothing and are dropped first (eight
+// bytes a step); then Myers' bits when the shorter rest fits a word.
+uint32_t mystr_edit_distance(MyArena* arena, const MyStr* a, const MyStr* b) {
+
+    const uchar* ap = a != NULL ? (const uchar*)a->bytes : (const uchar*)"";
+    const uchar* bp = b != NULL ? (const uchar*)b->bytes : (const uchar*)"";
+    uint32_t an = a != NULL ? a->len : 0;
+    uint32_t bn = b != NULL ? b->len : 0;
+    uint32_t k = 0;
+    const uint32_t n = an < bn ? an : bn;
+#ifdef MYSTR_SWAR
+    for (; n - k >= 8; k += 8) {
+        const uint64_t x = mystr_read64(ap + k) ^ mystr_read64(bp + k);
+        if (x != 0) {
+            k += low_bit(x) >> 3;
+            goto prefix_done;
+        }
+    }
+#endif
+    while (k < n && ap[k] == bp[k]) {
+        ++k;
+    }
+#ifdef MYSTR_SWAR
+prefix_done:
+#endif
+    ap += k;
+    bp += k;
+    an -= k;
+    bn -= k;
+    while (an != 0 && bn != 0 && ap[an - 1] == bp[bn - 1]) {
+        --an;
+        --bn;
+    }
+    if (an == 0 || bn == 0) {
+        return an + bn;
+    }
+    if (an <= 64 || bn <= 64) {
+        return an <= bn ? edit_bits(ap, an, bp, bn) : edit_bits(bp, bn, ap, an);
+    }
+    return an <= bn ? edit_rows(arena, ap, an, bp, bn)
+                    : edit_rows(arena, bp, bn, ap, an);
+}
+
+// --- Wrapping and reversing --------------------------------------------------
+
+// Greedy wrapping: a copy of `s` with the space before each word that would
+// take a line past `width` bytes made a '\n'. A word longer than `width`
+// keeps a line of its own; lines already ended by '\n' start again there.
+// The spaces and newlines are found eight bytes a step.
+MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    MyStr* out = new_exact(arena, p, len);
+    if (out == NULL || len <= width) {
+        return out;
+    }
+    char* d = out->bytes;
+    uint32_t line = 0;           // where the current line starts
+    uint32_t space = MYSTR_NPOS; // the last space on it, if any
+    uint32_t i = 0;
+    for (;;) {
+        // The next ' ' or '\n' at or after i, or len.
+        uint32_t at = len;
+#ifdef MYSTR_SWAR
+        uint32_t k = i;
+        for (; len - k >= 8; k += 8) {
+            const uint64_t x = mystr_read64((const uchar*)p + k);
+            const uint64_t m = zero_bytes(x ^ (BYTES_01 * (uchar)' ')) |
+                               zero_bytes(x ^ (BYTES_01 * (uchar)'\n'));
+            if (m != 0) {
+                at = k + (low_bit(m) >> 3);
+                break;
+            }
+        }
+        if (at == len) {
+            while (k < len && p[k] != ' ' && p[k] != '\n') {
+                ++k;
+            }
+            at = k;
+        }
+#else
+        at = i;
+        while (at < len && p[at] != ' ' && p[at] != '\n') {
+            ++at;
+        }
+#endif
+        // The word ending at `at` overflows the line: break at the space
+        // before it, if the line has one.
+        if (at - line > width && space != MYSTR_NPOS) {
+            d[space] = '\n';
+            line = space + 1;
+        }
+        if (at == len) {
+            break;
+        }
+        if (p[at] == '\n') {
+            line = at + 1;
+            space = MYSTR_NPOS;
+        } else {
+            space = at;
+        }
+        i = at + 1;
+    }
+    return out;
+}
+
+#ifdef MYSTR_SWAR
+static inline uint64_t reverse_word(uint64_t x) {
+
+#if defined(_MSC_VER) && !defined(__clang__)
+    return _byteswap_uint64(x);
+#else
+    return __builtin_bswap64(x);
+#endif
+}
+#endif
+
+// The bytes of `s` in reverse order (bytes, not UTF-8 characters): eight
+// at a time from the end, each word byte-swapped.
+MyStr* mystr_reverse(MyArena* arena, const MyStr* s) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    MyStr* out = alloc(arena, len);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    uchar* d = (uchar*)out->bytes;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    for (; len - i >= 8; i += 8) {
+        const uint64_t w = reverse_word(mystr_read64(p + len - i - 8));
+        memcpy(d + i, &w, 8);
+    }
+#endif
+    for (; i < len; ++i) {
+        d[i] = p[len - 1 - i];
+    }
+    return finish(arena, out, len);
 }

@@ -18,6 +18,9 @@
 // in this header. mystr_len and mystr_cstr are macros that read the string's
 // head in place, so they are never calls, with LTO or without.
 #include "mymem.h"
+#ifdef __cplusplus
+#include <cstring> // std::memcpy, for mystr_len
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -66,22 +69,22 @@ MyStr* mystr_from_u32(MyArena* arena, uint32_t v);
 // MYSTR_HEAD reads any string's length with no call, and the bytes follow
 // the 12-byte header above. Those two positions are part of the API; nothing
 // else of a string's layout is.
+//
+// C only. In C a pointer to a struct converts to a pointer to its first
+// member (C11 6.7.2.1p15), and a MyStr's first member is its MyStrHead, so
+// MYSTR_HEAD(s) points at a real MyStrHead and reads it through its own
+// type. (Inside the library the head shares a union with the name `len`;
+// reading one union member as another is defined in C.) In C++ only the
+// union member last written may be read, so C++ gets no MyStrHead at all:
+// mystr_len there copies the string's first four bytes, which is defined
+// for any object and compiles to the same single load.
+#ifndef __cplusplus
 typedef struct MyStrHead {
     uint32_t len;
 } MyStrHead;
 
-//
-// Why the cast is defined behaviour. In C, a pointer to a struct converts
-// to a pointer to its first member (C11 6.7.2.1p15), and a MyStr's first
-// member is its MyStrHead, so MYSTR_HEAD(s) points at a real MyStrHead and
-// reads it through its own type: no aliasing rule is bent. (Inside the
-// library the head shares a union with the name `len`; reading one union
-// member as another is defined in C, and that union is private, C only.)
-// In C++ MyStr is incomplete and never a union to the caller: the cast
-// reads a uint32_t that C code wrote as a uint32_t, at the address of a
-// standard-layout object's first member, which every C++ compiler treats
-// as a plain load.
 #define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
+#endif
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
@@ -103,8 +106,21 @@ const MyStr* mystr_first(const MyArena* arena);
 const MyStr* mystr_next(const MyArena* arena, const MyStr* s);
 
 // The number of bytes before the NUL. A macro for the same reason.
+#ifndef __cplusplus
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_len(s) (MYSTR_HEAD(s)->len)
+#else
+} // extern "C"
+// The first four bytes of `s`, copied out: one load, with no union member
+// or struct type read in C++ (see MyStrHead above).
+inline uint32_t mystr_len(const MyStr* s) {
+
+    uint32_t n;
+    std::memcpy(&n, s, sizeof n);
+    return n;
+}
+extern "C" {
+#endif
 
 // A view of a string's bytes: the slice's pointer and length, returned by
 // value as std::string_view is. A slice owns nothing; it points into an
@@ -571,6 +587,37 @@ int mystr_cmp_natural(const MyStr* a, const MyStr* b);
 // 1 if all of `s` matches `pattern`, where '*' matches any run of bytes
 // (none too) and '?' any one byte; every other byte matches itself.
 uint32_t mystr_glob(const MyStr* s, const char* pattern);
+
+// --- Base64, URL encoding, edit distance, wrapping, reversing --------------
+
+// The bytes of `s` as standard base64 (A-Z a-z 0-9 + /, '=' padded).
+// mystr_from_base64 reads padded base64 back; NULL (see mymem_last_error)
+// for a length not a multiple of 4, a byte outside the alphabet, or bad
+// padding.
+MyStr* mystr_to_base64(MyArena* arena, const MyStr* s);
+MyStr* mystr_from_base64(MyArena* arena, const MyStr* s);
+
+// Percent-encoding (RFC 3986): every byte but A-Z a-z 0-9 - . _ ~ as %XX.
+// mystr_url_decode turns each %XX back (either case) and leaves '+' as it
+// is; NULL for a '%' without two hex digits after it.
+MyStr* mystr_url_encode(MyArena* arena, const MyStr* s);
+MyStr* mystr_url_decode(MyArena* arena, const MyStr* s);
+
+// The Levenshtein distance between `a` and `b`, in bytes: the fewest
+// inserts, deletes and substitutions that make one the other. Bit-parallel
+// (Myers) when the shorter, past their common prefix and suffix, is 64
+// bytes or less; otherwise one row of the table is pushed in `arena` and
+// given back. MYSTR_NPOS if that row does not fit.
+uint32_t mystr_edit_distance(MyArena* arena, const MyStr* a, const MyStr* b);
+
+// A copy of `s` wrapped at `width`: the space before each word that would
+// take a line past `width` bytes becomes a '\n'. A longer word keeps a line
+// of its own, and existing newlines are kept.
+MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width);
+
+// The bytes of `s` in reverse order (bytes: a UTF-8 character comes out
+// with its bytes reversed too).
+MyStr* mystr_reverse(MyArena* arena, const MyStr* s);
 
 #ifdef __cplusplus
 }
