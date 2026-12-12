@@ -278,6 +278,58 @@ std::string std_to_hex(const std::string& s) {
     return out;
 }
 
+std::string std_to_base64(const std::string& s) {
+
+    const char chars[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((s.size() + 2) / 3 * 4);
+    std::size_t i = 0;
+    for (; i + 3 <= s.size(); i += 3) {
+        const uint32_t n = ((uint32_t)(unsigned char)s[i] << 16) |
+                           ((uint32_t)(unsigned char)s[i + 1] << 8) |
+                           (unsigned char)s[i + 2];
+        out += chars[n >> 18];
+        out += chars[(n >> 12) & 63u];
+        out += chars[(n >> 6) & 63u];
+        out += chars[n & 63u];
+    }
+    if (s.size() - i == 1) {
+        const uint32_t n = (uint32_t)(unsigned char)s[i] << 16;
+        out += chars[n >> 18];
+        out += chars[(n >> 12) & 63u];
+        out += "==";
+    } else if (s.size() - i == 2) {
+        const uint32_t n = ((uint32_t)(unsigned char)s[i] << 16) |
+                           ((uint32_t)(unsigned char)s[i + 1] << 8);
+        out += chars[n >> 18];
+        out += chars[(n >> 12) & 63u];
+        out += chars[(n >> 6) & 63u];
+        out += '=';
+    }
+    return out;
+}
+
+std::string std_url_encode(const std::string& s) {
+
+    const char digits[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(s.size() * 3);
+    for (const char ch : s) {
+        const unsigned char c = (unsigned char)ch;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
+            c == '~') {
+            out += ch;
+        } else {
+            out += '%';
+            out += digits[c >> 4];
+            out += digits[c & 15u];
+        }
+    }
+    return out;
+}
+
 std::string std_escape_json(const std::string& s) {
 
     const char digits[] = "0123456789abcdef";
@@ -364,6 +416,8 @@ struct Bench {
     std::vector<std::string> lines;   // the csv piece with '\n' for ','
     std::vector<std::string> hexes;   // the piece as lowercase hex
     std::vector<std::string> jsons;   // the padded piece, JSON-escaped
+    std::vector<std::string> b64s;    // the piece as base64
+    std::vector<std::string> urls;    // the piece percent-encoded
 
     // The mystr side: the same text, one arena per set.
     MyArena* strs;
@@ -376,6 +430,8 @@ struct Bench {
     MyArena* line_strs;
     MyArena* hex_strs;
     MyArena* json_strs;
+    MyArena* b64_strs;
+    MyArena* url_strs;
     const MyStr** strs_at; // string i of each set, in the `made` arena
     const MyStr** padded_strs_at;
     const MyStr** csv_strs_at;
@@ -386,6 +442,8 @@ struct Bench {
     const MyStr** line_strs_at;
     const MyStr** hex_strs_at;
     const MyStr** json_strs_at;
+    const MyStr** b64_strs_at;
+    const MyStr** url_strs_at;
 
     // Made before the clock, in one arena of their own: the whole of each
     // string as a view, for the rows that start from a view (as std's start
@@ -1146,10 +1204,11 @@ MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
 Bench::Bench(long size, long n)
     : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
       int_strs(NULL), uint_strs(NULL), double_strs(NULL), word_strs(NULL),
-      line_strs(NULL), hex_strs(NULL), json_strs(NULL), strs_at(NULL),
-      padded_strs_at(NULL), csv_strs_at(NULL), int_strs_at(NULL),
-      uint_strs_at(NULL), double_strs_at(NULL), word_strs_at(NULL),
-      line_strs_at(NULL), hex_strs_at(NULL), json_strs_at(NULL), made(NULL),
+      line_strs(NULL), hex_strs(NULL), json_strs(NULL), b64_strs(NULL),
+      url_strs(NULL), strs_at(NULL), padded_strs_at(NULL), csv_strs_at(NULL),
+      int_strs_at(NULL), uint_strs_at(NULL), double_strs_at(NULL),
+      word_strs_at(NULL), line_strs_at(NULL), hex_strs_at(NULL),
+      json_strs_at(NULL), b64_strs_at(NULL), url_strs_at(NULL), made(NULL),
       padded_views(NULL), int_views(NULL), uint_views(NULL), double_views(NULL),
       join_parts(NULL), scratch_arena(NULL) {
 
@@ -1179,6 +1238,8 @@ Bench::Bench(long size, long n)
         lines.push_back(c);
         hexes.push_back(std_to_hex(piece));
         jsons.push_back(std_escape_json(padded.back()));
+        b64s.push_back(std_to_base64(piece));
+        urls.push_back(std_url_encode(piece));
         const long long v = number_for(i);
         ints.push_back(std::to_string(v));
         uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
@@ -1201,8 +1262,10 @@ Bench::Bench(long size, long n)
     line_strs = strings_arena(lines);
     hex_strs = strings_arena(hexes);
     json_strs = strings_arena(jsons);
+    b64_strs = strings_arena(b64s);
+    url_strs = strings_arena(urls);
 
-    made = start_arena(count * (4 * sizeof(MyStrView) + 11 * sizeof(MyStr*)) +
+    made = start_arena(count * (4 * sizeof(MyStrView) + 13 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
     padded_strs_at = array_of(made, padded_strs, n);
@@ -1214,6 +1277,8 @@ Bench::Bench(long size, long n)
     line_strs_at = array_of(made, line_strs, n);
     hex_strs_at = array_of(made, hex_strs, n);
     json_strs_at = array_of(made, json_strs, n);
+    b64_strs_at = array_of(made, b64_strs, n);
+    url_strs_at = array_of(made, url_strs, n);
     padded_views = views_of(made, padded_strs_at, n);
     int_views = views_of(made, int_strs_at, n);
     uint_views = views_of(made, uint_strs_at, n);
@@ -1237,6 +1302,8 @@ Bench::~Bench() {
                          line_strs,
                          hex_strs,
                          json_strs,
+                         b64_strs,
+                         url_strs,
                          made,
                          scratch_arena};
     for (MyArena* a : arenas) {
@@ -2554,6 +2621,160 @@ SEARCH_ROW(glob_hit, 1 + (uint64_t)mystr_glob(s, "k*:x*x"),
            1 + (uint64_t)std_glob(s, "k*:x*x"))
 SEARCH_ROW(glob_miss, 1 + (uint64_t)mystr_glob(s, "k*:x*y"),
            1 + (uint64_t)std_glob(s, "k*:x*y"))
+// --- Base64, URL, edit distance, wrap, reverse ------------------------------
+
+inline int std_base64_value(unsigned char c) {
+
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A';
+    }
+    if (c >= 'a' && c <= 'z') {
+        return c - 'a' + 26;
+    }
+    if (c >= '0' && c <= '9') {
+        return c - '0' + 52;
+    }
+    return c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+std::string std_from_base64(const std::string& s) {
+
+    std::string out;
+    if (s.size() % 4 != 0) {
+        return out;
+    }
+    out.reserve(s.size() / 4 * 3);
+    for (std::size_t i = 0; i < s.size(); i += 4) {
+        const int a = std_base64_value((unsigned char)s[i]);
+        const int b = std_base64_value((unsigned char)s[i + 1]);
+        const bool last = i + 4 == s.size();
+        const bool p2 = last && s[i + 2] == '=' && s[i + 3] == '=';
+        const bool p1 = last && !p2 && s[i + 3] == '=';
+        const int c = p2 ? 0 : std_base64_value((unsigned char)s[i + 2]);
+        const int d = p1 || p2 ? 0 : std_base64_value((unsigned char)s[i + 3]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) {
+            return std::string();
+        }
+        const uint32_t n = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
+                           ((uint32_t)c << 6) | (uint32_t)d;
+        out += (char)(n >> 16);
+        if (!p2) {
+            out += (char)(n >> 8);
+        }
+        if (!p1 && !p2) {
+            out += (char)n;
+        }
+    }
+    return out;
+}
+
+std::string std_url_decode(const std::string& s) {
+
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '%') {
+            out += s[i];
+            continue;
+        }
+        if (s.size() - i < 3) {
+            return std::string();
+        }
+        const int hi = std_hex_value((unsigned char)s[i + 1]);
+        const int lo = std_hex_value((unsigned char)s[i + 2]);
+        if (hi < 0 || lo < 0) {
+            return std::string();
+        }
+        out += (char)((hi << 4) | lo);
+        i += 2;
+    }
+    return out;
+}
+
+MAKE_ROW(to_base64, strs, bench.pieces, mystr_to_base64(a, s), std_to_base64(s))
+MAKE_ROW(from_base64, b64_strs, bench.b64s, mystr_from_base64(a, s),
+         std_from_base64(s))
+MAKE_ROW(url_encode, strs, bench.pieces, mystr_url_encode(a, s),
+         std_url_encode(s))
+MAKE_ROW(url_decode, url_strs, bench.urls, mystr_url_decode(a, s),
+         std_url_decode(s))
+
+// The usual Levenshtein: one row of the table in a std::vector.
+std::size_t std_edit_distance(const std::string& a, const std::string& b) {
+
+    std::vector<std::size_t> row(a.size() + 1);
+    for (std::size_t i = 0; i <= a.size(); ++i) {
+        row[i] = i;
+    }
+    for (std::size_t j = 1; j <= b.size(); ++j) {
+        std::size_t diag = row[0];
+        row[0] = j;
+        for (std::size_t i = 1; i <= a.size(); ++i) {
+            const std::size_t up = row[i];
+            row[i] = std::min({diag + (a[i - 1] != b[j - 1] ? 1u : 0u),
+                               row[i - 1] + 1,
+                               up + 1});
+            diag = up;
+        }
+    }
+    return row[a.size()];
+}
+
+// Neighbouring pieces: "k122:xxx" and "k123:xxx" (one substitution), and
+// a piece against its reverse, which shares little.
+uint64_t edit_distance_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(4096);
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += 1 + (uint64_t)mystr_edit_distance(
+                       a, bench.strs_at[i - 1], bench.strs_at[i]);
+    }
+    return sum;
+}
+
+uint64_t edit_distance_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += 1 + (uint64_t)std_edit_distance(bench.pieces[(std::size_t)i - 1],
+                                               bench.pieces[(std::size_t)i]);
+    }
+    return sum;
+}
+
+// The usual greedy wrap: a copy, then each overflowing line broken at its
+// last space.
+std::string std_wrap(const std::string& s, std::size_t width) {
+
+    std::string out = s;
+    std::size_t line = 0;
+    std::size_t space = std::string::npos;
+    for (std::size_t i = 0; i <= out.size(); ++i) {
+        const bool end = i == out.size();
+        if (!end && out[i] != ' ' && out[i] != '\n') {
+            continue;
+        }
+        if (i - line > width && space != std::string::npos) {
+            out[space] = '\n';
+            line = space + 1;
+        }
+        if (end) {
+            break;
+        }
+        if (out[i] == '\n') {
+            line = i + 1;
+            space = std::string::npos;
+        } else {
+            space = i;
+        }
+    }
+    return out;
+}
+
+MAKE_ROW(wrap, word_strs, bench.words, mystr_wrap(a, s, 20), std_wrap(s, 20))
+MAKE_ROW(reverse, strs, bench.pieces, mystr_reverse(a, s),
+         std::string(s.rbegin(), s.rend()))
 #endif // HAVE_STRING_VIEW
 
 // --- The table
@@ -2847,6 +3068,21 @@ int run_checks() {
                     bad += mystr_cmp_natural(p, s) !=
                            std_cmp_natural(bench.pieces[i - 1], t);
                 }
+                // Batch C, each against the std code its row times.
+                bad += !same(mystr_to_base64(a, s), std_to_base64(t));
+                bad += !same(mystr_from_base64(a, bench.b64_strs_at[i]), t);
+                bad += std_from_base64(bench.b64s[i]) != t;
+                bad += !same(mystr_url_encode(a, s), std_url_encode(t));
+                bad += !same(mystr_url_decode(a, bench.url_strs_at[i]), t);
+                bad += std_url_decode(bench.urls[i]) != t;
+                if (i > 0) {
+                    bad += mystr_edit_distance(a, p, s) !=
+                           std_edit_distance(bench.pieces[i - 1], t);
+                }
+                bad += !same(mystr_wrap(a, bench.word_strs_at[i], 20),
+                             std_wrap(bench.words[i], 20));
+                bad += !same(mystr_reverse(a, s),
+                             std::string(t.rbegin(), t.rend()));
                 const char* globs[] = {"k*:x*x", "k*:x*y", "*", "k?*", "?"};
                 for (const char* g : globs) {
                     bad += mystr_glob(s, g) != (uint32_t)std_glob(t, g);
@@ -3191,6 +3427,16 @@ int main(int argc, char** argv) {
         {"cmp_natural vs typical", cmp_natural_mystr, cmp_natural_std, 0},
         {"glob (hit) vs fnmatch", glob_hit_mystr, glob_hit_std, 0},
         {"glob (miss) vs fnmatch", glob_miss_mystr, glob_miss_std, 0},
+        {"to_base64 vs table loop", to_base64_mystr, to_base64_std, 0},
+        {"from_base64 vs table loop", from_base64_mystr, from_base64_std, 0},
+        {"url_encode vs loop", url_encode_mystr, url_encode_std, 0},
+        {"url_decode vs loop", url_decode_mystr, url_decode_std, 0},
+        {"edit_distance vs vector row",
+         edit_distance_mystr,
+         edit_distance_std,
+         0},
+        {"wrap 20 vs greedy loop", wrap_mystr, wrap_std, 0},
+        {"reverse vs string(rbegin, rend)", reverse_mystr, reverse_std, 0},
 #endif
     };
     const std::size_t nrow = sizeof rows / sizeof rows[0];
