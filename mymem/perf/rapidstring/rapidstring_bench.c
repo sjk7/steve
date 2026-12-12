@@ -582,11 +582,19 @@ static uint64_t upper_rs(long n) {
 /* --- Reading: compare and search, nothing made ---------------------------- */
 
 /* Length alone: mystr_len reads the string's head in place, rs_len a member. */
+/* Both sides cycle over the first LEN_SPAN strings (i & (LEN_SPAN - 1)),
+ * which stay in cache, so the row times the length read and not the memory
+ * around it. Over all n strings it timed the layouts: rapidstring's length
+ * is in its 24-byte struct, all side by side in one array; mystr's is in
+ * each string's header next to its bytes, a new cache line per string at
+ * 64 bytes whichever function reads it. */
+#define LEN_SPAN 1024 /* a power of two */
+
 static uint64_t len_my(long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const MyStr* s = my_pieces[i];
+        const MyStr* s = my_pieces[i & (LEN_SPAN - 1)];
         sum += 1 + mystr_len(s);
     }
     return sum;
@@ -596,7 +604,7 @@ static uint64_t len_rs(long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 + rs_len(&rs_pieces[i]);
+        sum += 1 + rs_len(&rs_pieces[i & (LEN_SPAN - 1)]);
     }
     return sum;
 }
@@ -994,7 +1002,7 @@ int main(int argc, char** argv) {
         {"substr vs rs_init_w_n", substr_my, substr_rs},
         {"join vs rs_init_w_cap + rs_cat", join_my, join_rs},
         {"to_upper vs copy + loop", upper_my, upper_rs},
-        {"len vs rs_len", len_my, len_rs},
+        {"len vs rs_len (in cache)", len_my, len_rs},
         {"eq vs len + memcmp", eq_my, eq_rs},
         {"cmp_lex vs memcmp", cmp_lex_my, cmp_lex_rs},
         {"find vs strstr(rs_data)", find_my, find_rs},
