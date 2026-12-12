@@ -1043,6 +1043,380 @@ static void batch_a_matches_naive(void) {
     mymem_arena_destroy(a);
 }
 
+/* --- Batch B: UTF-8, hex, JSON, pad, repeat, natural order, glob ---------- */
+
+/* Well-formed UTF-8 by the code point it decodes to: the shortest form, not
+ * a surrogate, at most U+10FFFF. Returns the length, or 0. */
+static size_t naive_utf8(const unsigned char* p, size_t n, uint32_t* cp) {
+
+    if (p[0] < 0x80) {
+        *cp = p[0];
+        return 1;
+    }
+    size_t k = 0;
+    uint32_t v = 0;
+    if ((p[0] & 0xE0) == 0xC0) {
+        k = 2;
+        v = p[0] & 0x1Fu;
+    } else if ((p[0] & 0xF0) == 0xE0) {
+        k = 3;
+        v = p[0] & 0x0Fu;
+    } else if ((p[0] & 0xF8) == 0xF0) {
+        k = 4;
+        v = p[0] & 0x07u;
+    } else {
+        return 0;
+    }
+    if (k > n) {
+        return 0;
+    }
+    for (size_t i = 1; i < k; ++i) {
+        if ((p[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+        v = (v << 6) | (p[i] & 0x3Fu);
+    }
+    const uint32_t least[5] = {0, 0, 0x80, 0x800, 0x10000};
+    if (v < least[k] || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
+        return 0;
+    }
+    *cp = v;
+    return k;
+}
+
+static int naive_glob(const char* s, size_t n, const char* q) {
+
+    if (*q == '\0') {
+        return n == 0;
+    }
+    if (*q == '*') {
+        for (size_t k = 0; k <= n; ++k) {
+            if (naive_glob(s + k, n - k, q + 1)) {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return n != 0 && (*q == '?' || *q == *s) && naive_glob(s + 1, n - 1, q + 1);
+}
+
+static int is_dig(char c) { return c >= '0' && c <= '9'; }
+
+/* Natural order by tokens: digit runs by value (length without leading
+ * zeros, then digits), other bytes one by one; leading zeros as the last
+ * tie-break, the first such difference deciding. */
+static int naive_natural(const char* a, size_t an, const char* b, size_t bn) {
+
+    size_t i = 0, j = 0;
+    int zeros = 0;
+    while (i < an && j < bn) {
+        if (is_dig(a[i]) && is_dig(b[j])) {
+            size_t za = 0, zb = 0, la = 0, lb = 0;
+            while (i < an && a[i] == '0') {
+                ++i;
+                ++za;
+            }
+            while (j < bn && b[j] == '0') {
+                ++j;
+                ++zb;
+            }
+            while (i + la < an && is_dig(a[i + la])) {
+                ++la;
+            }
+            while (j + lb < bn && is_dig(b[j + lb])) {
+                ++lb;
+            }
+            if (la != lb) {
+                return la < lb ? -1 : 1;
+            }
+            for (size_t k = 0; k < la; ++k) {
+                if (a[i + k] != b[j + k]) {
+                    return a[i + k] < b[j + k] ? -1 : 1;
+                }
+            }
+            if (zeros == 0 && za != zb) {
+                zeros = za < zb ? -1 : 1;
+            }
+            i += la;
+            j += lb;
+        } else {
+            if (a[i] != b[j]) {
+                return (unsigned char)a[i] < (unsigned char)b[j] ? -1 : 1;
+            }
+            ++i;
+            ++j;
+        }
+    }
+    if (i < an || j < bn) {
+        return i < an ? 1 : -1;
+    }
+    return zeros;
+}
+
+/* Four hex digits at `p` (`n` bytes there) into *v; 0 if they are not. */
+static int naive_hex4(const unsigned char* p, size_t n, uint32_t* v) {
+
+    if (n < 4) {
+        return 0;
+    }
+    *v = 0;
+    for (int k = 0; k < 4; ++k) {
+        const unsigned char c = p[k];
+        const int d = c >= '0' && c <= '9'   ? c - '0'
+                      : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                      : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                             : -1;
+        if (d < 0) {
+            return 0;
+        }
+        *v = (*v << 4) | (uint32_t)d;
+    }
+    return 1;
+}
+
+static void batch_b_matches_naive(void) {
+
+    MyArena* a = mymem_arena_create(1 << 20);
+    assert(a != NULL);
+    unsigned seed = 4242u;
+    unsigned char h[80];
+    char out[80 * 6 + 1];
+    for (int round = 0; round < 20000; ++round) {
+        mymem_arena_clear(a);
+        const size_t hn = next_rand(&seed) % 72;
+        const unsigned kind = next_rand(&seed) % 4;
+        for (size_t i = 0; i < hn; ++i) {
+            const unsigned r = next_rand(&seed);
+            switch (kind) {
+            case 0:
+                h[i] = (unsigned char)r;
+                break; /* any */
+            case 1:
+                h[i] = (unsigned char)(r % 3 == 0 ? 0x80 | (r >> 4)
+                                                  : 'a' + r % 26);
+                break;
+            case 2:
+                h[i] = (unsigned char)("ab0123\"\\\n\t\x01/u"[r % 13]);
+                break;
+            default:
+                h[i] = (unsigned char)("a0b9*?x10"[r % 9]);
+                break;
+            }
+        }
+        /* Some valid multi-byte text: a code point encoded by hand. */
+        if (kind == 1 && hn >= 4) {
+            const uint32_t cps[] = {0xE9, 0x20AC, 0x1F600, 0x10FFFF, 0x7FF};
+            const uint32_t c = cps[next_rand(&seed) % 5];
+            unsigned char* d = h + hn - 4;
+            if (c < 0x800) {
+                d[0] = (unsigned char)(0xC0 | (c >> 6));
+                d[1] = (unsigned char)(0x80 | (c & 0x3F));
+                d[2] = 'z';
+                d[3] = 'z';
+            } else if (c < 0x10000) {
+                d[0] = (unsigned char)(0xE0 | (c >> 12));
+                d[1] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+                d[2] = (unsigned char)(0x80 | (c & 0x3F));
+                d[3] = 'z';
+            } else {
+                d[0] = (unsigned char)(0xF0 | (c >> 18));
+                d[1] = (unsigned char)(0x80 | ((c >> 12) & 0x3F));
+                d[2] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+                d[3] = (unsigned char)(0x80 | (c & 0x3F));
+            }
+        }
+        MyStr* s = hn != 0 || (round & 1)
+                       ? mystr_new_exact(a, (const char*)h, hn)
+                       : NULL;
+
+        /* UTF-8: valid, len, next */
+        {
+            int valid = 1;
+            size_t cps = 0;
+            for (size_t i = 0; i < hn; ++cps) {
+                uint32_t cp = 0;
+                const size_t k = naive_utf8(h + i, hn - i, &cp);
+                if (k == 0) {
+                    valid = 0;
+                    break;
+                }
+                i += k;
+            }
+            assert(mystr_utf8_valid(s) == (uint32_t)valid);
+            if (valid) {
+                assert(mystr_utf8_len(s) == cps);
+            }
+            uint32_t pos = 0, cp = 0;
+            size_t i = 0;
+            while (mystr_utf8_next(s, &pos, &cp)) {
+                uint32_t want = 0;
+                size_t k = naive_utf8(h + i, hn - i, &want);
+                if (k == 0) {
+                    want = 0xFFFD;
+                    k = 1;
+                }
+                assert(cp == want && pos == i + k);
+                i += k;
+            }
+            assert(i == hn);
+        }
+
+        /* hex both ways */
+        {
+            for (size_t i = 0; i < hn; ++i) {
+                snprintf(out + 2 * i, 3, "%02x", h[i]);
+            }
+            MyStr* x = mystr_to_hex(a, s);
+            assert(x != NULL && mystr_len(x) == 2 * hn &&
+                   memcmp(mystr_cstr(x), out, 2 * hn) == 0);
+            MyStr* back = mystr_from_hex(a, x);
+            assert(back != NULL && mystr_len(back) == hn &&
+                   memcmp(mystr_cstr(back), h, hn) == 0);
+            if (hn != 0) {
+                /* Upper case reads the same; one bad digit fails. */
+                for (size_t i = 0; i < 2 * hn; ++i) {
+                    if (out[i] >= 'a') {
+                        out[i] = (char)(out[i] - 32);
+                    }
+                }
+                MyStr* up = mystr_new_exact(a, out, 2 * hn);
+                back = mystr_from_hex(a, up);
+                assert(back != NULL && memcmp(mystr_cstr(back), h, hn) == 0);
+                out[next_rand(&seed) % (2 * hn)] = "g/: G@`"[round % 7];
+                assert(mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn)) ==
+                       NULL);
+                assert(mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn - 1)) ==
+                       NULL);
+            }
+        }
+
+        /* JSON both ways */
+        {
+            size_t o = 0;
+            for (size_t i = 0; i < hn; ++i) {
+                const unsigned char c = h[i];
+                const char* e = c == '"'    ? "\\\""
+                                : c == '\\' ? "\\\\"
+                                : c == '\b' ? "\\b"
+                                : c == '\f' ? "\\f"
+                                : c == '\n' ? "\\n"
+                                : c == '\r' ? "\\r"
+                                : c == '\t' ? "\\t"
+                                            : NULL;
+                if (e != NULL) {
+                    memcpy(out + o, e, 2);
+                    o += 2;
+                } else if (c < 0x20) {
+                    snprintf(out + o, 7, "\\u%04x", c);
+                    o += 6;
+                } else {
+                    out[o++] = (char)c;
+                }
+            }
+            MyStr* e = mystr_escape_json(a, s);
+            assert(e != NULL && mystr_len(e) == o &&
+                   memcmp(mystr_cstr(e), out, o) == 0);
+            MyStr* u = mystr_unescape_json(a, e);
+            assert(u != NULL && mystr_len(u) == hn &&
+                   memcmp(mystr_cstr(u), h, hn) == 0);
+            /* Raw text with backslashes: valid only as real escapes. */
+            MyStr* r = mystr_unescape_json(a, s);
+            int ok = 1;
+            for (size_t i = 0; i < hn && ok; ++i) {
+                if (h[i] != '\\') {
+                    continue;
+                }
+                if (i + 1 < hn && h[i + 1] != '\0' && h[i + 1] != 'u' &&
+                    strchr("\"\\/bfnrt", h[i + 1])) {
+                    ++i;
+                    continue;
+                }
+                uint32_t cp = 0;
+                if (i + 1 >= hn || h[i + 1] != 'u' ||
+                    !naive_hex4(h + i + 2, hn - i - 2, &cp) ||
+                    (cp >= 0xDC00 && cp <= 0xDFFF)) {
+                    ok = 0;
+                    break;
+                }
+                i += 5;
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    uint32_t low = 0;
+                    if (i + 2 >= hn || h[i + 1] != '\\' || h[i + 2] != 'u' ||
+                        !naive_hex4(h + i + 3, hn - i - 3, &low) ||
+                        low < 0xDC00 || low > 0xDFFF) {
+                        ok = 0;
+                        break;
+                    }
+                    i += 6;
+                }
+            }
+            assert((r != NULL) == ok);
+        }
+
+        /* pad and repeat */
+        {
+            const uint32_t w = (uint32_t)(next_rand(&seed) % 80);
+            MyStr* l = mystr_pad_left(a, s, w, '.');
+            MyStr* rr = mystr_pad_right(a, s, w, '.');
+            const size_t gap = w > hn ? w - hn : 0;
+            assert(l != NULL && mystr_len(l) == hn + gap);
+            assert(rr != NULL && mystr_len(rr) == hn + gap);
+            for (size_t i = 0; i < gap; ++i) {
+                assert(mystr_cstr(l)[i] == '.' &&
+                       mystr_cstr(rr)[hn + i] == '.');
+            }
+            assert(memcmp(mystr_cstr(l) + gap, h, hn) == 0 &&
+                   memcmp(mystr_cstr(rr), h, hn) == 0);
+            const uint32_t times = (uint32_t)(next_rand(&seed) % 7);
+            MyStr* rep = mystr_repeat(a, s, times);
+            assert(rep != NULL && mystr_len(rep) == hn * times);
+            for (uint32_t k = 0; k < times; ++k) {
+                assert(memcmp(mystr_cstr(rep) + k * hn, h, hn) == 0);
+            }
+            assert(mystr_cstr(rep)[hn * times] == '\0');
+        }
+
+        /* natural order, against a second string much like the first */
+        {
+            unsigned char g[80];
+            memcpy(g, h, hn);
+            size_t gn = hn;
+            const unsigned edits = next_rand(&seed) % 3;
+            for (unsigned k = 0; k < edits && gn != 0; ++k) {
+                g[next_rand(&seed) % gn] =
+                    (unsigned char)("0129ab"[next_rand(&seed) % 6]);
+            }
+            if (next_rand(&seed) % 4 == 0 && gn != 0) {
+                --gn;
+            }
+            MyStr* t2 = mystr_new_exact(a, (const char*)g, gn);
+            const int want = naive_natural(
+                (const char*)h, hn, (const char*)g, gn);
+            assert(mystr_cmp_natural(s, t2) == want);
+            assert(mystr_cmp_natural(t2, s) == -want);
+        }
+
+        /* glob: patterns made from pieces of the text, and wildcards */
+        if (kind == 3 || kind == 1) {
+            char q[16];
+            const size_t qn = next_rand(&seed) % 10;
+            for (size_t i = 0; i < qn; ++i) {
+                const unsigned r = next_rand(&seed) % 6;
+                q[i] = r == 0    ? '*'
+                       : r == 1  ? '?'
+                       : hn != 0 ? (char)h[next_rand(&seed) % hn]
+                                 : 'a';
+            }
+            q[qn] = '\0';
+            if (strlen(q) == qn) {
+                assert(mystr_glob(s, q) ==
+                       (uint32_t)naive_glob((const char*)h, hn, q));
+            }
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void doubles_match_strtod(void) {
 
     MyArena* a = mymem_arena_create(1 << 20);
@@ -1399,6 +1773,7 @@ int mystr_test_main(void) {
     walk_matches_made();
     search_matches_naive();
     batch_a_matches_naive();
+    batch_b_matches_naive();
     eq_cstr_at_page_edges();
     stack_builder_in_place();
     stack_builder_shares_arena();

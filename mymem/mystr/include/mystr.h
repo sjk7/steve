@@ -509,6 +509,58 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags);
 
+// --- UTF-8, hex, JSON escapes, padding, natural order, glob ----------------
+
+// 1 if `s` is well-formed UTF-8 (no overlong forms, surrogates, or code
+// points past U+10FFFF), else 0. ASCII runs are checked 32 bytes a step.
+uint32_t mystr_utf8_valid(const MyStr* s);
+
+// The number of code points in `s`, if it is valid UTF-8: the bytes that
+// are not continuation bytes.
+uint32_t mystr_utf8_len(const MyStr* s);
+
+// The code point at `*pos` into `*cp`, with `*pos` moved past it; returns 0
+// at the end. A byte that does not start a well-formed sequence gives
+// U+FFFD and moves one byte. Set `*pos` to 0 before the first call.
+//   uint32_t pos = 0, cp = 0;
+//   while (mystr_utf8_next(s, &pos, &cp)) { ... }
+uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp);
+
+// The bytes of `s` as lowercase hex, two digits each. mystr_from_hex reads
+// it back (either case); NULL (see mymem_last_error) for an odd length or
+// a byte that is not a hex digit.
+MyStr* mystr_to_hex(MyArena* arena, const MyStr* s);
+MyStr* mystr_from_hex(MyArena* arena, const MyStr* s);
+
+// `s` as the text between the quotes of a JSON string: '"', '\\' and the
+// bytes below 0x20 escaped (\b \f \n \r \t, else \u00XX). Other bytes,
+// UTF-8 included, are copied as they are.
+MyStr* mystr_escape_json(MyArena* arena, const MyStr* s);
+
+// The text between a JSON string's quotes with its escapes undone, \uXXXX
+// (and surrogate pairs) as UTF-8. NULL (see mymem_last_error) for a bad
+// escape or a lone surrogate.
+MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s);
+
+// `s` made `width` bytes long with `fill` before it (pad_left, so it is
+// right-aligned) or after it (pad_right). A copy if it is already as long.
+MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, uint32_t width,
+                      char fill);
+MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
+                       char fill);
+
+// `s`, `times` times over.
+MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times);
+
+// Natural order: as mystr_cmp, but runs of digits compare as numbers, so
+// "file9" sorts before "file10". Equal numbers with more leading zeros sort
+// after ("a1" < "a01"), only when nothing else differs. -1, 0 or 1.
+int mystr_cmp_natural(const MyStr* a, const MyStr* b);
+
+// 1 if all of `s` matches `pattern`, where '*' matches any run of bytes
+// (none too) and '?' any one byte; every other byte matches itself.
+uint32_t mystr_glob(const MyStr* s, const char* pattern);
+
 #ifdef __cplusplus
 }
 #endif
