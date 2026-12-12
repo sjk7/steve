@@ -846,7 +846,7 @@ static void batch_a_matches_naive(void) {
     const char alpha[] = "aAbB \t\n\r,x\xC3";
     unsigned seed = 777u;
     char h[96];
-    char f[6];
+    char f[11];
     char to[8];
     char out[96 * 8];
     for (int round = 0; round < 20000; ++round) {
@@ -857,7 +857,7 @@ static void batch_a_matches_naive(void) {
             h[i] = alpha[next_rand(&seed) % span];
         }
         h[hn] = '\0';
-        const size_t fn = next_rand(&seed) % 4;
+        const size_t fn = next_rand(&seed) % ((round & 3) == 0 ? 10 : 4);
         for (size_t i = 0; i < fn; ++i) {
             f[i] = alpha[next_rand(&seed) % span];
         }
