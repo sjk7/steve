@@ -78,6 +78,19 @@ typedef struct MyStrHead {
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_cstr(s) ((const char*)(const void*)(s) + MYSTR_HEADER_BYTES)
 
+// Walking the strings of an arena, with no array of pointers to them. Every
+// string is pushed as its header, bytes and NUL rounded up to 4 bytes, so
+// strings made one after another lie back to back: in an arena that holds
+// nothing but strings, mystr_first is the first one and mystr_next the one
+// after `s`; both return NULL past the last. Each reads in place, as
+// mystr_len does, so a loop over the strings reads memory in order.
+//   for (const MyStr* s = mystr_first(arena); s != NULL;
+//        s = mystr_next(arena, s)) {
+//       total += mystr_len(s);
+//   }
+const MyStr* mystr_first(const MyArena* arena);
+const MyStr* mystr_next(const MyArena* arena, const MyStr* s);
+
 // The number of bytes before the NUL. A macro for the same reason.
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_len(s) (MYSTR_HEAD(s)->len)
