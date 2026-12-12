@@ -1311,7 +1311,34 @@ bool lt_folded(char x, char y) {
     }
 
 // Length alone, a load on both sides. Leave this in every run.
-PAIR_ROW(len, mystr_len(a), a.size())
+//
+// Both sides cycle over the first kLenSpan strings, which stay in cache, so
+// the row times the length read and not the memory around it. Over all n
+// strings it timed the layouts instead: std's size sits in the 24-byte
+// objects of its vector, mystr's in each string's header, next to its bytes,
+// so at 64 bytes every mystr string is a new cache line (about 4 MB against
+// 1.2 MB for 50,000 strings) whichever function reads it.
+const long kLenSpan = 1024; // a power of two: i & (kLenSpan - 1)
+
+uint64_t len_mystr(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += 1 + (uint64_t)mystr_len(bench.strs_at[i & (kLenSpan - 1)]);
+    }
+    return sum;
+}
+
+uint64_t len_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += 1 +
+               (uint64_t)bench.pieces[(std::size_t)(i & (kLenSpan - 1))].size();
+    }
+    return sum;
+}
+
 PAIR_ROW(eq_cstr, mystr_eq_cstr(a, b_text), a == b_text)
 PAIR_ROW(cmp_lex, mystr_cmp_lex(a, b) < 0, a.compare(b) < 0)
 PAIR_ROW(eq_nocase, mystr_eq_nocase(a, b),
@@ -2002,7 +2029,7 @@ int main(int argc, char** argv) {
         {"from_i64 vs to_string", to_string_mystr, to_string_std, 0},
         {"from_i32 vs to_string", to_string_i32_mystr, to_string_i32_std, 0},
         {"from_u32 vs to_string", to_string_u32_mystr, to_string_u32_std, 0},
-        {"len vs size()", len_mystr, len_std, 0},
+        {"len vs size() (in cache)", len_mystr, len_std, 0},
         {"eq vs ==", eq_mystr, eq_std, 0},
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
