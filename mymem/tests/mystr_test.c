@@ -509,16 +509,18 @@ static uint32_t naive_rfind(const char* h, size_t hn, const char* nd,
 }
 
 /* Random strings over a small alphabet, so needles are found often, checked
- * against the naive search, count and split. */
+ * against the naive search, count and split. Needles run to 12 bytes, past
+ * the 8-byte word, so a long needle's middle compare is reached on short
+ * and long haystacks alike. */
 static void search_matches_naive(void) {
 
     MyArena* a = mymem_arena_create(1 << 20);
     assert(a != NULL);
     unsigned seed = 12345u;
-    for (int round = 0; round < 3000; ++round) {
+    for (int round = 0; round < 6000; ++round) {
         mymem_arena_clear(a);
         char h[40];
-        char nd[5];
+        char nd[13];
         seed = seed * 1103515245u + 12345u;
         const size_t hn = (seed >> 16) % (sizeof h - 1);
         for (size_t i = 0; i < hn; ++i) {
