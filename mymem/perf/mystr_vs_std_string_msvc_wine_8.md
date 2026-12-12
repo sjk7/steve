@@ -11,8 +11,8 @@ code generation (`/GL /LTCG`) and the static runtime (`/MT`), Release.
 
 50,000 calls per row, median of 5 within a run, **median of five whole
 runs**, with the range across them; 113 rows per piece size. `--checks`
-passes: both sides make the same bytes. Library at `48b3afc`; the harness
-carries the Windows build fixes listed in the Notes.
+passes: both sides make the same bytes. Library at `cfbfb4c`, harness at
+`0f244bb`.
 
 The comparison is against **std::string in MSVC's STL**: a 15-byte
 small-string buffer, so 8 bytes stay in the object and 64 bytes go to the
@@ -25,214 +25,192 @@ its own page.
 
 | operation | mystr ns | std ns | speedup | range (5 runs) |
 |---|---:|---:|---:|---:|
-| ends_with_nocase (miss) vs std::equal | 2.6 | 1.4 | **0.54x** | 0.52-0.54x |
-| ends_with_nocase (hit) vs std::equal | 2.7 | 1.6 | **0.59x** | 0.59-0.62x |
-| fields vs string_view loop | 15.6 | 9.6 | **0.62x** | 0.61-0.62x |
-| to_i64 vs from_chars | 11.0 | 7.7 | **0.70x** | 0.68-0.71x |
-| slice_to_i64 vs from_chars | 10.9 | 7.7 | **0.70x** | 0.69-0.71x |
-| glob (hit) vs fnmatch | 18.6 | 15.0 | **0.81x** | 0.79-0.82x |
-| replace_first vs find/replace | 19.5 | 15.9 | **0.82x** | 0.79-0.82x |
-| to_u64 vs from_chars | 7.7 | 6.5 | **0.84x** | 0.83-0.88x |
-| slice_to_u64 vs from_chars | 7.8 | 6.5 | **0.84x** † | 0.83-1.15x |
-| split_strs vs vector<string> | 37.0 | 32.4 | **0.88x** † | 0.87-1.04x |
+| ends_with_nocase (miss) vs std::equal | 2.2 | 1.4 | **0.64x** | 0.64-0.64x |
+| ends_with_nocase (hit) vs std::equal | 2.2 | 1.6 | **0.73x** | 0.57-0.73x |
+| glob (hit) vs fnmatch | 17.6 | 14.7 | **0.83x** | 0.82-0.84x |
+| fields vs string_view loop | 11.3 | 9.6 | **0.85x** | 0.84-0.86x |
+| split_strs vs vector<string> | 36.9 | 32.6 | **0.89x** | 0.88-0.94x |
 | starts_with_nocase (miss) vs std::equal | 1.1 | 1.0 | **0.91x** | 0.91-0.91x |
-| write file vs std::string | 590,680.0 | 581,790.0 | **0.98x** † | 0.96-1.04x |
+| replace_first vs find/replace | 16.4 | 15.8 | **0.97x** † | 0.96-1.00x |
+| read file vs std::string | 118,340.0 | 117,945.0 | **0.99x** | 0.98-1.00x |
 
 ## 8-byte pieces (std::string in its SSO buffer), worst first
 
+At 8 bytes std::string stays in its 15-byte SSO buffer and never calls
+operator new, so the rows that make a string win less than at 64 B but
+still win: `new` 3.1x, `concat` 3.7x, `builder` 1.9x.
+
+Seven rows are still under 1x, plus `read file` (0.99x, a tie).
+`ends_with_nocase` (0.64x/0.73x) is the largest: std's `std::equal` over two bytes inlines to two compares, and
+mystr's second byte still costs about 0.6 ns after the word compare that
+fixed the first (0.29x before). `fields` (0.85x) pays an out-of-line call
+and an arena push the string_view loop does not have; `glob` (0.83x) is
+MSVC's `fnmatch`, which is a fast hand-written matcher, against mystr's
+pattern split and segment searches; `split_strs` (0.89x) makes one arena
+string a piece against `std::vector<std::string>`'s SSO; `replace_first`
+(0.97x) is a tie.
+
 | operation | mystr ns | std ns | speedup | range (5 runs) |
 |---|---:|---:|---:|---:|
-| ends_with_nocase (miss) vs std::equal | 2.6 | 1.4 | **0.54x** | 0.52-0.54x |
-| ends_with_nocase (hit) vs std::equal | 2.7 | 1.6 | **0.59x** | 0.59-0.62x |
-| fields vs string_view loop | 15.6 | 9.6 | **0.62x** | 0.61-0.62x |
-| to_i64 vs from_chars | 11.0 | 7.7 | **0.70x** | 0.68-0.71x |
-| slice_to_i64 vs from_chars | 10.9 | 7.7 | **0.70x** | 0.69-0.71x |
-| glob (hit) vs fnmatch | 18.6 | 15.0 | **0.81x** | 0.79-0.82x |
-| replace_first vs find/replace | 19.5 | 15.9 | **0.82x** | 0.79-0.82x |
-| to_u64 vs from_chars | 7.7 | 6.5 | **0.84x** | 0.83-0.88x |
-| slice_to_u64 vs from_chars | 7.8 | 6.5 | **0.84x** † | 0.83-1.15x |
-| split_strs vs vector<string> | 37.0 | 32.4 | **0.88x** † | 0.87-1.04x |
+| ends_with_nocase (hit) vs std::equal | 2.2 | 1.6 | **0.73x** | 0.57-0.73x |
+| ends_with_nocase (miss) vs std::equal | 2.2 | 1.4 | **0.64x** | 0.64-0.64x |
+| glob (hit) vs fnmatch | 17.6 | 14.7 | **0.83x** | 0.82-0.84x |
+| glob (miss) vs fnmatch | 4.8 | 14.7 | 3.06x | 2.98-3.08x |
+| fields vs string_view loop | 11.3 | 9.6 | **0.85x** | 0.84-0.86x |
+| split_strs vs vector<string> | 36.9 | 32.6 | **0.89x** | 0.88-0.94x |
+| starts_with_nocase (hit) vs std::equal | 1.1 | 1.3 | 1.18x | 1.08-1.18x |
 | starts_with_nocase (miss) vs std::equal | 1.1 | 1.0 | **0.91x** | 0.91-0.91x |
-| write file vs std::string | 590,680.0 | 581,790.0 | **0.98x** † | 0.96-1.04x |
+| replace_first vs find/replace | 16.4 | 15.8 | **0.97x** † | 0.96-1.00x |
+| read file vs std::string | 118,340.0 | 117,945.0 | **0.99x** | 0.98-1.00x |
 | len vs size() (in cache) | 0.7 | 0.7 | 1.00x | 1.00-1.00x |
-| read file vs std::string | 114,245.0 | 116,155.0 | 1.00x | 1.00-1.03x |
-| replace_all (shrink) vs find/append | 35.2 | 36.3 | 1.03x | 0.97-1.07x |
-| split_next vs find loop | 14.0 | 15.4 | 1.11x | 1.08-1.12x |
-| starts_with_nocase (hit) vs std::equal | 1.1 | 1.3 | 1.18x | 1.18-1.18x |
-| cmp_natural vs typical | 13.0 | 17.0 | 1.30x | 1.28-1.35x |
-| replace_all (grow) vs find/append | 28.9 | 39.9 | 1.31x | 1.27-1.45x |
-| cmp_nocase vs lexicographical_compare | 6.1 | 8.1 | 1.35x | 1.33-1.41x |
-| intern vs std::unordered_set | 21.8 | 30.2 | 1.40x | 1.39-1.49x |
-| sort (std::sort+cmp) vs std::sort | 57.7 | 80.0 | 1.40x | 1.34-1.42x |
-| eq_nocase vs std::equal | 4.1 | 5.9 | 1.41x | 1.36-1.44x |
-| trim_chars vs find_first/last_not_of | 9.3 | 13.8 | 1.42x | 1.41-1.57x |
+| write file vs std::string | 713,280.0 | 787,100.0 | 1.04x | 0.79-1.10x |
+| split_next vs find loop | 14.2 | 15.6 | 1.10x | 1.09-1.42x |
+| slice_to_u64 vs from_chars | 5.8 | 6.4 | 1.10x | 1.07-1.12x |
+| replace_all (shrink) vs find/append | 31.0 | 34.7 | 1.12x | 1.11-1.12x |
+| to_i64 vs from_chars | 6.7 | 7.7 | 1.13x | 1.12-1.16x |
+| slice_to_i64 vs from_chars | 6.7 | 7.6 | 1.13x | 1.12-1.13x |
+| to_u64 vs from_chars | 5.3 | 6.4 | 1.21x | 1.20-1.25x |
+| cmp_nocase vs lexicographical_compare | 6.0 | 8.1 | 1.33x | 1.33-1.36x |
+| sort (std::sort+cmp) vs std::sort | 57.7 | 81.0 | 1.40x | 1.37-1.41x |
+| intern vs std::unordered_set | 21.6 | 30.7 | 1.41x | 1.31-1.45x |
+| eq_nocase vs std::equal | 4.1 | 5.8 | 1.41x | 1.41-1.44x |
+| split vs string_view split | 12.5 | 17.9 | 1.42x | 1.40-1.46x |
 | starts_with (hit) vs starts_with | 0.7 | 1.0 | 1.43x | 1.43-1.43x |
 | starts_with (miss) vs starts_with | 0.7 | 1.0 | 1.43x | 1.43-1.43x |
-| ends_with (hit) vs ends_with | 0.8 | 1.2 | 1.50x | 1.33-1.50x |
+| cmp_natural vs typical | 12.8 | 18.6 | 1.46x | 1.45-1.47x |
+| trim_chars vs find_first/last_not_of | 9.3 | 13.7 | 1.48x | 1.40-1.59x |
+| replace_all (grow) vs find/append | 25.4 | 38.7 | 1.49x | 1.44-1.53x |
+| ends_with (hit) vs ends_with | 0.8 | 1.2 | 1.50x | 1.50-1.50x |
 | ends_with (miss) vs ends_with | 0.8 | 1.2 | 1.50x | 1.50-1.50x |
-| sort (mystr_sort) vs std::sort | 52.6 | 81.5 | 1.52x | 1.48-1.58x |
-| replace_char vs std::replace | 8.4 | 13.2 | 1.54x | 1.50-1.57x |
-| lines vs string_view loop | 8.0 | 12.5 | 1.54x | 1.52-1.59x |
-| find_char (hit) vs find(char) | 3.3 | 5.2 | 1.58x | 1.53-1.61x |
-| builder vs += | 2.6 | 4.3 | 1.65x | 1.62-2.35x |
-| cmp_lex vs compare | 1.9 | 3.2 | 1.68x | 1.57-1.68x |
-| split vs string_view split | 11.2 | 19.2 | 1.70x | 1.64-1.81x |
-| from_u32 vs to_string | 13.3 | 23.6 | 1.74x | 1.66-1.79x |
-| to_base64 vs table loop | 13.1 | 22.8 | 1.75x | 1.66-1.80x |
-| push_str vs string() | 5.5 | 9.7 | 1.76x | 1.73-2.06x |
-| trim_prefix (hit) vs compare | 0.8 | 1.5 | 1.88x | 1.88-1.88x |
-| fmt vs snprintf | 41.1 | 82.1 | 1.89x | 1.71-2.09x |
-| find_nocase (miss) vs std::search | 6.1 | 11.7 | 1.92x | 1.89-1.95x |
-| from_slice vs string(string_view) | 4.9 | 9.6 | 1.94x | 1.71-2.11x |
-| from_i64 vs to_string | 11.3 | 22.0 | 1.96x | 1.88-1.97x |
-| sub vs string_view::substr | 0.8 | 1.6 | 2.00x | 1.89-2.00x |
-| trim_prefix (miss) vs compare | 0.7 | 1.4 | 2.00x | 1.88-2.12x |
-| find_from (hit) vs find(pos) | 3.6 | 7.2 | 2.06x | 1.97-2.06x |
-| find_not_any (hit) vs find_first_not_of | 2.1 | 4.4 | 2.10x | 1.96-2.20x |
-| utf8_len vs count_if | 2.5 | 5.5 | 2.12x | 2.04-2.32x |
-| find_char (miss) vs find(char) | 3.2 | 6.7 | 2.12x | 2.09-2.16x |
-| cmp vs compare | 1.6 | 3.3 | 2.12x | 2.06-2.13x |
-| cut (hit) vs find + views | 3.8 | 8.1 | 2.12x | 2.05-2.27x |
-| trim_suffix (hit) vs compare | 0.8 | 1.7 | 2.12x | 2.00-2.25x |
+| replace_char vs std::replace | 8.4 | 13.3 | 1.54x | 1.54-1.60x |
+| find_char (hit) vs find(char) | 3.3 | 5.1 | 1.55x | 1.55-1.58x |
+| find_char (miss) vs find(char) | 3.1 | 6.6 | 2.13x | 2.03-2.13x |
+| sort (mystr_sort) vs std::sort | 51.6 | 80.4 | 1.55x | 1.54-1.58x |
+| lines vs string_view loop | 7.9 | 12.4 | 1.57x | 1.49-1.61x |
+| find_nocase (hit) vs std::search | 5.1 | 9.8 | 1.92x | 1.92-1.94x |
+| find_nocase (miss) vs std::search | 7.2 | 11.6 | 1.61x | 1.59-1.61x |
+| cmp_lex vs compare | 1.9 | 3.2 | 1.68x | 1.52-1.79x |
+| to_base64 vs table loop | 13.0 | 22.5 | 1.73x | 1.68-1.80x |
+| from_u32 vs to_string | 13.6 | 23.5 | 1.74x | 1.69-1.76x |
+| push_str vs string() | 5.4 | 9.9 | 1.78x | 1.77-2.04x |
+| trim_prefix (hit) vs compare | 0.8 | 1.5 | 1.88x | 1.88-2.00x |
+| trim_prefix (miss) vs compare | 0.7 | 1.4 | 2.00x | 1.40-2.00x |
+| builder vs += | 2.4 | 4.6 | 1.92x | 1.75-2.65x |
+| from_slice vs string(string_view) | 4.9 | 9.4 | 1.92x | 1.83-2.30x |
+| from_i64 vs to_string | 11.4 | 22.8 | 1.96x | 1.93-2.03x |
+| fmt vs snprintf | 39.0 | 77.4 | 1.98x | 1.93-2.13x |
+| sub vs string_view::substr | 0.8 | 1.6 | 2.00x | 2.00-2.12x |
+| find_from (hit) vs find(pos) | 3.5 | 7.0 | 2.03x | 1.94-2.06x |
+| find_from (miss) vs find(pos) | 3.0 | 8.2 | 2.73x | 2.68-2.84x |
+| utf8_len vs count_if | 2.5 | 5.3 | 2.12x | 1.96-2.16x |
+| cmp vs compare | 1.6 | 3.2 | 2.12x | 2.00-2.13x |
+| trim_suffix (hit) vs compare | 0.8 | 1.7 | 2.12x | 1.89-2.12x |
 | trim_suffix (miss) vs compare | 0.8 | 1.7 | 2.12x | 2.12-2.25x |
-| find_nocase (hit) vs std::search | 5.1 | 11.1 | 2.18x | 2.18-2.25x |
-| from_i32 vs to_string | 9.1 | 19.9 | 2.23x | 2.18-2.35x |
-| reverse vs string(rbegin, rend) | 5.4 | 12.3 | 2.28x | 2.25-2.31x |
-| rfind_char (hit) vs rfind(char) | 2.3 | 5.3 | 2.30x | 2.27-2.39x |
-| eq vs == | 1.5 | 3.7 | 2.40x | 2.31-2.47x |
-| cut (miss) vs find + views | 3.6 | 8.7 | 2.42x | 2.42-2.86x |
-| substr vs substr | 5.5 | 13.8 | 2.49x | 2.45-2.56x |
-| to_lower vs std::transform | 5.0 | 12.8 | 2.54x | 2.49-2.58x |
-| to_upper vs std::transform | 5.2 | 13.3 | 2.56x | 2.45-2.74x |
-| rfind_not_any (hit) vs find_last_not_of | 1.8 | 4.7 | 2.61x | 2.56-2.67x |
-| find_from (miss) vs find(pos) | 3.1 | 8.3 | 2.68x | 2.61-2.77x |
-| fmt vs std::format | 41.5 | 123.5 | 2.70x | 2.22-3.07x |
-| builder (reserved) vs += (reserved) | 1.6 | 4.4 | 2.80x | 2.62-4.07x |
-| eq_cstr vs == const char* | 2.0 | 5.5 | 2.84x | 2.57-2.89x |
-| find_any (hit) vs find_first_of | 2.6 | 7.8 | 3.00x | 2.96-3.26x |
-| glob (miss) vs fnmatch | 5.0 | 15.0 | 3.04x | 2.98-3.06x |
-| split_strs intern vs unordered_set | 57.7 | 178.0 | 3.09x | 3.03-3.18x |
-| new vs std::string | 3.2 | 10.0 | 3.09x | 3.00-3.12x |
-| find (hit) vs find | 2.7 | 8.6 | 3.19x | 3.00-3.31x |
-| contains (hit) vs contains | 2.6 | 8.4 | 3.19x | 2.86-3.36x |
-| rfind_any (hit) vs find_last_of | 2.1 | 6.8 | 3.24x | 3.24-3.57x |
-| url_encode vs loop | 19.9 | 65.9 | 3.25x | 3.20-3.55x |
-| wrap 20 vs greedy loop | 5.3 | 17.7 | 3.34x | 3.26-3.40x |
-| rcut (hit) vs rfind + views | 2.6 | 8.7 | 3.35x | 3.29-3.41x |
-| find (miss) vs find | 2.8 | 9.9 | 3.54x | 3.48-3.59x |
-| join vs reserve+append | 2.7 | 9.9 | 3.59x | 3.45-4.41x |
-| concat vs to_string | 9.4 | 34.8 | 3.66x | 3.60-3.70x |
-| rfind (hit) vs rfind | 2.4 | 10.2 | 4.17x | 3.62-4.25x |
-| count vs find loop | 5.9 | 24.8 | 4.21x | 4.20-4.23x |
-| hash vs std::hash | 4.6 | 19.8 | 4.24x | 3.96-4.39x |
-| utf8_valid vs byte loop | 1.4 | 6.1 | 4.36x | 4.36-4.57x |
-| to_i64 vs stoll | 10.9 | 47.7 | 4.42x | 4.28-4.78x |
-| from_base64 vs table loop | 17.4 | 79.8 | 4.61x | 4.52-4.69x |
-| rfind_char (miss) vs rfind(char) | 1.6 | 7.6 | 4.69x | 4.65-4.81x |
-| contains (miss) vs contains | 2.0 | 9.6 | 4.71x | 4.57-4.80x |
-| find_any (miss) vs find_first_of | 1.7 | 8.5 | 4.94x | 4.72-5.59x |
-| escape_json (some) vs switch loop | 17.5 | 87.1 | 4.98x | 4.79-5.80x |
+| cut (hit) vs find + views | 3.8 | 8.1 | 2.13x | 2.11-2.16x |
+| cut (miss) vs find + views | 3.6 | 8.7 | 2.42x | 2.41-2.44x |
+| from_i32 vs to_string | 9.1 | 20.0 | 2.24x | 2.16-2.25x |
+| find_not_any (hit) vs find_first_not_of | 2.0 | 4.5 | 2.25x | 2.14-2.35x |
+| find_not_any (miss) vs find_first_not_of | 21.2 | 429.4 | 20.32x | 20.15-20.42x |
+| reverse vs string(rbegin, rend) | 5.3 | 12.1 | 2.26x | 2.24-2.34x |
+| rfind_char (hit) vs rfind(char) | 2.2 | 5.1 | 2.32x | 2.26-2.32x |
+| rfind_char (miss) vs rfind(char) | 1.6 | 7.5 | 4.69x | 4.69-4.88x |
+| eq vs == | 1.5 | 3.5 | 2.33x | 0.82-2.40x |
+| to_upper vs std::transform | 5.0 | 12.8 | 2.54x | 2.29-2.56x |
+| to_lower vs std::transform | 5.0 | 12.7 | 2.54x | 2.50-2.58x |
+| rfind_not_any (hit) vs find_last_not_of | 1.8 | 4.7 | 2.61x | 2.56-2.95x |
+| rfind_not_any (miss) vs find_last_not_of | 20.3 | 430.8 | 21.16x | 20.73-21.23x |
+| substr vs substr | 5.5 | 14.4 | 2.62x | 2.41-2.78x |
+| eq_cstr vs == const char* | 1.9 | 5.5 | 2.84x | 2.70-2.89x |
+| fmt vs std::format | 38.7 | 119.2 | 2.99x | 2.76-3.30x |
+| new vs std::string | 3.2 | 9.8 | 3.06x | 2.97-3.12x |
+| builder (reserved) vs += (reserved) | 1.5 | 4.6 | 3.07x | 2.80-4.07x |
+| find_any (hit) vs find_first_of | 2.6 | 8.0 | 3.08x | 3.08-3.35x |
+| find_any (miss) vs find_first_of | 1.7 | 8.7 | 5.12x | 5.06-5.24x |
+| split_strs intern vs unordered_set | 55.5 | 175.1 | 3.16x | 2.83-3.22x |
+| find (hit) vs find | 2.7 | 8.5 | 3.22x | 3.11-3.27x |
+| find (miss) vs find | 2.7 | 9.7 | 3.56x | 3.54-3.62x |
+| url_encode vs loop | 19.2 | 62.7 | 3.27x | 3.21-3.33x |
+| contains (hit) vs contains | 2.5 | 8.3 | 3.32x | 3.28-3.32x |
+| contains (miss) vs contains | 2.0 | 9.5 | 4.75x | 4.70-4.80x |
+| rcut (hit) vs rfind + views | 2.6 | 9.0 | 3.42x | 3.30-3.50x |
+| rcut (miss) vs rfind + views | 1.9 | 10.4 | 5.47x | 5.47-5.74x |
+| wrap 20 vs greedy loop | 4.9 | 16.8 | 3.43x | 3.23-3.51x |
+| rfind_any (hit) vs find_last_of | 2.1 | 7.4 | 3.52x | 3.43-3.68x |
+| rfind_any (miss) vs find_last_of | 1.6 | 9.0 | 5.62x | 5.62-6.00x |
+| join vs reserve+append | 2.7 | 9.9 | 3.67x | 3.52-4.26x |
+| concat vs to_string | 9.5 | 35.0 | 3.67x | 3.62-3.74x |
+| rfind (hit) vs rfind | 2.5 | 10.5 | 4.20x | 4.04-4.46x |
+| rfind (miss) vs rfind | 1.9 | 10.8 | 5.68x | 5.63-5.79x |
+| count vs find loop | 5.8 | 24.4 | 4.21x | 4.21-4.27x |
+| hash vs std::hash | 4.6 | 19.6 | 4.24x | 4.15-4.33x |
+| utf8_valid vs byte loop | 1.4 | 6.1 | 4.36x | 4.36-4.36x |
+| from_base64 vs table loop | 17.4 | 77.3 | 4.45x | 4.42-4.60x |
+| escape_json (some) vs switch loop | 17.8 | 80.1 | 4.58x | 3.14-5.33x |
 | hash cached vs std::hash | 0.7 | 3.6 | 5.14x | 5.00-5.14x |
-| rfind (miss) vs rfind | 1.9 | 10.5 | 5.37x | 5.35-5.53x |
-| rcut (miss) vs rfind + views | 1.9 | 10.1 | 5.37x | 5.20-5.61x |
-| url_decode vs loop | 14.8 | 80.3 | 5.39x | 5.35-5.68x |
-| rfind_any (miss) vs find_last_of | 1.6 | 8.7 | 5.44x | 5.37-5.88x |
-| unescape_json vs switch loop | 17.2 | 93.5 | 5.50x | 4.63-5.86x |
-| intern_slice vs unordered_set | 12.4 | 72.4 | 5.89x | 5.63-5.98x |
-| repeat x4 vs += loop | 10.2 | 65.1 | 6.13x | 5.70-6.78x |
-| from_hex vs table loop | 10.5 | 69.4 | 6.60x | 6.50-6.91x |
-| to_u64 vs stoull | 7.6 | 50.3 | 6.62x | 6.22-6.95x |
-| pad_left vs string(n, c) + s | 9.3 | 62.2 | 6.69x | 4.80-8.03x |
-| slice_to_double vs from_chars | 11.3 | 77.1 | 6.88x | 6.54-7.54x |
-| to_double vs from_chars | 11.1 | 77.2 | 6.95x | 6.73-7.73x |
-| to_hex vs table loop | 8.1 | 64.7 | 7.81x | 6.54-8.53x |
-| escape_json (none) vs switch loop | 7.3 | 72.8 | 9.97x | 9.28-10.46x |
-| to_double vs stod | 11.3 | 133.9 | 12.04x | 11.31-12.25x |
-| edit_distance vs vector row | 16.7 | 213.3 | 12.75x | 12.71-12.85x |
-| find_not_any (miss) vs find_first_not_of | 21.5 | 429.7 | 20.23x | 19.65-20.38x |
-| rfind_not_any (miss) vs find_last_not_of | 20.4 | 430.2 | 21.09x | 20.99-22.30x |
-| slice_trim vs string_view trim | 5.8 | 847.6 | 146.14x | 140.88-157.66x |
-| trim vs string_view trim | 5.8 | 867.0 | 149.70x | 148.46-152.83x |
-| trim_left vs string_view trim | 2.6 | 422.0 | 162.31x | 161.50-166.42x |
-| trim_right vs string_view trim | 2.6 | 443.6 | 170.62x | 158.63-172.77x |
-
-At 8 bytes std::string stays in its 15-byte SSO buffer and never calls
-operator new, so the rows that make a string lose most of the 64-byte
-margin but still win: `new` 3.06x, `builder` 1.84x, `concat` 3.67x. Two
-rows lose clearly and repeatably: `ends_with_nocase`, against
-`std::equal` over two bytes (0.54x and 0.59x), and `fields`, against a
-plain `string_view` loop (0.62x); `to_i64`/`to_u64` against `from_chars`
-lose as they do at 64 B.
-Sign changes across the five runs (**†**): `slice_to_u64 vs from_chars`, `split_strs vs vector<string>`, `write file vs std::string`.
+| url_decode vs loop | 14.6 | 79.2 | 5.40x | 5.28-5.48x |
+| unescape_json vs switch loop | 16.7 | 91.3 | 5.43x | 5.25-5.68x |
+| repeat x4 vs += loop | 11.4 | 62.2 | 5.48x | 5.21-5.74x |
+| to_i64 vs stoll | 6.7 | 40.4 | 6.03x | 6.00-6.31x |
+| intern_slice vs unordered_set | 11.6 | 75.6 | 6.45x | 6.14-6.59x |
+| from_hex vs table loop | 10.4 | 68.5 | 6.59x | 6.50-6.82x |
+| pad_left vs string(n, c) + s | 8.6 | 60.8 | 6.99x | 5.45-7.60x |
+| slice_to_double vs from_chars | 11.1 | 82.5 | 7.34x | 7.05-7.52x |
+| to_double vs from_chars | 11.0 | 82.2 | 7.50x | 7.39-7.73x |
+| to_hex vs table loop | 7.9 | 62.4 | 7.90x | 7.81-7.91x |
+| to_u64 vs stoull | 5.3 | 42.3 | 7.94x | 7.69-8.58x |
+| escape_json (none) vs switch loop | 7.4 | 66.4 | 8.97x | 8.39-10.44x |
+| to_double vs stod | 10.9 | 133.3 | 12.23x | 11.97-12.26x |
+| edit_distance vs vector row | 16.1 | 211.3 | 13.12x | 12.91-15.65x |
+| slice_trim vs string_view trim | 5.9 | 853.0 | 144.73x | 129.30-148.63x |
+| trim vs string_view trim | 5.7 | 855.5 | 150.09x | 137.50-155.46x |
+| trim_left vs string_view trim | 2.6 | 425.5 | 163.65x | 162.19-166.62x |
+| trim_right vs string_view trim | 2.6 | 448.9 | 172.65x | 172.54-181.77x |
 
 ## Notes
 
-### The MSVC-specific results
+### What changed since the previous MSVC page
 
-- **`from_chars` beats mystr's integer parse (0.70x at both sizes).** On Mac
-  clang the same row is 1.83x (`to_i64`) and 1.51x (`to_u64`) the other
-  way: clang's `std::from_chars` is slow there, MSVC's is fast. MSVC's
-  integer `from_chars` is a tight inline loop; mystr's `to_i64` goes
-  through the arena-free but branchier parser. Against `stoll`/`stoull`
-  mystr still wins 4.7x and 7.0x, so the loss is to the modern API only.
-- **`ends_with_nocase` loses at 8 B (0.54x, 0.59x) and only ties at 64 B
-  (1.11x).** std's side is `std::equal` over two bytes with a fold; it
-  inlines to two compares. mystr's is a real call (it is exported, for the
-  `MyStrHotFunctions` table) that does `strlen`, a length check and
-  `equal_nocase`. On Mac clang the same row is 1.18x ahead (5.3x at 64 B),
-  so this is MSVC failing to inline an exported function, not the
-  algorithm. It is a candidate for a macro or an inline in `mystr.h`,
-  exactly as `mystr_len` is.
-- **The 150x trim rows are std's `string_view` find on MSVC, not mystr.**
-  See the first note below; the Mac clang figure for `trim` is 1.36x.
-- **`fields` loses at 8 B (0.62x).** It is 1.15x ahead on Mac clang. A
-  `string_view` loop over an 8-byte piece with one `;` is two pointer
-  increments; mystr's `mystr_fields` fills a `MyStrView` array in the
-  arena and is a call. At 64 B it wins 1.09x.
-- **`intern` wins, but `intern` at 8 B only 1.40x** against
-  `std::unordered_set` (2.61x at 64 B; `intern_slice` 5.73x and 5.89x):
-  MSVC's hash set on short strings is close to the floor of what a hash
-  table costs.
+Five of the twelve 8-byte losses became wins; each was measured with
+`--only` before and after:
+
+- `cut (miss)` 0.75x to 2.42x, `cut (hit)` 0.96x to 2.13x, `rcut (hit)`
+  0.95x to 3.42x: a one-byte separator now takes `find_byte` directly.
+  `find_in`'s dispatch for it was an out-of-line call, which at 8 bytes
+  was most of the row.
+- `to_i64`/`slice_to_i64` 0.70x to 1.13x, `to_u64` 0.84x to 1.21x,
+  `slice_to_u64` 0.84x to 1.10x: `parse_digits19` validates and
+  accumulates in one pass (at 19 digits nothing can overflow before the
+  limit is checked).
+- `ends_with_nocase` 0.54x to 0.64x/0.73x and `starts_with_nocase` 0.75x
+  to 1.18x: MSVC does not inline a function whose address is taken for
+  `mystr_hot_functions`, which is what the table did to these two, so on
+  MSVC they are now ordinary functions over an always-inlined body and are
+  out of the table. `equal_nocase` also compares up to eight bytes as one
+  word on MSVC.
+- `replace_first` 0.82x to 0.97x: a short separator or replacement is
+  counted without `strlen` (`small_len`).
+- `fields` 0.62x to 0.85x: the scan helpers (`fields_into`, `split_into`,
+  `lines_into`) are always inlined, and removing the two table entries
+  above also helped.
 
 ### Reading the slow std rows
 
 - `trim` (about 150x) and `slice_trim` (about 155x) time `find_first_not_of`
-  / `find_last_not_of` on a `std::string_view`: on MSVC the same
-  64-byte string through `std::string` takes 61 ns (the `trim_chars` row,
-  1.42x), so the gap is std's view-based scan, not a mystr win to quote.
-- The file rows, `read file` and `write file`, tie at 1.00x and are bound
-  by Wine's file system and the 1 MiB copy (Wine reads 1 MiB in 119 µs
-  against macOS's 42 µs; both sides pay it).
+  / `find_last_not_of` on a `std::string_view`: on MSVC the same 64-byte
+  string through `std::string` takes 61 ns (the `trim_chars` row), so the
+  gap is std's view-based scan, not a mystr win to quote.
+- The file rows tie (0.98-1.00x) and are bound by Wine's file system and
+  the 1 MiB copy.
 - `len` reads the first 1,024 strings over and over on both sides, so it
-  times one load per call: 0.7 ns, a tie, as expected.
-- `hash cached` (5.0x at 8 B, 64x at 64 B) is a feature std lacks:
-  mystr hashes once, at creation, and the row times the cached read
-  against `std::hash` recomputing.
-- `split_strs vs vector<string>` is the closest row, 0.88x at 8 B and
-  1.20x at 64 B: split each piece into owning strings, arena against
-  `std::vector<std::string>`.
-- `sort (std::sort+cmp)` copies the pieces into a `MyStr**` in the arena
-  and sorts with `mystr_cmp` inlined, against `std::sort` on
-  `std::vector<std::string>`; the `mystr_sort` row above it is the whole
-  C API. Both win: `mystr_sort` 1.52x at 8 B and 1.55x at 64 B (Mac
-  clang: 1.18x and 1.45x).
+  times one load per call: 0.7 ns, a tie.
+- `hash cached` is a feature std lacks: mystr hashes once, at creation.
 
 ### Build and harness
 
 - MSVC's C compiler has no `_Static_assert` outside C11, so the library's
-  layout checks use `MYMEM_STATIC_ASSERT` (a negative-size array typedef on
-  MSVC); no code path changed.
-- The harness had to build under `/W4 /WX`: `std::min({a, b, c})` is
-  replaced with explicit compares (MSVC needs `<algorithm>` for the list
-  overload, and MinGW's `windows.h` defines `min` as a macro), and one
-  signed/unsigned comparison is `1u`/`0u`.
-- Checks now also cover `ends_with_nocase` with the timed needles
-  (`"XX"`, `"XY"`) and `rfind_any`, which the timed rows use; both sides
-  agree on every check.
-- Truth values are `uint32_t` (1 or 0); a NULL `MyStr*` reads as the empty
-  string to every predicate and search.
+  layout checks use `MYMEM_STATIC_ASSERT`; no code path changed.
+- Checks cover the timed needles for `ends_with_nocase`, `rfind_any`,
+  `cut`/`rcut` and `fields`.
 - Raw output: five runs of
   `build/msvc-wine-release/bindings/cpp/mystr_bench_test.exe` under Wine
-  (`build/msvc-bench-run2.txt`). Mac clang comparisons are five runs of
-  `build/bench-clang-release-23/bindings/cpp/mystr_bench_test`
-  (`build/clang-bench-run.txt`).
+  (`build/msvc-bench-run3.txt`).
