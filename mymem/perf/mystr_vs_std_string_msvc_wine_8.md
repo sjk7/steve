@@ -17,21 +17,28 @@ carries the Windows build fixes listed in the Notes.
 The comparison is against **std::string in MSVC's STL**: a 15-byte
 small-string buffer, so 8 bytes stay in the object and 64 bytes go to the
 heap. Losses (under 1x) are in bold. A **†** after a loss means some of
-the five runs won, so that loss is within noise. Each page is one piece
-size, and the other is its own page.
+the five runs won, so that loss is within noise. Each page opens with its
+losses, largest loss first, then the full table; the other piece size is
+its own page.
 
+## Losses, largest first
+
+| operation | mystr ns | std ns | speedup | range (5 runs) |
+|---|---:|---:|---:|---:|
+| ends_with_nocase (miss) vs std::equal | 2.6 | 1.4 | **0.54x** | 0.52-0.54x |
+| ends_with_nocase (hit) vs std::equal | 2.7 | 1.6 | **0.59x** | 0.59-0.62x |
+| fields vs string_view loop | 15.6 | 9.6 | **0.62x** | 0.61-0.62x |
+| to_i64 vs from_chars | 11.0 | 7.7 | **0.70x** | 0.68-0.71x |
+| slice_to_i64 vs from_chars | 10.9 | 7.7 | **0.70x** | 0.69-0.71x |
+| glob (hit) vs fnmatch | 18.6 | 15.0 | **0.81x** | 0.79-0.82x |
+| replace_first vs find/replace | 19.5 | 15.9 | **0.82x** | 0.79-0.82x |
+| to_u64 vs from_chars | 7.7 | 6.5 | **0.84x** | 0.83-0.88x |
+| slice_to_u64 vs from_chars | 7.8 | 6.5 | **0.84x** † | 0.83-1.15x |
+| split_strs vs vector<string> | 37.0 | 32.4 | **0.88x** † | 0.87-1.04x |
+| starts_with_nocase (miss) vs std::equal | 1.1 | 1.0 | **0.91x** | 0.91-0.91x |
+| write file vs std::string | 590,680.0 | 581,790.0 | **0.98x** † | 0.96-1.04x |
 
 ## 8-byte pieces (std::string in its SSO buffer), worst first
-
-At 8 bytes std::string stays in its 15-byte SSO buffer and never calls
-operator new, so the rows that make a string lose most of the 64-byte
-margin but still win: `new` 3.06x, `builder` 1.84x, `concat` 3.67x. Two
-rows lose clearly and repeatably: `ends_with_nocase`, against
-`std::equal` over two bytes (0.54x and 0.59x), and `fields`, against a
-plain `string_view` loop (0.62x); `to_i64`/`to_u64` against `from_chars`
-lose as they do at 64 B.
-
-Sign changes across the five runs (**†**): `slice_to_u64 vs from_chars`, `split_strs vs vector<string>`, `write file vs std::string`.
 
 | operation | mystr ns | std ns | speedup | range (5 runs) |
 |---|---:|---:|---:|---:|
@@ -148,6 +155,15 @@ Sign changes across the five runs (**†**): `slice_to_u64 vs from_chars`, `spli
 | trim vs string_view trim | 5.8 | 867.0 | 149.70x | 148.46-152.83x |
 | trim_left vs string_view trim | 2.6 | 422.0 | 162.31x | 161.50-166.42x |
 | trim_right vs string_view trim | 2.6 | 443.6 | 170.62x | 158.63-172.77x |
+
+At 8 bytes std::string stays in its 15-byte SSO buffer and never calls
+operator new, so the rows that make a string lose most of the 64-byte
+margin but still win: `new` 3.06x, `builder` 1.84x, `concat` 3.67x. Two
+rows lose clearly and repeatably: `ends_with_nocase`, against
+`std::equal` over two bytes (0.54x and 0.59x), and `fields`, against a
+plain `string_view` loop (0.62x); `to_i64`/`to_u64` against `from_chars`
+lose as they do at 64 B.
+Sign changes across the five runs (**†**): `slice_to_u64 vs from_chars`, `split_strs vs vector<string>`, `write file vs std::string`.
 
 ## Notes
 

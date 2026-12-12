@@ -17,19 +17,20 @@ carries the Windows build fixes listed in the Notes.
 The comparison is against **std::string in MSVC's STL**: a 15-byte
 small-string buffer, so 8 bytes stay in the object and 64 bytes go to the
 heap. Losses (under 1x) are in bold. A **†** after a loss means some of
-the five runs won, so that loss is within noise. Each page is one piece
-size, and the other is its own page.
+the five runs won, so that loss is within noise. Each page opens with its
+losses, largest loss first, then the full table; the other piece size is
+its own page.
 
+## Losses, largest first
+
+| operation | mystr ns | std ns | speedup | range (5 runs) |
+|---|---:|---:|---:|---:|
+| to_i64 vs from_chars | 11.0 | 7.7 | **0.70x** | 0.70-0.71x |
+| slice_to_i64 vs from_chars | 10.9 | 7.6 | **0.70x** | 0.70-0.71x |
+| slice_to_u64 vs from_chars | 7.8 | 6.4 | **0.83x** | 0.82-0.86x |
+| to_u64 vs from_chars | 7.8 | 6.5 | **0.84x** | 0.83-0.88x |
 
 ## 64-byte pieces (std::string on the heap), worst first
-
-At 64 bytes std::string allocates on the heap for every piece, and that
-allocation dominates the rows that make a string: `new` (3.05x), `concat`
-(3.66x), `builder` (2.02x) and `push_str` (2.04x) are all mostly "mystr
-takes it from the arena, std calls operator new". The real losses are the
-integer and slice parsing rows against `std::from_chars` (0.70x to 0.84x),
-which is the reverse of Mac clang, where mystr wins those 1.5-1.8x (see
-Notes). Everything else either wins clearly or ties.
 
 | operation | mystr ns | std ns | speedup | range (5 runs) |
 |---|---:|---:|---:|---:|
@@ -146,6 +147,14 @@ Notes). Everything else either wins clearly or ties.
 | find_not_any (hit) vs find_first_not_of | 1.9 | 455.1 | 236.95x | 233.47-243.95x |
 | find (hit) vs find | 2.4 | 582.7 | 241.08x | 233.08-252.70x |
 | contains (hit) vs contains | 2.3 | 587.9 | 253.35x | 252.87-259.30x |
+
+At 64 bytes std::string allocates on the heap for every piece, and that
+allocation dominates the rows that make a string: `new` (3.05x), `concat`
+(3.66x), `builder` (2.02x) and `push_str` (2.04x) are all mostly "mystr
+takes it from the arena, std calls operator new". The real losses are the
+integer and slice parsing rows against `std::from_chars` (0.70x to 0.84x),
+which is the reverse of Mac clang, where mystr wins those 1.5-1.8x (see
+Notes). Everything else either wins clearly or ties.
 
 ## Notes
 
