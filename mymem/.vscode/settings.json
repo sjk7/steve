@@ -43,5 +43,10 @@
     },
     "files.associations": {
         "*.h": "c"
+    },
+    // The benchmark reports open rendered: they are tables to read, not to
+    // edit. ("Open With... > Text Editor" still edits one.)
+    "workbench.editorAssociations": {
+        "**/perf/*.md": "vscode.markdown.preview.editor"
     }
 }
