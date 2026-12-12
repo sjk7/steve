@@ -19,7 +19,11 @@ Not yet a clear win at 64 B:
 - `len` (0.83x): both sides are one load, but the length is read from the
   mystr header next to its bytes, so 50,000 strings of 64 bytes are about
   4 MB of memory to touch, against std's 24-byte objects in one vector
-  (about 1.2 MB). The time is cache footprint, not code.
+  (about 1.2 MB). The time is cache footprint, not code. The loop is two
+  loads and an add per string, unrolled four times. Plain C reading one word
+  every 80 bytes through an array of pointers, with no mystr code at all,
+  takes 1.24 ns on this machine: one new cache line per string. Against
+  2,000 strings (in cache) the row ties, and against 1,000 it is 3.0x.
 - `eq_cstr` (0.97x, range 0.92-1.10x): a tie within noise.
 - `read file`/`write file` (1.00x): bound by the disk and the copy, the
   same on both sides.
