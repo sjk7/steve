@@ -86,8 +86,13 @@ static MyStr* alloc(MyArena* arena, size_t n) {
     if ((uint64_t)n > MYSTR_MAX_LEN) {
         return too_long(n);
     }
-    return (MyStr*)push(
-        arena, sizeof(MyStr) + n + 1, (uint32_t)MYMEM_ALIGNOF(MyStr));
+    // Rounded up to 4, as new_exact's push is, so the NEXT string starts
+    // aligned: three lengths in four otherwise left the top misaligned and
+    // the next push paid a padded memset (case mapping at 8 bytes measured
+    // 9.7 ns against 6.3 at 7, for that alone).
+    return (MyStr*)push(arena,
+                        (sizeof(MyStr) + n + 1 + 3) & ~(size_t)3,
+                        (uint32_t)MYMEM_ALIGNOF(MyStr));
 }
 
 static MyStr* finish(MyArena* arena, MyStr* s, uint32_t n) {
@@ -194,6 +199,8 @@ typedef struct MyStrHotFunctions {
     uint32_t (*find_from)(const MyStr*, uint32_t, const char*);
     uint32_t (*contains)(const MyStr*, const char*);
     uint32_t (*rfind)(const MyStr*, const char*);
+    MyStr* (*to_upper)(MyArena*, const MyStr*);
+    MyStr* (*to_lower)(MyArena*, const MyStr*);
 } MyStrHotFunctions;
 #endif
 
@@ -1704,7 +1711,9 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_find,
                                                mystr_find_from,
                                                mystr_contains,
-                                               mystr_rfind};
+                                               mystr_rfind,
+                                               mystr_to_upper,
+                                               mystr_to_lower};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -2504,46 +2513,11 @@ MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
     return concat_other(arena, parts, n);
 }
 
-// A byte that may be a letter? Only '@'..'O' and 'P'..'o' can be, besides
-// '['..'`', which this catches too: a false hit costs the byte loop below a
-// compare and nothing more. One addition: a byte of the high nibble alone
-// (bits 7, 6, 5) at or above 'A' borrows past 0x80, and 0xE0 clears bits 4
-// and below.
-static inline uint64_t case_maybe(uint64_t v) {
-
-    return ((v & 0xE0E0E0E0E0E0E0E0ull) | 0x8080808080808080ull) -
-           0x4141414141414141ull;
-}
-
 // A letter's case is its 0x20 bit. Eight bytes at a time: the high bit of
 // each byte is set where the byte is in [lo, hi], from two additions that
 // cannot carry into the next byte (each byte's low seven bits plus at most
 // 0x7F), and bytes of 0x80 and up are left out; that bit, moved down to 0x20,
 // flips the case.
-// Can any byte of [p, p + n) be a letter?
-static uint32_t any_letter(const char* p, uint32_t n) {
-
-#ifdef MYSTR_WORD_PATHS
-    uint32_t i = 0;
-    for (; n - i >= 8; i += 8) {
-        uint64_t v = 0;
-        memcpy(&v, p + i, 8);
-        if (case_maybe(v) != 0) {
-            return 1;
-        }
-    }
-    n -= i;
-    p += i;
-#endif
-    for (uint32_t k = 0; k < n; ++k) {
-        const uchar c = (uchar)p[k];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static inline uint64_t case_flips(uint64_t v, uchar lo, uchar hi) {
 
     const uint64_t low7 = v & 0x7F7F7F7F7F7F7F7Full;
@@ -2554,7 +2528,8 @@ static inline uint64_t case_flips(uint64_t v, uchar lo, uchar hi) {
     return (at_least_lo & ~above_hi & ~v & 0x8080808080808080ull) >> 2;
 }
 
-static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
+static MYSTR_NOINLINE MyStr* map_case(MyArena* arena, const MyStr* s,
+                                      int upper) {
 
     MyStr* out = alloc(arena, s->len);
     if (out == NULL) {
@@ -2563,40 +2538,101 @@ static MyStr* map_case(MyArena* arena, const MyStr* s, int upper) {
     const uchar lo = upper ? (uchar)'a' : (uchar)'A';
     const char* src = s->bytes;
     char* dst = out->bytes;
-    // A string with no letter in it is its own copy, so a word copy is all
-    // there is to do: at 8 bytes that measured 3.8 ns against 8.7 for the
-    // byte loop, and CSV id and number fields are the common short string.
-    // Only bytes in '@'..'o', or '['..'`' with bit 6 set, can be letters, so
-    // two word tests settle most pieces without looking at the bytes at all.
-    if (!any_letter(src, s->len)) {
-        memcpy(dst, src, s->len);
-        return finish(arena, out, s->len);
-    }
-    uint32_t i = 0;
+    const uint32_t n = s->len;
 #ifdef MYSTR_WORD_PATHS
+    // Every word is mapped, letters or not: mapping a word costs what testing
+    // it for a letter does, so a test first only adds a pass. The last word
+    // overlaps the one before it and is read from the source, so the bytes
+    // mapped twice come out the same, and no byte loop is left over.
     const uchar hi = (uchar)(lo + 25);
-    for (; s->len - i >= 8; i += 8) {
+    if (n >= 8) {
+        uint32_t i = 0;
+        for (; n - i > 8; i += 8) {
+            uint64_t v = 0;
+            memcpy(&v, src + i, 8);
+            v ^= case_flips(v, lo, hi);
+            memcpy(dst + i, &v, 8);
+        }
         uint64_t v = 0;
-        memcpy(&v, src + i, 8);
+        memcpy(&v, src + n - 8, 8);
         v ^= case_flips(v, lo, hi);
-        memcpy(dst + i, &v, 8);
+        memcpy(dst + n - 8, &v, 8);
+        return finish(arena, out, n);
+    }
+    if (n >= 4) {
+        // Two four-byte words, overlapping, as one eight-byte value.
+        uint32_t a4 = 0;
+        uint32_t b4 = 0;
+        memcpy(&a4, src, 4);
+        memcpy(&b4, src + n - 4, 4);
+        uint64_t v = (uint64_t)a4 | ((uint64_t)b4 << 32);
+        v ^= case_flips(v, lo, hi);
+        a4 = (uint32_t)v;
+        b4 = (uint32_t)(v >> 32);
+        memcpy(dst + n - 4, &b4, 4);
+        memcpy(dst, &a4, 4);
+        return finish(arena, out, n);
     }
 #endif
-    for (; i < s->len; ++i) {
+    for (uint32_t i = 0; i < n; ++i) {
         const uchar c = (uchar)src[i];
         dst[i] = (char)(c ^ ((uchar)((uchar)(c - lo) < 26u) << 5));
     }
-    return finish(arena, out, s->len);
+    return finish(arena, out, n);
 }
 
-MyStr* mystr_to_upper(MyArena* arena, const MyStr* s) {
+// 4 to 16 bytes, inline in the caller: one or two words, the second
+// overlapping the first, so the call and its saved registers (the cost left
+// once the push was aligned) are paid only by other lengths.
+MYSTR_HOT_HELPER MyStr* map_case_short(MyArena* arena, const MyStr* s,
+                                       int upper) {
 
-    return map_case(arena, s, 1);
+#ifdef MYSTR_WORD_PATHS
+    const uint32_t n = s->len;
+    if (n >= 4 && n <= 16) {
+        MyStr* out = alloc(arena, n);
+        if (out == NULL) {
+            return NULL;
+        }
+        const uchar lo = upper ? (uchar)'a' : (uchar)'A';
+        const uchar hi = (uchar)(lo + 25);
+        const char* src = s->bytes;
+        char* dst = out->bytes;
+        uint64_t a = 0;
+        uint64_t b = 0;
+        if (n >= 8) {
+            memcpy(&a, src, 8);
+            memcpy(&b, src + n - 8, 8);
+            a ^= case_flips(a, lo, hi);
+            b ^= case_flips(b, lo, hi);
+            memcpy(dst + n - 8, &b, 8);
+            memcpy(dst, &a, 8);
+        } else {
+            uint32_t a4 = 0;
+            uint32_t b4 = 0;
+            memcpy(&a4, src, 4);
+            memcpy(&b4, src + n - 4, 4);
+            a = (uint64_t)a4 | ((uint64_t)b4 << 32);
+            a ^= case_flips(a, lo, hi);
+            a4 = (uint32_t)a;
+            b4 = (uint32_t)(a >> 32);
+            memcpy(dst + n - 4, &b4, 4);
+            memcpy(dst, &a4, 4);
+        }
+        return finish(arena, out, n);
+    }
+#endif
+    return map_case(arena, s, upper);
 }
 
-MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
+MYSTR_HOT MyStr* mystr_to_upper(MyArena* arena, const MyStr* s) {
 
-    return map_case(arena, s, 0);
+    return map_case_short(arena, s, 1);
+}
+
+MYSTR_HOT MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
+
+    return map_case_short(arena, s, 0);
 }
 
 // --- Reading numbers ---------------------------------------------------------
