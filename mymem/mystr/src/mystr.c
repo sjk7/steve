@@ -868,10 +868,32 @@ static const uint64_t hash_k3 = MYSTR_HASH_K3;
 
 static uint32_t hash_fold(uint64_t h) { return mystr_hash_fold(h); }
 
-// More than 16 bytes: out of line, so the short path below stays small
-// enough to inline where a string is made and hashed straight away.
+// 17 to 64 bytes: the first and last 16 (and past 32, the 16 after the
+// first and before the last), reads that may overlap but never pass the
+// end, each pair folded by its own multiply. The multiplies are all
+// independent, so they overlap, and one more combines them: two multiplies
+// deep, where the general loop below was three for 64 bytes and four for 48.
+static uint32_t hash_mid(const uchar* p, uint32_t n) {
+
+    const uint64_t seed = hash_k0 ^ n;
+    uint64_t x = mum(read64(p) ^ hash_k1, read64(p + 8) ^ seed);
+    uint64_t y = mum(read64(p + n - 16) ^ hash_k2, read64(p + n - 8) ^ seed);
+    if (n > 32) {
+        x ^= mum(read64(p + 16) ^ hash_k3, read64(p + 24) ^ seed);
+        y ^= mum(read64(p + n - 32) ^ hash_k2 ^ hash_k3,
+                 read64(p + n - 24) ^ hash_k1 ^ seed);
+    }
+    return hash_fold(mum(x ^ hash_k3, y ^ hash_k1 ^ n));
+}
+
+// More than 16 bytes (17 to 64 by hash_mid, longer by the loop): out of
+// line, so the short path below stays small enough to inline where a string
+// is made and hashed straight away.
 static uint32_t hash_long(const uchar* p, uint32_t n) {
 
+    if (n <= 64) {
+        return hash_mid(p, n);
+    }
     uint64_t seed = hash_k0;
     uint32_t i = n;
     if (i > 48) {
@@ -1177,6 +1199,39 @@ static void table_put(MyStrTable* t, uint32_t offset, uint32_t hash) {
     ++t->count;
 }
 
+// The compare after a hash match, which is usually equal: an intern hit.
+// 17 to 64 bytes inline, the chunks mystr_copy_small moves (the first and
+// last 16, and past 32 the 16 after the first and before the last), all
+// differences ORed and tested once; mystr_bytes_equal called memcmp for
+// every equal string over 16 bytes. Only here: in mystr_bytes_equal itself,
+// where most strings compared differ in the first word, the extra code made
+// eq and rfind slower.
+static int intern_bytes_equal(const char* a, const char* b, size_t n) {
+
+#ifdef MYSTR_WORD_PATHS
+    if (n > 16 && n <= 64) {
+        MyStrChunk16 a0, b0, a1, b1;
+        memcpy(&a0, a, 16);
+        memcpy(&b0, b, 16);
+        memcpy(&a1, a + n - 16, 16);
+        memcpy(&b1, b + n - 16, 16);
+        uint64_t diff = (a0.lo ^ b0.lo) | (a0.hi ^ b0.hi) | (a1.lo ^ b1.lo) |
+                        (a1.hi ^ b1.hi);
+        if (n > 32) {
+            MyStrChunk16 a2, b2, a3, b3;
+            memcpy(&a2, a + 16, 16);
+            memcpy(&b2, b + 16, 16);
+            memcpy(&a3, a + n - 32, 16);
+            memcpy(&b3, b + n - 32, 16);
+            diff |= (a2.lo ^ b2.lo) | (a2.hi ^ b2.hi) | (a3.lo ^ b3.lo) |
+                    (a3.hi ^ b3.hi);
+        }
+        return diff == 0;
+    }
+#endif
+    return mystr_bytes_equal(a, b, n);
+}
+
 static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
 
     if ((uint64_t)len > (uint64_t)MYMEM_MAX_SIZE) {
@@ -1199,7 +1254,7 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
                 MyStr* there = (MyStr*)(void*)(arena->data +
                                                t->entries[i].offset);
                 if (there->len == (uint32_t)len &&
-                    mystr_bytes_equal(there->bytes, s, len)) {
+                    intern_bytes_equal(there->bytes, s, len)) {
                     return there;
                 }
             }
