@@ -234,8 +234,6 @@ typedef struct MyStrHotFunctions {
     uint32_t (*rfind_any)(const MyStr*, const char*);
     uint32_t (*rfind_not_any)(const MyStr*, const char*);
     uint32_t (*find_nocase)(const MyStr*, const char*);
-    uint32_t (*starts_with_nocase)(const MyStr*, const char*);
-    uint32_t (*ends_with_nocase)(const MyStr*, const char*);
     int (*cmp_natural)(const MyStr*, const MyStr*);
 } MyStrHotFunctions;
 #endif
@@ -1815,8 +1813,6 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_eq,
                                                mystr_rfind_any,
                                                mystr_rfind_not_any,
                                                mystr_find_nocase,
-                                               mystr_starts_with_nocase,
-                                               mystr_ends_with_nocase,
                                                mystr_cmp_natural};
 #endif
 
@@ -2624,8 +2620,8 @@ uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
 
 // The pieces of `s` between each `sep` (`n` bytes long), into `views`,
 // which has room for all of them; returns how many there are.
-static uint32_t split_into(MyStrView* views, const MyStr* s, const char* sep,
-                           size_t n) {
+MYSTR_HOT_HELPER uint32_t split_into(MyStrView* views, const MyStr* s,
+                                     const char* sep, size_t n) {
 
     const char* bytes = s->bytes;
     const uint32_t len = s->head.len;
@@ -2988,14 +2984,17 @@ static int parse_digits19(const char* p, size_t n, uint64_t max,
     if (n == 0) {
         return 0;
     }
-    for (size_t i = 0; i < n; ++i) {
-        if ((unsigned)(uchar)p[i] - '0' > 9) {
-            return 0;
-        }
-    }
+    // One pass: the digit test rides along with the multiply. At 19 digits
+    // or fewer v * 10 + 9 cannot pass UINT64_MAX, so nothing can overflow
+    // before the limit is checked. Validating in a pass of its own cost
+    // about a third of the row against MSVC's from_chars.
     uint64_t v = 0;
     for (size_t i = 0; i < n; ++i) {
-        v = v * 10 + (unsigned)(uchar)p[i] - '0';
+        const unsigned d = (unsigned)(uchar)p[i] - '0';
+        if (d > 9) {
+            return 0;
+        }
+        v = v * 10 + d;
     }
     if (v > max) {
         return -1;
@@ -3267,6 +3266,18 @@ static MyStr* finish_shorter(MyArena* arena, MyStr* s, uint32_t n) {
     return s;
 }
 
+// strlen for the short strings the API takes (a separator, a replacement, a
+// glob pattern): one compare a byte, no call, and strlen only past eight.
+static inline size_t small_len(const char* p) {
+
+    for (size_t n = 0; n < 8; ++n) {
+        if (p[n] == '\0') {
+            return n;
+        }
+    }
+    return strlen(p);
+}
+
 static inline uint32_t find_in(const char* bytes, uint32_t len, uint32_t from,
                                const char* needle, size_t n) {
 
@@ -3282,8 +3293,8 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
 
     const char* src = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
-    const size_t fn = strlen(from);
-    const size_t tn = strlen(to);
+    const size_t fn = small_len(from);
+    const size_t tn = small_len(to);
     uint32_t at = fn == 0 || fn > len ? MYSTR_NPOS
                                       : find_in(src, len, 0, from, fn);
     if (at == MYSTR_NPOS) {
@@ -3405,6 +3416,13 @@ MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
 
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
+    // A one-byte separator is the common case, and find_in's dispatch for it
+    // was an out-of-line call (the compiler left find_in a call, not inline):
+    // at 8 bytes that call was most of the row's time. Take the byte path
+    // directly, and read sep[1] rather than call strlen for the length.
+    if (sep[0] != '\0' && sep[1] == '\0') {
+        return cut_at(b, len, find_byte(b, len, 0, sep[0]), 1, before, after);
+    }
     const size_t n = strlen(sep);
     const uint32_t at = n == 0 ? 0 : find_in(b, len, 0, sep, n);
     return cut_at(b, len, at, n, before, after);
@@ -3449,7 +3467,8 @@ static inline uint64_t space_bytes(uint64_t x) {
 // step: a field starts at a byte that is not space after one that is, and
 // ends at a space after one that is not, so two masks give every start and
 // end in the word at once.
-static uint32_t fields_into(MyStrView* views, const char* p, uint32_t len) {
+MYSTR_HOT_HELPER uint32_t fields_into(MyStrView* views, const char* p,
+                                      uint32_t len) {
 
     uint32_t k = 0;
     uint32_t i = 0;
@@ -3546,7 +3565,8 @@ static inline MyStrView line_view(const char* p, uint32_t pos, uint32_t at) {
 // how many. As split_into: one word compare finds every '\n' among eight
 // bytes, and the '\r' test is made as each view is written, so no view is
 // read back.
-static uint32_t lines_into(MyStrView* views, const char* p, uint32_t len) {
+MYSTR_HOT_HELPER uint32_t lines_into(MyStrView* views, const char* p,
+                                     uint32_t len) {
 
     uint32_t pos = 0;
     uint32_t k = 0;
@@ -3820,6 +3840,22 @@ MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
 
     size_t i = 0;
 #ifdef MYSTR_SWAR
+#if defined(_MSC_VER) && !defined(__clang__)
+    // MSVC does not unroll the byte loop below for a short n: the second
+    // byte of a suffix cost 1.5 ns. A short prefix or suffix, as most are,
+    // is answered by one word from each side with the bytes past n masked
+    // out. gcc and clang fold the strlen to a constant and unroll the loop,
+    // where this costs more than it saves (0.4 ns on an M1), so it is
+    // MSVC's alone.
+    if (n >= 2 && n <= 8 && ((uintptr_t)a & 4095u) <= 4088u &&
+        ((uintptr_t)b & 4095u) <= 4088u) {
+        const uint64_t keep = n == 8 ? ~(uint64_t)0
+                                     : ((uint64_t)1 << (8u * n)) - 1u;
+        const uint64_t x = mystr_read64((const uchar*)a) & keep;
+        const uint64_t y = mystr_read64((const uchar*)b) & keep;
+        return fold_word(x) == fold_word(y);
+    }
+#endif
     for (; n - i >= 8; i += 8) {
         if (fold_word(mystr_read64((const uchar*)a + i)) !=
             fold_word(mystr_read64((const uchar*)b + i))) {
@@ -3841,20 +3877,50 @@ MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
     return 1;
 }
 
-MYSTR_HOT uint32_t mystr_starts_with_nocase(const MyStr* s,
-                                            const char* prefix) {
+MYSTR_HOT_HELPER uint32_t starts_with_nocase_body(const MyStr* s,
+                                                  const char* prefix) {
 
     const size_t n = strlen(prefix);
     const uint32_t len = s != NULL ? s->head.len : 0;
     return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n));
 }
 
-MYSTR_HOT uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
+MYSTR_HOT_HELPER uint32_t ends_with_nocase_body(const MyStr* s,
+                                                const char* suffix) {
 
     const size_t n = strlen(suffix);
     const uint32_t len = s != NULL ? s->head.len : 0;
     return n <= len && (n == 0 || equal_nocase(s->bytes + len - n, suffix, n));
 }
+
+// MSVC does not inline a function whose address is taken for
+// mystr_hot_functions, and that table is what made these two lose to
+// std::equal (2.6 ns against 1.4). So on MSVC they are ordinary small
+// functions over an always-inlined body, which /LTCG can inline; they are
+// then left out of the table. gcc and clang inline the public function
+// itself, as every other hot function does.
+#if defined(_MSC_VER) && !defined(__clang__)
+uint32_t mystr_starts_with_nocase(const MyStr* s, const char* prefix) {
+
+    return starts_with_nocase_body(s, prefix);
+}
+
+uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
+
+    return ends_with_nocase_body(s, suffix);
+}
+#else
+MYSTR_HOT uint32_t mystr_starts_with_nocase(const MyStr* s,
+                                            const char* prefix) {
+
+    return starts_with_nocase_body(s, prefix);
+}
+
+MYSTR_HOT uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
+
+    return ends_with_nocase_body(s, suffix);
+}
+#endif
 
 // Candidates are the bytes equal to the needle's first byte in either case,
 // eight at a time; each is checked with equal_nocase.
@@ -4693,7 +4759,7 @@ uint32_t mystr_glob(const MyStr* s, const char* pattern) {
     const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
     const uint32_t len = s != NULL ? s->head.len : 0;
     const uchar* q = (const uchar*)pattern;
-    const size_t qn = strlen(pattern);
+    const size_t qn = small_len(pattern);
     const uchar* star = (const uchar*)memchr(q, '*', qn);
     if (star == NULL) {
         return qn == len && segment_matches(p, q, len);
