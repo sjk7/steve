@@ -3,38 +3,37 @@
 Generated 2026-12-12, Apple M1, Apple clang 21, **on mains power, Low Power
 Mode off**. Release build (`build/release`: `-O3 -DNDEBUG`, LTO on; both
 sides optimised). 50,000 calls per row, median of 5 within a run, **median
-of three runs**, with the range across them. Library at commit ef2868c.
+of three runs**, with the range across them. Library at commit 73683ee.
 Losses (under 1x) are in bold.
 
 ## 64-byte pieces (rapidstring on the heap), worst first
 
-No row is under 1x at 64 B. The closest is `builder (reserved)` (1.05x):
+No row is under 1x at 64 B. The closest is `builder (reserved)` (1.15x):
 both sides append 3.2 MB of pieces into one string, and the copy is all the
 work.
 
 | operation | mystr ns | rapidstring ns | speedup | range (3 runs) |
 |---|---:|---:|---:|---:|
-| builder (reserved) vs rs_cat_n (reserved) | 3.4 | 3.6 | 1.05x | 1.03-1.05x |
-| cmp_lex vs memcmp | 2.2 | 3.0 | 1.25x | 1.20-1.35x |
-| builder vs rs_cat_n | 3.6 | 4.8 | 1.34x | 1.24-1.36x |
-| len vs rs_len (in cache) | 0.5 | 0.7 | 1.35x | 1.31-1.38x |
-| starts_with vs memcmp(rs_data) | 0.9 | 1.5 | 1.72x | 1.51-1.88x |
-| eq vs len + memcmp | 1.4 | 2.8 | 1.88x | 1.81-2.32x |
-| find_char vs memchr(rs_data) | 1.2 | 2.5 | 2.05x | 1.76-2.16x |
-| to_i64 vs strtoll(rs_data) | 7.2 | 15.3 | 2.12x | 2.02-2.15x |
-| to_upper vs copy + loop | 9.8 | 27.1 | 2.74x | 2.69-3.57x |
-| join vs rs_init_w_cap + rs_cat | 3.5 | 10.0 | 2.91x | 2.90-2.91x |
-| new (C string) vs rs_init_w | 8.9 | 26.2 | 2.95x | 2.93-2.96x |
-| concat 3 vs rs_init_w_n + rs_cat_n | 9.6 | 34.9 | 3.64x | 3.51-3.73x |
-| new vs rs_init_w_n | 5.7 | 23.8 | 4.16x | 4.11-4.35x |
-| substr vs rs_init_w_n | 6.3 | 28.2 | 4.48x | 4.39-4.48x |
-| copy vs rs_init_w_rs | 5.3 | 24.4 | 4.57x | 4.38-4.66x |
-| split (views) vs memchr + rs_init_w_n | 22.6 | 151.8 | 6.86x | 6.58-7.18x |
-| concat 3 (mystr_concat) vs the same | 5.0 | 34.7 | 6.95x | 6.71-6.99x |
-| find vs strstr(rs_data) | 18.5 | 147.1 | 7.95x | 7.94-7.96x |
-| trim (view) vs trim + rs_init_w_n | 3.4 | 29.0 | 8.41x | 8.16-8.51x |
-| count vs memchr loop | 31.3 | 473.2 | 15.11x | 15.05-15.14x |
-
+| builder (reserved) vs rs_cat_n (reserved) | 3.2 | 3.7 | 1.15x | 1.14-1.16x |
+| len vs rs_len (in cache) | 0.5 | 0.7 | 1.35x | 1.30-1.35x |
+| cmp_lex vs memcmp | 2.3 | 3.1 | 1.39x | 1.32-1.40x |
+| builder vs rs_cat_n | 3.2 | 4.8 | 1.49x | 1.47-1.52x |
+| starts_with vs memcmp(rs_data) | 0.9 | 1.6 | 1.80x | 1.77-2.80x |
+| find_char vs memchr(rs_data) | 1.3 | 2.6 | 2.08x | 1.86-3.41x |
+| to_i64 vs strtoll(rs_data) | 7.3 | 15.6 | 2.12x | 2.08-2.12x |
+| eq vs len + memcmp | 1.4 | 3.0 | 2.18x | 2.10-2.19x |
+| to_upper vs copy + loop | 9.9 | 27.3 | 2.78x | 2.71-3.06x |
+| join vs rs_init_w_cap + rs_cat | 3.5 | 10.1 | 2.86x | 2.85-2.90x |
+| new (C string) vs rs_init_w | 8.8 | 26.4 | 3.00x | 3.00-3.00x |
+| concat 3 vs rs_init_w_n + rs_cat_n | 9.2 | 35.7 | 3.88x | 3.81-3.88x |
+| substr vs rs_init_w_n | 6.5 | 25.7 | 4.01x | 3.95-4.09x |
+| new vs rs_init_w_n | 5.6 | 24.2 | 4.33x | 4.28-4.34x |
+| copy vs rs_init_w_rs | 5.4 | 24.5 | 4.57x | 4.54-4.58x |
+| split (views) vs memchr + rs_init_w_n | 22.3 | 153.6 | 6.88x | 6.86-7.12x |
+| concat 3 (mystr_concat) vs the same | 5.1 | 35.6 | 6.99x | 6.86-7.32x |
+| find vs strstr(rs_data) | 18.6 | 149.3 | 8.02x | 8.00-8.79x |
+| trim (view) vs trim + rs_init_w_n | 3.5 | 28.7 | 8.19x | 8.11-8.20x |
+| count vs memchr loop | 31.4 | 477.5 | 15.20x | 14.48-15.21x |
 
 ## 8-byte pieces (rapidstring in place), worst first
 
@@ -44,32 +43,31 @@ work.
   rapidstring's short string never moves out of its struct. Writing each
   add to the arena as well, so the end had nothing to copy, was tried and
   measured: 7.1 to 11.5 ns, slower. `mystr_concat`, which makes the same
-  three pieces in one allocation, wins (1.28x).
+  three pieces in one allocation, wins (1.27x).
 - `starts_with` (1.00x) is a tie.
 
 | operation | mystr ns | rapidstring ns | speedup | range (3 runs) |
 |---|---:|---:|---:|---:|
-| **concat 3 vs rs_init_w_n + rs_cat_n** | 4.5 | 3.3 | **0.74x** | 0.74-0.74x |
+| **concat 3 vs rs_init_w_n + rs_cat_n** | 4.5 | 3.3 | **0.74x** | 0.74-0.77x |
 | starts_with vs memcmp(rs_data) | 0.6 | 0.6 | 1.00x | 1.00-1.00x |
-| to_upper vs copy + loop | 4.1 | 4.4 | 1.05x | 1.03-1.10x |
-| new (C string) vs rs_init_w | 3.6 | 4.0 | 1.12x | 1.11-1.13x |
-| concat 3 (mystr_concat) vs the same | 2.6 | 3.4 | 1.28x | 1.27-1.30x |
-| len vs rs_len (in cache) | 0.5 | 0.7 | 1.35x | 1.26-1.35x |
-| find_char vs memchr(rs_data) | 1.4 | 1.9 | 1.43x | 1.38-1.44x |
-| new vs rs_init_w_n | 1.8 | 2.7 | 1.49x | 1.48-1.49x |
-| copy vs rs_init_w_rs | 1.9 | 3.0 | 1.61x | 1.60-1.63x |
-| count vs memchr loop | 5.2 | 9.2 | 1.79x | 1.66-1.80x |
-| builder (reserved) vs rs_cat_n (reserved) | 1.4 | 3.8 | 2.01x | 1.99-4.17x |
-| to_i64 vs strtoll(rs_data) | 7.4 | 15.3 | 2.06x | 2.05-2.09x |
-| cmp_lex vs memcmp | 1.3 | 3.0 | 2.10x | 1.96-2.21x |
-| builder vs rs_cat_n | 1.4 | 3.0 | 2.11x | 2.11-2.13x |
-| trim (view) vs trim + rs_init_w_n | 3.4 | 7.5 | 2.12x | 2.10-2.24x |
-| substr vs rs_init_w_n | 2.1 | 4.8 | 2.21x | 2.16-2.26x |
-| eq vs len + memcmp | 1.3 | 3.2 | 2.43x | 2.36-2.45x |
-| split (views) vs memchr + rs_init_w_n | 7.0 | 17.7 | 2.55x | 2.46-2.59x |
-| join vs rs_init_w_cap + rs_cat | 1.5 | 7.0 | 4.66x | 4.65-4.69x |
-| find vs strstr(rs_data) | 1.6 | 14.8 | 9.44x | 9.14-9.74x |
-
+| to_upper vs copy + loop | 4.1 | 4.3 | 1.04x | 1.04-1.05x |
+| new (C string) vs rs_init_w | 3.6 | 4.0 | 1.11x | 1.10-1.11x |
+| concat 3 (mystr_concat) vs the same | 2.6 | 3.3 | 1.27x | 1.27-1.28x |
+| len vs rs_len (in cache) | 0.5 | 0.7 | 1.35x | 1.29-1.35x |
+| find_char vs memchr(rs_data) | 1.4 | 1.9 | 1.43x | 1.41-1.43x |
+| new vs rs_init_w_n | 1.9 | 2.7 | 1.43x | 1.40-1.49x |
+| copy vs rs_init_w_rs | 1.8 | 3.0 | 1.65x | 1.63-1.68x |
+| count vs memchr loop | 4.8 | 9.2 | 1.90x | 1.90-1.91x |
+| builder (reserved) vs rs_cat_n (reserved) | 1.4 | 2.9 | 2.03x | 2.01-2.08x |
+| to_i64 vs strtoll(rs_data) | 7.4 | 15.6 | 2.12x | 2.11-2.12x |
+| trim (view) vs trim + rs_init_w_n | 3.6 | 7.5 | 2.13x | 2.06-2.13x |
+| builder vs rs_cat_n | 1.4 | 3.0 | 2.15x | 2.13-2.16x |
+| cmp_lex vs memcmp | 1.4 | 2.9 | 2.18x | 2.10-2.19x |
+| substr vs rs_init_w_n | 2.1 | 4.7 | 2.18x | 2.11-2.24x |
+| eq vs len + memcmp | 1.4 | 3.2 | 2.39x | 2.34-2.42x |
+| split (views) vs memchr + rs_init_w_n | 7.1 | 18.0 | 2.55x | 2.54-2.57x |
+| join vs rs_init_w_cap + rs_cat | 1.5 | 7.2 | 4.63x | 4.62-4.72x |
+| find vs strstr(rs_data) | 1.6 | 14.5 | 9.29x | 9.12-9.29x |
 
 ## Notes
 
