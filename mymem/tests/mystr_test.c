@@ -576,6 +576,24 @@ static void search_matches_naive(void) {
         assert(mystr_rfind_char(s, nd[0]) == naive_rfind(h, hn, nd, 1));
         assert(mystr_contains(s, nd) ==
                (naive_find(h, hn, 0, nd, nn) != MYSTR_NPOS));
+
+        /* find_any with sets of 1 to 4 bytes from 'b'..'e': the haystack
+         * holds only 'a'..'c', so many sets miss. */
+        char set[5];
+        seed = seed * 1103515245u + 12345u;
+        const size_t sn = 1 + (seed >> 16) % 4;
+        for (size_t i = 0; i < sn; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            set[i] = (char)('b' + (seed >> 16) % 4);
+        }
+        set[sn] = '\0';
+        uint32_t any = MYSTR_NPOS;
+        for (size_t i = 0; i < hn && any == MYSTR_NPOS; ++i) {
+            if (strchr(set, h[i]) != NULL) {
+                any = (uint32_t)i;
+            }
+        }
+        assert(mystr_find_any(s, set) == any);
         assert(mystr_starts_with(s, nd) ==
                (nn <= hn && memcmp(h, nd, nn) == 0));
         assert(mystr_ends_with(s, nd) ==
