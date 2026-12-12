@@ -193,6 +193,7 @@ typedef struct MyStrHotFunctions {
     uint32_t (*find)(const MyStr*, const char*);
     uint32_t (*find_from)(const MyStr*, uint32_t, const char*);
     uint32_t (*contains)(const MyStr*, const char*);
+    uint32_t (*rfind)(const MyStr*, const char*);
 } MyStrHotFunctions;
 #endif
 
@@ -1702,7 +1703,8 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_concat,
                                                mystr_find,
                                                mystr_find_from,
-                                               mystr_contains};
+                                               mystr_contains,
+                                               mystr_rfind};
 #endif
 
 // --- Comparing, more ways ----------------------------------------------------
@@ -2036,25 +2038,23 @@ MYSTR_HOT uint32_t mystr_find_from(const MyStr* s, uint32_t from,
     return find_bytes(s->bytes, s->len, from, needle, n);
 }
 
-uint32_t mystr_rfind(const MyStr* s, const char* needle) {
+// mystr_rfind for every string the one-word step below does not cover.
+static MYSTR_NOINLINE uint32_t rfind_bytes_long(const char* hay,
+                                                uint32_t hay_len,
+                                                const char* needle, size_t n) {
 
-    const size_t n = strlen(needle);
-    if (s == NULL) {
-        return n == 0 ? 0 : MYSTR_NPOS;
-    }
-    if (n > s->len) {
+    if (n > hay_len) {
         return MYSTR_NPOS;
     }
     if (n == 0) {
-        return s->len;
+        return hay_len;
     }
     if (n == 1) {
-        return rfind_byte(s->bytes, s->len, needle[0]);
+        return rfind_byte(hay, hay_len, needle[0]);
     }
-    const char* hay = s->bytes;
     const char first = needle[0];
     const char last = needle[n - 1];
-    uint32_t i = s->len - (uint32_t)n + 1; // starts are < i, searched down
+    uint32_t i = hay_len - (uint32_t)n + 1; // starts are < i, searched down
 #ifdef MYSTR_SWAR
     const uint64_t first8 = BYTES_01 * (uchar)first;
     const uint64_t last8 = BYTES_01 * (uchar)last;
@@ -2078,6 +2078,41 @@ uint32_t mystr_rfind(const MyStr* s, const char* needle) {
         }
     }
     return MYSTR_NPOS;
+}
+
+// A string of 8 bytes or more with at most 8 places the needle could start
+// is one step, inlined into the caller as find_bytes's is: the first bytes of
+// every start are the string's first word, their last bytes the word that
+// ends it, shifted into line, and the highest start where both agree (and
+// the middle matches) is the answer. A one-byte needle is the same step.
+MYSTR_HOT uint32_t mystr_rfind(const MyStr* s, const char* needle) {
+
+    const size_t n = strlen(needle);
+    if (s == NULL) {
+        return n == 0 ? 0 : MYSTR_NPOS;
+    }
+#ifdef MYSTR_SWAR
+    const uint32_t len = s->len;
+    if (n >= 1 && len >= 8 && n <= len && len - n + 1 <= 8) {
+        const char* hay = s->bytes;
+        const unsigned r = (unsigned)(len - n + 1); // starts 0 .. r - 1
+        const unsigned skip = 8u * (8u - r);
+        uint64_t m = byte_matches(hay, BYTES_01 * (uchar)needle[0]) &
+                     (byte_matches(hay + len - 8,
+                                   BYTES_01 * (uchar)needle[n - 1]) >>
+                      skip) &
+                     (~(uint64_t)0 >> skip);
+        while (m != 0) {
+            const unsigned bit = high_bit(m);
+            if (middle_matches(hay + (bit >> 3), needle, n)) {
+                return bit >> 3;
+            }
+            m &= ~((uint64_t)1 << bit);
+        }
+        return MYSTR_NPOS;
+    }
+#endif
+    return rfind_bytes_long(s->bytes, s->len, needle, n);
 }
 
 uint32_t mystr_find_char(const MyStr* s, char c) {
