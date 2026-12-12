@@ -440,6 +440,75 @@ uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
 // again.
 MyStr* mystr_builder_end(MyStrBuilder* b);
 
+// --- Replacing, cutting and more searching ---------------------------------
+
+// A copy of `s` with every `from` (left to right, not overlapping) replaced
+// by `to`, in `arena`. An empty `from` matches nothing: the copy is `s`.
+// One pass when `to` is no longer than `from`, else a count then a pass.
+// NULL (see mymem_last_error) if the result does not fit.
+MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
+                         const char* to);
+
+// The same, for the first `from` only.
+MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
+                           const char* to);
+
+// A copy of `s` with every byte `from` replaced by `to`.
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to);
+
+// Cuts `s` around its first `sep`: `*before` is the text before it, `*after`
+// the text after it, and it returns 1. With no `sep` it returns 0, `*before`
+// is all of `s` and `*after` is empty. An empty `sep` cuts at the start.
+//   MyStrView key, value;
+//   if (mystr_cut(line, "=", &key, &value)) { ... }
+uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
+                   MyStrView* after);
+
+// The same around the last `sep`. An empty `sep` cuts at the end.
+uint32_t mystr_rcut(const MyStr* s, const char* sep, MyStrView* before,
+                    MyStrView* after);
+
+// The words of `s`: the runs between ASCII whitespace (space, \t, \n, \v,
+// \f, \r), with none empty. All whitespace gives no words: `*count` is 0
+// and the result is a valid pointer. NULL (see mymem_last_error) if the
+// views do not fit in `arena`.
+MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count);
+
+// The lines of `s`, split at "\n", each with a "\r" at its end dropped. A final
+// "\n" ends the last line rather than starting an empty one, and the empty
+// string has no lines.
+MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count);
+
+// `s` without `prefix` at its start (or without `suffix` at its end), or all
+// of `s` if it is not there.
+MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix);
+MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix);
+
+// `s` with every byte in `set` taken off both ends.
+MyStrView mystr_trim_chars(const MyStr* s, const char* set);
+
+// The index of the first byte of `s` not in `set`, of the last byte in
+// `set`, and of the last byte not in `set`; MYSTR_NPOS if there is none.
+uint32_t mystr_find_not_any(const MyStr* s, const char* set);
+uint32_t mystr_rfind_any(const MyStr* s, const char* set);
+uint32_t mystr_rfind_not_any(const MyStr* s, const char* set);
+
+// Searches with ASCII letters folded, so "Content-Type" matches
+// "content-type". Bytes above 127 must match exactly. An empty needle is
+// found at 0, and an empty prefix or suffix always matches.
+uint32_t mystr_find_nocase(const MyStr* s, const char* needle);
+uint32_t mystr_starts_with_nocase(const MyStr* s, const char* prefix);
+uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
+
+// For mystr_split_strs: intern each piece, so equal pieces are one string.
+#define MYSTR_SPLIT_INTERN 1u
+
+// The pieces mystr_split gives, each copied out as a string of its own in
+// `arena` (interned with MYSTR_SPLIT_INTERN), in an array of `*count`
+// pointers. NULL (see mymem_last_error) if `sep` is empty or they do not fit.
+MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
+                         uint32_t* count, uint32_t flags);
+
 #ifdef __cplusplus
 }
 #endif

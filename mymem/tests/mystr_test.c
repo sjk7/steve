@@ -779,6 +779,270 @@ static void search_matches_naive(void) {
 /* mystr_to_double reads short decimals itself (Clinger's fast path) and
  * leaves the rest to strtod: either way the double must be strtod's, bit for
  * bit, from the string and from a slice of it. */
+/* --- Batch A: replace, cut, fields, lines, trims, any-sets, nocase -------- */
+
+static unsigned next_rand(unsigned* seed) {
+
+    *seed = *seed * 1103515245u + 12345u;
+    return *seed >> 16;
+}
+
+static int view_is(MyStrView v, const char* p, size_t n) {
+
+    return v.len == n && (n == 0 || memcmp(v.data, p, n) == 0);
+}
+
+static int in_set(char c, const char* set) {
+
+    for (; *set != '\0'; ++set) {
+        if (*set == c) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char fold_c(char c) {
+
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+static int eq_fold(const char* a, const char* b, size_t n) {
+
+    for (size_t i = 0; i < n; ++i) {
+        if (fold_c(a[i]) != fold_c(b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int is_ws(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+/* Replaces into out (room for 4x), returns the length. */
+static size_t naive_replace(const char* h, size_t hn, const char* f, size_t fn,
+                            const char* to, size_t tn, int most, char* out) {
+
+    size_t o = 0, i = 0;
+    int done = 0;
+    while (i < hn) {
+        if (fn != 0 && done < most && i + fn <= hn &&
+            memcmp(h + i, f, fn) == 0) {
+            memcpy(out + o, to, tn);
+            o += tn;
+            i += fn;
+            ++done;
+        } else {
+            out[o++] = h[i++];
+        }
+    }
+    return o;
+}
+
+static void batch_a_matches_naive(void) {
+
+    MyArena* a = mymem_arena_create(1 << 20);
+    assert(a != NULL);
+    const char alpha[] = "aAbB \t\n\r,x\xC3";
+    unsigned seed = 777u;
+    char h[96];
+    char f[6];
+    char to[8];
+    char out[96 * 8];
+    for (int round = 0; round < 20000; ++round) {
+        mymem_arena_clear(a);
+        const size_t hn = next_rand(&seed) % 90;
+        const unsigned span = 2 + next_rand(&seed) % (sizeof alpha - 2);
+        for (size_t i = 0; i < hn; ++i) {
+            h[i] = alpha[next_rand(&seed) % span];
+        }
+        h[hn] = '\0';
+        const size_t fn = next_rand(&seed) % 4;
+        for (size_t i = 0; i < fn; ++i) {
+            f[i] = alpha[next_rand(&seed) % span];
+        }
+        f[fn] = '\0';
+        const size_t tn = next_rand(&seed) % 6;
+        for (size_t i = 0; i < tn; ++i) {
+            to[i] = (char)('0' + next_rand(&seed) % 10);
+        }
+        to[tn] = '\0';
+        MyStr* s = hn != 0 || (round & 1) ? mystr_new(a, h) : NULL;
+        assert(hn == 0 || s != NULL);
+
+        /* replace_all / replace_first / replace_char */
+        size_t on = naive_replace(h, hn, f, fn, to, tn, 1 << 30, out);
+        MyStr* r = mystr_replace_all(a, s, f, to);
+        assert(r != NULL && mystr_len(r) == on &&
+               memcmp(mystr_cstr(r), out, on) == 0 &&
+               mystr_cstr(r)[on] == '\0');
+        on = naive_replace(h, hn, f, fn, to, tn, 1, out);
+        r = mystr_replace_first(a, s, f, to);
+        assert(r != NULL && mystr_len(r) == on &&
+               memcmp(mystr_cstr(r), out, on) == 0);
+        if (fn != 0) {
+            for (size_t i = 0; i < hn; ++i) {
+                out[i] = h[i] == f[0] ? 'Z' : h[i];
+            }
+            r = mystr_replace_char(a, s, f[0], 'Z');
+            assert(r != NULL && mystr_len(r) == hn &&
+                   memcmp(mystr_cstr(r), out, hn) == 0);
+        }
+        /* Interleave a later push, so a shrunk result left room right. */
+        assert(mystr_new(a, "tail") != NULL);
+
+        /* cut / rcut */
+        {
+            MyStrView b, af;
+            const uint32_t at = fn == 0 ? 0 : naive_find(h, hn, 0, f, fn);
+            const uint32_t got = mystr_cut(s, f, &b, &af);
+            if (at == MYSTR_NPOS) {
+                assert(got == 0 && view_is(b, h, hn) && af.len == 0);
+            } else {
+                assert(got == 1 && view_is(b, h, at) &&
+                       view_is(af, h + at + fn, hn - at - fn));
+            }
+            const uint32_t rat = fn == 0 ? (uint32_t)hn
+                                         : naive_rfind(h, hn, f, fn);
+            const uint32_t rgot = mystr_rcut(s, f, &b, &af);
+            if (rat == MYSTR_NPOS) {
+                assert(rgot == 0 && view_is(b, h, hn) && af.len == 0);
+            } else {
+                assert(rgot == 1 && view_is(b, h, rat) &&
+                       view_is(af, h + rat + fn, hn - rat - fn));
+            }
+        }
+
+        /* fields */
+        {
+            uint32_t n = 99;
+            MyStrView* w = mystr_fields(a, s, &n);
+            assert(w != NULL);
+            uint32_t k = 0;
+            size_t i = 0;
+            while (i < hn) {
+                while (i < hn && is_ws(h[i])) {
+                    ++i;
+                }
+                if (i == hn) {
+                    break;
+                }
+                size_t e = i;
+                while (e < hn && !is_ws(h[e])) {
+                    ++e;
+                }
+                assert(k < n && view_is(w[k], h + i, e - i));
+                ++k;
+                i = e;
+            }
+            assert(k == n);
+        }
+
+        /* lines */
+        {
+            uint32_t n = 99;
+            MyStrView* l = mystr_lines(a, s, &n);
+            assert(l != NULL);
+            uint32_t k = 0;
+            size_t i = 0;
+            while (i < hn) {
+                size_t e = i;
+                while (e < hn && h[e] != '\n') {
+                    ++e;
+                }
+                size_t le = e;
+                if (le > i && h[le - 1] == '\r') {
+                    --le;
+                }
+                assert(k < n && view_is(l[k], h + i, le - i));
+                ++k;
+                i = e + 1;
+            }
+            assert(k == n);
+        }
+
+        /* trim_prefix / trim_suffix */
+        {
+            const MyStrView p = mystr_trim_prefix(s, f);
+            if (fn <= hn && memcmp(h, f, fn) == 0) {
+                assert(view_is(p, h + fn, hn - fn));
+            } else {
+                assert(view_is(p, h, hn));
+            }
+            const MyStrView q = mystr_trim_suffix(s, f);
+            if (fn <= hn && memcmp(h + hn - fn, f, fn) == 0) {
+                assert(view_is(q, h, hn - fn));
+            } else {
+                assert(view_is(q, h, hn));
+            }
+        }
+
+        /* any-set searches and trim_chars, f as the set */
+        {
+            uint32_t fa = MYSTR_NPOS, fna = MYSTR_NPOS;
+            uint32_t ra = MYSTR_NPOS, rna = MYSTR_NPOS;
+            for (size_t i = 0; i < hn; ++i) {
+                if (in_set(h[i], f)) {
+                    ra = (uint32_t)i;
+                    if (fa == MYSTR_NPOS) {
+                        fa = (uint32_t)i;
+                    }
+                } else {
+                    rna = (uint32_t)i;
+                    if (fna == MYSTR_NPOS) {
+                        fna = (uint32_t)i;
+                    }
+                }
+            }
+            assert(mystr_find_any(s, f) == fa);
+            assert(mystr_find_not_any(s, f) == fna);
+            assert(mystr_rfind_any(s, f) == ra);
+            assert(mystr_rfind_not_any(s, f) == rna);
+            const MyStrView tc = mystr_trim_chars(s, f);
+            if (fna == MYSTR_NPOS) {
+                assert(tc.len == 0);
+            } else {
+                assert(view_is(tc, h + fna, rna + 1 - fna));
+            }
+        }
+
+        /* nocase */
+        {
+            uint32_t at = fn == 0 ? 0 : MYSTR_NPOS;
+            for (size_t i = 0; fn != 0 && i + fn <= hn; ++i) {
+                if (eq_fold(h + i, f, fn)) {
+                    at = (uint32_t)i;
+                    break;
+                }
+            }
+            assert(mystr_find_nocase(s, f) == at);
+            assert(mystr_starts_with_nocase(s, f) ==
+                   (uint32_t)(fn <= hn && eq_fold(h, f, fn)));
+            assert(mystr_ends_with_nocase(s, f) ==
+                   (uint32_t)(fn <= hn && eq_fold(h + hn - fn, f, fn)));
+        }
+
+        /* split_strs, plain and interned, against split */
+        if (fn != 0) {
+            uint32_t n = 0, m = 0, k = 0;
+            MyStrView* v = mystr_split(a, s, f, &n);
+            MyStr** ps = mystr_split_strs(a, s, f, &m, 0);
+            MyStr** is = mystr_split_strs(a, s, f, &k, MYSTR_SPLIT_INTERN);
+            assert(v != NULL && ps != NULL && is != NULL && n == m && n == k);
+            for (uint32_t i = 0; i < n; ++i) {
+                assert(view_is(v[i], mystr_cstr(ps[i]), mystr_len(ps[i])));
+                assert(view_is(v[i], mystr_cstr(is[i]), mystr_len(is[i])));
+                for (uint32_t j = 0; j < i; ++j) {
+                    assert((is[i] == is[j]) ==
+                           (uint32_t)view_is(
+                               v[i], (const char*)v[j].data, v[j].len));
+                }
+            }
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void doubles_match_strtod(void) {
 
     MyArena* a = mymem_arena_create(1 << 20);
@@ -1134,6 +1398,7 @@ int mystr_test_main(void) {
 
     walk_matches_made();
     search_matches_naive();
+    batch_a_matches_naive();
     eq_cstr_at_page_edges();
     stack_builder_in_place();
     stack_builder_shares_arena();
