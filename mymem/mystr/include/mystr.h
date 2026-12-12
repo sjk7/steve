@@ -18,9 +18,6 @@
 // in this header. mystr_len and mystr_cstr are macros that read the string's
 // head in place, so they are never calls, with LTO or without.
 #include "mymem.h"
-#ifdef __cplusplus
-#include <cstring> // std::memcpy, for mystr_len
-#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -70,21 +67,17 @@ MyStr* mystr_from_u32(MyArena* arena, uint32_t v);
 // the 12-byte header above. Those two positions are part of the API; nothing
 // else of a string's layout is.
 //
-// C only. In C a pointer to a struct converts to a pointer to its first
-// member (C11 6.7.2.1p15), and a MyStr's first member is its MyStrHead, so
-// MYSTR_HEAD(s) points at a real MyStrHead and reads it through its own
-// type. (Inside the library the head shares a union with the name `len`;
-// reading one union member as another is defined in C.) In C++ only the
-// union member last written may be read, so C++ gets no MyStrHead at all:
-// mystr_len there copies the string's first four bytes, which is defined
-// for any object and compiles to the same single load.
-#ifndef __cplusplus
+// Why reading through it is defined: a MyStr's first member is its
+// MyStrHead, a struct of its own (not a union, not a bare uint32_t). In C a
+// pointer to a struct converts to a pointer to its first member (C11
+// 6.7.2.1p15); in C++ a standard-layout object and its first member are
+// pointer-interconvertible ([basic.compound]). Either way MYSTR_HEAD(s)
+// points at a real MyStrHead, read through its own type.
 typedef struct MyStrHead {
     uint32_t len;
 } MyStrHead;
 
 #define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
-#endif
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
@@ -106,21 +99,8 @@ const MyStr* mystr_first(const MyArena* arena);
 const MyStr* mystr_next(const MyArena* arena, const MyStr* s);
 
 // The number of bytes before the NUL. A macro for the same reason.
-#ifndef __cplusplus
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_len(s) (MYSTR_HEAD(s)->len)
-#else
-} // extern "C"
-// The first four bytes of `s`, copied out: one load, with no union member
-// or struct type read in C++ (see MyStrHead above).
-inline uint32_t mystr_len(const MyStr* s) {
-
-    uint32_t n;
-    std::memcpy(&n, s, sizeof n);
-    return n;
-}
-extern "C" {
-#endif
 
 // A view of a string's bytes: the slice's pointer and length, returned by
 // value as std::string_view is. A slice owns nothing; it points into an
@@ -620,5 +600,18 @@ MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width);
 MyStr* mystr_reverse(MyArena* arena, const MyStr* s);
 
 #ifdef __cplusplus
+}
+#endif
+
+// C++17 and later: a string as a std::string_view, its length read from the
+// head. std::string_view(mystr_cstr(s)) would scan the bytes for the NUL to
+// find the same length; this is one load, whatever the length.
+#if defined(__cplusplus) &&                                                    \
+    (__cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L))
+#include <string_view>
+inline std::string_view mystr_sv(const MyStr* s) {
+
+    return s == NULL ? std::string_view()
+                     : std::string_view(mystr_cstr(s), MYSTR_HEAD(s)->len);
 }
 #endif
