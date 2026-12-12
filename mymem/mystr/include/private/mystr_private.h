@@ -9,10 +9,9 @@
 // arena the string was made in (mymem_arena_id): a MyStr* from a different
 // arena, or one that has been popped and reused, is caught rather than read.
 
-// C only. MyStr's head and len share a union, and the library reads it by
-// either name: defined in C, undefined in C++ (only the member last written
-// may be read there). C++ code includes mystr.h alone, where MyStr is
-// incomplete, there is no MyStrHead, and mystr_len copies the length out.
+// C only: the library's own layouts (MyStr ends in a flexible array
+// member, which C++ does not have). C++ code includes mystr.h, where MyStr
+// is incomplete and its length is read through MYSTR_HEAD.
 #ifdef __cplusplus
 #error "mystr_private.h is C only: include mystr.h from C++"
 #endif
@@ -41,17 +40,13 @@
 // inline into the program's loops.
 //
 // A MyStr is a MyStrHead (mystr.h, the part a program may read) and then
-// the private fields: `head` and `len` are one and the same uint32_t, so
-// the library writes s->len and a program reads MYSTR_HEAD(s)->len.
-// Reading either name is defined in C (C11 6.5.2.3: a union member read
-// as another reinterprets the bytes, and here both are the same uint32_t).
-// C++ forbids reading a union member that was not the last written, so
-// this header is C only; C++ sees MyStr as incomplete and has no MyStrHead.
+// the private fields. The head is a real first member, so a pointer to the
+// string is a pointer to its head in C (C11 6.7.2.1p15) and in C++ (a
+// standard-layout object and its first member are pointer-interconvertible,
+// [basic.compound]): MYSTR_HEAD(s)->len is defined in both. The library
+// writes it as s->head.len.
 struct MyStr {
-    union {
-        MyStrHead head; // the public base: mystr_len reads it in place
-        uint32_t len;   // the same field, by its own name
-    };
+    MyStrHead head; // the public base: its len, which mystr_len reads
     uint32_t hash;  // 0 until computed; a real hash is never 0
     uint32_t arena; // mymem_arena_id of the arena holding it
     char bytes[];   // len bytes, then a NUL

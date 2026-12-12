@@ -263,6 +263,17 @@ void piece_text(long i, long size, char out[], std::string* text) {
 
 long long number_for(long i); // defined with the number rows below
 
+#ifndef HAVE_STRING_VIEW
+// Before C++17 mystr.h has no mystr_sv (it returns a std::string_view):
+// the same comparisons against a std::string made from the head's length,
+// still with no scan for the NUL.
+std::string mystr_sv(const MyStr* s) {
+
+    return s == NULL ? std::string()
+                     : std::string(mystr_cstr(s), MYSTR_HEAD(s)->len);
+}
+#endif
+
 // The std side of the hex and JSON rows, also used to make their inputs.
 // Each is the usual loop: reserve, then append from a small table.
 std::string std_to_hex(const std::string& s) {
@@ -2871,7 +2882,7 @@ int run_checks() {
             const MyStr* csv_s = mystr_first(bench.csv_strs);
             for (std::size_t i = 0; i < 300; ++i) {
                 const std::string& t = bench.pieces[i];
-                bad += s == NULL || std::string(mystr_cstr(s)) != t;
+                bad += s == NULL || mystr_sv(s) != t;
                 const char* needles[] = {"xxy", "k", ":", "x", "xx", ""};
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
@@ -2898,7 +2909,7 @@ int run_checks() {
                 for (char& c : want) {
                     c = (char)upper_ascii((unsigned char)c);
                 }
-                bad += up == NULL || want != mystr_cstr(up);
+                bad += up == NULL || want != mystr_sv(up);
                 bad += !mystr_eq_nocase(up, s);
                 bad += mystr_cmp_nocase(up, s) != 0;
                 int64_t iv = 0;
@@ -2946,8 +2957,7 @@ int run_checks() {
                 }
                 // Batch A, each against the std code its row times.
                 const auto same = [](const MyStr* m, const std::string& w) {
-                    return m != NULL && w == mystr_cstr(m) &&
-                           mystr_len(m) == w.size();
+                    return m != NULL && mystr_sv(m) == w;
                 };
                 const auto sv = [](MyStrView v) {
                     return std::string_view((const char*)v.data, v.len);
@@ -3042,12 +3052,8 @@ int run_checks() {
                     for (uint32_t k = 0; pstr != NULL && istr != NULL &&
                                          k < pn && k < want_parts.size();
                          ++k) {
-                        bad += std::string_view(mystr_cstr(pstr[k]),
-                                                mystr_len(pstr[k])) !=
-                               want_parts[k];
-                        bad += std::string_view(mystr_cstr(istr[k]),
-                                                mystr_len(istr[k])) !=
-                               want_parts[k];
+                        bad += mystr_sv(pstr[k]) != want_parts[k];
+                        bad += mystr_sv(istr[k]) != want_parts[k];
                     }
                 }
                 // Batch B, each against the std code its row times.
@@ -3103,7 +3109,7 @@ int run_checks() {
             for (std::size_t k = 0; k < 8; ++k) {
                 jw += (k != 0 ? ", " : "") + bench.pieces[k];
             }
-            bad += j == NULL || jw != mystr_cstr(j);
+            bad += j == NULL || jw != mystr_sv(j);
             if (bad != 0) {
                 std::fprintf(stderr,
                              "  string functions disagree with std (%d, "
