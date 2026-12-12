@@ -105,49 +105,50 @@ namespace {
 
 // --- Timing ------------------------------------------------------------------
 
+// The clock the rows are timed by, made once in main. On Windows it holds
+// the counter frequency, which never changes, so it is asked for once rather
+// than on every reading, and it raises the system timer resolution while it
+// lives: at the default 15.6 ms granularity a sub-millisecond measurement is
+// rounded by the scheduler, which is exactly the noise this benchmark must
+// not have.
+struct Clock {
 #if defined(_MSC_VER)
-// The counter frequency never changes, so ask for it once rather than on
-// every reading. timers_init() also raises the system timer resolution: at
-// the default 15.6 ms granularity a sub-millisecond measurement is rounded by
-// the scheduler, which is exactly the noise this benchmark must not have.
-static LONGLONG qpc_freq = 0;
+    LONGLONG freq;
 
-void timers_init() {
+    Clock() {
 
-    LARGE_INTEGER f;
-    QueryPerformanceFrequency(&f);
-    qpc_freq = f.QuadPart != 0 ? f.QuadPart : 1;
-    timeBeginPeriod(1);
-}
-
-void timers_done() { timeEndPeriod(1); }
-#else
-void timers_init() {}
-void timers_done() {}
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        freq = f.QuadPart != 0 ? f.QuadPart : 1;
+        timeBeginPeriod(1);
+    }
+    ~Clock() { timeEndPeriod(1); }
 #endif
 
-int64_t now_ns() {
+    int64_t now_ns() const {
 
 #if defined(_MSC_VER)
-    LARGE_INTEGER t;
-    QueryPerformanceCounter(&t);
-    const long double ns = (long double)t.QuadPart * 1e9L /
-                           (long double)qpc_freq;
-    return (int64_t)(ns > 0 ? ns : 0);
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        const long double ns = (long double)t.QuadPart * 1e9L /
+                               (long double)freq;
+        return (int64_t)(ns > 0 ? ns : 0);
 #else
-    return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
+        return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
 #endif
-}
-
-uint64_t g_sink = 0; // the sum of all the work, so nothing is optimised away
+    }
+};
 
 // Time one call of `fn` (which does `n` units of work) and return nanoseconds
-// per unit. Runs it once untimed to warm caches and branch predictors, then
-// takes the best of `tries` timed runs, so a scheduler hiccup or a slow page
-// fault on one run does not skew the figure.
-template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
+// per unit. Every result is added to `*sink`, so nothing is optimised away.
+// Runs it once untimed to warm caches and branch predictors, then takes the
+// best of `tries` timed runs, so a scheduler hiccup or a slow page fault on one
+// run does not skew the figure.
+template <typename Fn>
+double ns_per_unit(const Clock& clock, Fn fn, long n, int tries,
+                   uint64_t* sink) {
 
     const long units = n > 0 ? n : 1;
     // Warm up with several runs, not one. Between rows the harness touches
@@ -157,16 +158,16 @@ template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
     // then reports it. Several warm-ups make the timed runs measure the
     // operation, not the state the previous row left behind.
     for (int w = 0; w < 4; ++w) {
-        g_sink += fn();
+        *sink += fn();
     }
     double runs[32];
     if (tries > 32) {
         tries = 32;
     }
     for (int t = 0; t < tries; ++t) {
-        const int64_t t0 = now_ns();
-        g_sink += fn();
-        const int64_t t1 = now_ns();
+        const int64_t t0 = clock.now_ns();
+        *sink += fn();
+        const int64_t t1 = clock.now_ns();
         runs[t] = (double)(t1 - t0);
     }
     // Median, not minimum: for I/O a fast run just means the data stayed in
@@ -185,7 +186,7 @@ template <typename Fn> double ns_per_unit(Fn fn, long n, int tries) {
 }
 
 // The median of `count` values, sorting them in place.
-static double median_of(double* v, int count) {
+double median_of(double* v, int count) {
 
     for (int a = 1; a < count; ++a) {
         const double x = v[a];
@@ -208,13 +209,13 @@ static double median_of(double* v, int count) {
 // `pairs` runs: both see the same conditions, and a flush lands on either
 // side equally often.
 template <typename FnA, typename FnB>
-void ns_per_unit_paired(FnA fa, FnB fb, long n, int pairs, double* a_ns,
-                        double* b_ns) {
+void ns_per_unit_paired(const Clock& clock, FnA fa, FnB fb, long n, int pairs,
+                        double* a_ns, double* b_ns, uint64_t* sink) {
 
     const long units = n > 0 ? n : 1;
     for (int w = 0; w < 2; ++w) {
-        g_sink += fa();
-        g_sink += fb();
+        *sink += fa();
+        *sink += fb();
     }
     double ra[64];
     double rb[64];
@@ -224,9 +225,9 @@ void ns_per_unit_paired(FnA fa, FnB fb, long n, int pairs, double* a_ns,
     for (int t = 0; t < pairs; ++t) {
         for (int side = 0; side < 2; ++side) {
             const bool a_now = (side == 0) == (t % 2 == 0);
-            const int64_t t0 = now_ns();
-            g_sink += a_now ? fa() : fb();
-            const int64_t t1 = now_ns();
+            const int64_t t0 = clock.now_ns();
+            *sink += a_now ? fa() : fb();
+            const int64_t t1 = clock.now_ns();
             (a_now ? ra : rb)[t] = (double)(t1 - t0);
         }
     }
@@ -240,22 +241,17 @@ void ns_per_unit_paired(FnA fa, FnB fb, long n, int pairs, double* a_ns,
 // past its small-string buffer either way. Each timed call makes and frees
 // these on both sides, so only the operation differs.
 
-static const long kPieceMax = 1000;
+const long kPieceMax = 1000;
 
-// How many bytes each piece is. Set per row: a small value (SSO-sized on every
-// stdlib: 15 chars or fewer) and a large value (beyond every stdlib's
-// small-string buffer) let the same operation be compared for strings that
-// std::string keeps in place versus strings it heap-allocates.
-static long g_piece_size = 8;
-
-// The text of piece `i`: a distinct prefix, then filler to exactly
-// g_piece_size bytes. Distinct per i so eq/cmp/sort have real work, and the
-// same length on both sides so the copy cost is comparable.
-void piece_text(long i, char out[], std::string* text) {
+// The text of piece `i` of a set whose pieces are `size` bytes: a distinct
+// prefix, then filler to exactly `size` bytes. Distinct per i so eq/cmp/sort
+// have real work, and the same length on both sides so the copy cost is
+// comparable.
+void piece_text(long i, long size, char out[], std::string* text) {
 
     std::snprintf(out, 16, "k%ld:", i % kPieceMax);
     const std::size_t prefix = std::strlen(out);
-    const std::size_t total = g_piece_size > 0 ? (std::size_t)g_piece_size : 1;
+    const std::size_t total = size > 0 ? (std::size_t)size : 1;
     text->assign(out);
     if (total > prefix) {
         text->append(total - prefix, 'x');
@@ -264,54 +260,117 @@ void piece_text(long i, char out[], std::string* text) {
     }
 }
 
-// The pieces, made once, before any timing. Every operation below reads these
-// instead of rebuilding text with snprintf inside the timed loop: otherwise
-// both sides pay the same formatting cost and it hides the difference the
-// benchmark is meant to show. (fmt vs to_string is the exception: there the
-// formatting *is* the operation, so it builds its own input.)
-static std::vector<std::string> g_pieces;
+long long number_for(long i); // defined with the number rows below
 
-MyArena* start_arena(std::size_t bytes); // defined below
-std::size_t bytes_for(long n);           // defined below
+// Fresh arena with room for `bytes` (plus a little for alignment). A refused
+// arena would otherwise be dereferenced by the library, so stop clearly.
+MyArena* start_arena(std::size_t bytes) {
 
-// The same pieces as mystr strings, in one arena that lives for the whole
-// run, so the pairs operations (eq, cmp, hash, sort) read prebuilt strings on
-// both sides instead of one side building them in the timed loop.
-static MyArena* g_input_arena = NULL;
-static std::vector<const MyStr*> g_mystrs;
-
-// Arena bytes for `n` strings of the current piece size: a MyStr header, the
-// bytes, a NUL, and alignment slack each.
-std::size_t bytes_for(long n) {
-
-    return (std::size_t)n *
-           ((std::size_t)(g_piece_size > 0 ? g_piece_size : 1) + 40);
-}
-
-void fill_pieces(long n) {
-
-    g_pieces.clear();
-    g_pieces.reserve((std::size_t)n);
-    for (long i = 0; i < n; ++i) {
-        char out[16];
-        std::string text;
-        piece_text(i, out, &text);
-        g_pieces.push_back(text);
+    MyArena* a = mymem_arena_create(bytes + 64);
+    if (a == NULL) {
+        std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
+        std::exit(2);
     }
+    return a;
 }
 
-void fill_mystrs(long n) {
+// Everything one run of the rows reads and reuses, for one piece size: made
+// once, before any timing, and handed to every row. Nothing a row reads or
+// reuses lives anywhere else.
+//
+// The inputs are made once because every row reads them instead of building
+// text inside the timed loop, where both sides would pay the same formatting
+// cost and hide the difference being measured. (fmt vs to_string is the
+// exception: there the formatting *is* the operation.)
+//
+// Each mystr input set is alone in its own arena, its strings made one after
+// another, and a row reads string i from an array of pointers to them, kept
+// in the `made` arena. Indexing lets the loads of many strings overlap;
+// walking with mystr_next would make each wait for the last one's length.
+struct Bench {
+    // How many bytes each piece is: a small size (SSO on every stdlib, 15
+    // chars or fewer) and a large one (past every stdlib's small-string
+    // buffer) compare strings std::string keeps in place against strings it
+    // heap-allocates.
+    long piece_size;
 
-    g_input_arena = start_arena(bytes_for(n));
-    g_mystrs.clear();
-    g_mystrs.reserve((std::size_t)n);
-    for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
-        const MyStr* s = mystr_new_n(g_input_arena, text.data(), text.size());
-        (void)mystr_hash(s); // fill the cache, so the "cached" row is a hit
-        g_mystrs.push_back(s);
+    // The std side: "k123:xxx...", and the same pieces padded with white
+    // space, with every 4th byte a ',', and numbers as text.
+    std::vector<std::string> pieces;
+    std::vector<std::string> padded;  // "  " + piece + " \n"
+    std::vector<std::string> csv;     // the piece with every 4th byte a ','
+    std::vector<std::string> ints;    // number_for(i) as text
+    std::vector<std::string> uints;   // its magnitude: no sign
+    std::vector<std::string> doubles; // number_for(i) / 1000, "%.3f"
+
+    // The mystr side: the same text, one arena per set.
+    MyArena* strs;
+    MyArena* padded_strs;
+    MyArena* csv_strs;
+    MyArena* int_strs;
+    MyArena* uint_strs;
+    MyArena* double_strs;
+    const MyStr** strs_at; // string i of each set, in the `made` arena
+    const MyStr** padded_strs_at;
+    const MyStr** csv_strs_at;
+    const MyStr** int_strs_at;
+    const MyStr** uint_strs_at;
+    const MyStr** double_strs_at;
+
+    // Made before the clock, in one arena of their own: the whole of each
+    // string as a view, for the rows that start from a view (as std's start
+    // from a string_view), and the pieces as the array mystr_join takes.
+    MyArena* made;
+    MyStrView* padded_views;
+    MyStrView* int_views;
+    MyStrView* uint_views;
+    MyStrView* double_views;
+    MyStr** join_parts;
+
+    // Rule 2's reuse: one arena for the mystr side of every row, cleared at
+    // the start of each call, and one of each container for the std side,
+    // cleared the same way (which keeps their capacity). Kept across calls,
+    // the pattern an arena exists for, and the like-for-like match for std,
+    // whose malloc recycles blocks already faulted in (see readfile_mystr):
+    // a fresh arena per call pays a page fault on every 4 KiB of its first
+    // use, which measured ~6 ns per append on the builder rows.
+    MyArena* scratch_arena;
+    std::vector<std::string> strings;
+    std::string str;
+#ifdef HAVE_STRING_VIEW
+    std::vector<std::string_view> views;
+#endif
+    std::unordered_set<std::string> set;
+
+    Bench(long size, long n);
+    ~Bench();
+    Bench(const Bench&) = delete;
+    Bench& operator=(const Bench&) = delete;
+
+    // Arena bytes for `n` strings of this piece size: a MyStr header, the
+    // bytes, a NUL, and alignment slack each.
+    std::size_t bytes_for(long n) const {
+
+        return (std::size_t)n *
+               ((std::size_t)(piece_size > 0 ? piece_size : 1) + 40);
     }
-}
+
+    // The reuse arena, cleared, with room for `bytes`: remade only if a call
+    // needs more room than any before it.
+    MyArena* scratch(std::size_t bytes) {
+
+        if (scratch_arena != NULL &&
+            mymem_arena_get_capacity(scratch_arena) >= bytes + 64) {
+            mymem_arena_clear(scratch_arena);
+            return scratch_arena;
+        }
+        if (scratch_arena != NULL) {
+            mymem_arena_destroy(scratch_arena);
+        }
+        scratch_arena = start_arena(bytes);
+        return scratch_arena;
+    }
+};
 
 // Never 0, so a call that ran cannot be mistaken for one that did nothing.
 // This is the mystr analogue of `s.size()` and nothing more: reading the
@@ -331,63 +390,27 @@ uint64_t std_sum(const std::string& s) {
     return (uint64_t)s.size() + (uchar)s.c_str()[0];
 }
 
-// The arena is made between the clock readings, as the std side's container
-// is, so nothing but the operation is timed. For the pairs operations the
-// arena must outlive the strings, which point into it.
-
-// Fresh arena with room for `bytes` (plus a little for alignment). A refused
-// arena would otherwise be dereferenced by the library, so stop clearly.
-MyArena* start_arena(std::size_t bytes) {
-
-    MyArena* a = mymem_arena_create(bytes + 64);
-    if (a == NULL) {
-        std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
-        std::exit(2);
-    }
-    return a;
-}
-
-// One arena per row, kept across calls and cleared each time: the pattern an
-// arena exists for, and the like-for-like match for std's side, whose malloc
-// recycles blocks that are already faulted in (see readfile_mystr). A fresh
-// arena per call pays a page fault on every 4 KiB of its first use, which
-// measured ~6 ns per append on the builder rows. Grown (remade) only if a
-// call needs more room than the last one.
-MyArena* reuse_arena(MyArena** kept, std::size_t bytes) {
-
-    if (*kept != NULL && mymem_arena_get_capacity(*kept) >= bytes + 64) {
-        mymem_arena_clear(*kept);
-        return *kept;
-    }
-    if (*kept != NULL) {
-        mymem_arena_destroy(*kept);
-    }
-    *kept = start_arena(bytes);
-    return *kept;
-}
-
 // --- Builders: many small pieces in a row, vs += ----------------------------
 
-uint64_t appends_mystr(long n) {
+uint64_t appends_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(
-        &kept, bytes_for(n) + (std::size_t)n * 4); // builder destination
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * 4); // builder destination
     MyStrBuilder* b = mystr_builder_begin(a);
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         mystr_builder_add(b, text.data(), text.size());
     }
     const uint64_t sum = sum_of(mystr_builder_end(b));
     return sum;
 }
 
-uint64_t appends_std(long n) {
+uint64_t appends_std(Bench& bench, long n) {
 
-    static std::string s; // kept and cleared, as the mystr arena is (rule 2)
+    std::string& s = bench.str;
     s.clear();
     for (long i = 0; i < n; ++i) {
-        s += g_pieces[(std::size_t)i];
+        s += bench.pieces[(std::size_t)i];
     }
     return std_sum(s);
 }
@@ -396,40 +419,38 @@ uint64_t appends_std(long n) {
 // row pairs reserved builder against reserved += rather than against the
 // reallocating default.
 
-uint64_t appends_reserved_mystr(long n) {
+uint64_t appends_reserved_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n) + (std::size_t)n * 4);
+    MyArena* a = bench.scratch(bench.bytes_for(n) + (std::size_t)n * 4);
     MyStrBuilder* b = mystr_builder_begin(a);
-    mystr_builder_reserve(b, (std::size_t)n * (std::size_t)g_piece_size);
+    mystr_builder_reserve(b, (std::size_t)n * (std::size_t)bench.piece_size);
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         mystr_builder_add(b, text.data(), text.size());
     }
     const uint64_t sum = sum_of(mystr_builder_end(b));
     return sum;
 }
 
-uint64_t appends_reserved_std(long n) {
+uint64_t appends_reserved_std(Bench& bench, long n) {
 
-    static std::string s;
+    std::string& s = bench.str;
     s.clear();
-    s.reserve((std::size_t)n * (std::size_t)g_piece_size);
+    s.reserve((std::size_t)n * (std::size_t)bench.piece_size);
     for (long i = 0; i < n; ++i) {
-        s += g_pieces[(std::size_t)i];
+        s += bench.pieces[(std::size_t)i];
     }
     return std_sum(s);
 }
 
 // --- New: from known bytes, vs a constructed std::string ---------------------
 
-uint64_t news_mystr(long n) {
+uint64_t news_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n)); // header + bytes + pad
+    MyArena* a = bench.scratch(bench.bytes_for(n)); // header + bytes + pad
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         sum += sum_of(mystr_new_exact(a, text.data(), text.size()));
     }
     return sum;
@@ -440,14 +461,14 @@ uint64_t news_mystr(long n) {
 // iteration is a different workload, and at 8 bytes it does no allocation at
 // all (SSO), which made this row look like a 7x loss that was really a
 // comparison against a stack copy.
-uint64_t news_std(long n) {
+uint64_t news_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.emplace_back(g_pieces[(std::size_t)i]);
+        kept.emplace_back(bench.pieces[(std::size_t)i]);
         sum += std_sum(kept.back());
     }
     return sum;
@@ -455,10 +476,9 @@ uint64_t news_std(long n) {
 
 // --- Fmt: printf-style, vs to_string ----------------------------------------
 
-uint64_t fmt_mystr(long n) {
+uint64_t fmt_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_fmt(a, "item %ld;", i % kPieceMax));
@@ -469,10 +489,9 @@ uint64_t fmt_mystr(long n) {
 // Concat: "item " + N + ";" by concatenation on both sides, each result kept.
 // std's is "item " + to_string(N) + ";"; mystr's is a builder adding the
 // same three pieces. Formatting is the fmt rows' business, not this one's.
-uint64_t concat_mystr(long n) {
+uint64_t concat_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n) + 512);
+    MyArena* a = bench.scratch(bench.bytes_for(n) + 512);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         MyStrBuilderStorage storage; // on the stack, as std's temporaries are
@@ -485,9 +504,9 @@ uint64_t concat_mystr(long n) {
     return sum;
 }
 
-uint64_t concat_std(long n) {
+uint64_t concat_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -501,9 +520,9 @@ uint64_t concat_std(long n) {
 // The printf-for-printf comparison: the same format string on both sides,
 // each result kept as a string. Buffers are sized past the longest possible
 // output so snprintf returns the true length.
-uint64_t snprintf_std(long n) {
+uint64_t snprintf_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -521,9 +540,9 @@ uint64_t snprintf_std(long n) {
 // Present only when the toolchain ships <format> (all three here do at C++20);
 // the row is skipped otherwise.
 #ifdef HAVE_STD_FORMAT
-uint64_t format_std(long n) {
+uint64_t format_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -541,16 +560,14 @@ uint64_t format_std(long n) {
 // each result kept (rules 1 and 2).
 long long number_for(long i) {
 
-    static const long long scale[] = {
-        1, 97, 9973, 999983, 99999989, 9999999967LL};
+    const long long scale[] = {1, 97, 9973, 999983, 99999989, 9999999967LL};
     const long long v = (long long)(i % kPieceMax) * scale[i % 6];
     return (i & 1) != 0 ? -v : v;
 }
 
-uint64_t to_string_mystr(long n) {
+uint64_t to_string_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_from_i64(a, number_for(i)));
@@ -558,9 +575,9 @@ uint64_t to_string_mystr(long n) {
     return sum;
 }
 
-uint64_t to_string_std(long n) {
+uint64_t to_string_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -575,7 +592,7 @@ uint64_t to_string_std(long n) {
 // numbers on both sides, spread over 1 to 10 digits, results kept.
 int32_t number32_for(long i) {
 
-    static const int32_t scale[] = {1, 97, 9973, 999983, 2147483};
+    const int32_t scale[] = {1, 97, 9973, 999983, 2147483};
     const int32_t v = (int32_t)(i % kPieceMax) * scale[i % 5];
     return (i & 1) != 0 ? -v : v;
 }
@@ -585,10 +602,9 @@ uint32_t unumber32_for(long i) {
     return (uint32_t)number32_for(i) * 2u + 1u; // spans to 4294967295
 }
 
-uint64_t to_string_i32_mystr(long n) {
+uint64_t to_string_i32_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_from_i32(a, number32_for(i)));
@@ -596,9 +612,9 @@ uint64_t to_string_i32_mystr(long n) {
     return sum;
 }
 
-uint64_t to_string_i32_std(long n) {
+uint64_t to_string_i32_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -609,10 +625,9 @@ uint64_t to_string_i32_std(long n) {
     return sum;
 }
 
-uint64_t to_string_u32_mystr(long n) {
+uint64_t to_string_u32_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_from_u32(a, unumber32_for(i)));
@@ -620,9 +635,9 @@ uint64_t to_string_u32_mystr(long n) {
     return sum;
 }
 
-uint64_t to_string_u32_std(long n) {
+uint64_t to_string_u32_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
@@ -637,50 +652,46 @@ uint64_t to_string_u32_std(long n) {
 
 // Neighbors are unequal, so the result is always positive (unlike `==`,
 // whose 0 for "not equal" would look like a call that did nothing).
-uint64_t eq_pairs(const MyStr** strs, long n) {
+uint64_t eq_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        // No NULL test: the std side does none either (prev is always a
-        // valid string), so neither side is charged for a check the other
-        // skips.
-        sum += 1 + (uint64_t)mystr_eq(strs[i - 1], strs[i]);
+        // No NULL test: the std side does none either (every string is
+        // valid), so neither side is charged for a check the other skips.
+        sum += 1 + (uint64_t)mystr_eq(bench.strs_at[i - 1], bench.strs_at[i]);
     }
     return sum;
 }
 
-uint64_t eq_mystr(long n) { return eq_pairs(g_mystrs.data(), n); }
-
-uint64_t eq_std(long n) {
+uint64_t eq_std(Bench& bench, long n) {
 
     // Same shape as eq_pairs: start at 1, no per-iteration `if (i > 0)`.
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        sum += 1 + (uint64_t)(g_pieces[(std::size_t)i - 1] ==
-                              g_pieces[(std::size_t)i]);
+        sum += 1 + (uint64_t)(bench.pieces[(std::size_t)i - 1] ==
+                              bench.pieces[(std::size_t)i]);
     }
     return sum;
 }
 
 // --- Cmp: ordering of neighbors, vs compare ---------------------------------
 
-uint64_t cmp_pairs(const MyStr** strs, long n) {
+uint64_t cmp_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        sum += (uint64_t)(mystr_cmp(strs[i - 1], strs[i]) < 0);
+        sum += (uint64_t)(mystr_cmp(bench.strs_at[i - 1], bench.strs_at[i]) <
+                          0);
     }
     return sum;
 }
 
-uint64_t cmp_mystr(long n) { return cmp_pairs(g_mystrs.data(), n); }
-
-uint64_t cmp_std(long n) {
+uint64_t cmp_std(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        sum += (uint64_t)(g_pieces[(std::size_t)i - 1].compare(
-                              g_pieces[(std::size_t)i]) < 0);
+        sum += (uint64_t)(bench.pieces[(std::size_t)i - 1].compare(
+                              bench.pieces[(std::size_t)i]) < 0);
     }
     return sum;
 }
@@ -690,34 +701,33 @@ uint64_t cmp_std(long n) {
 // Both sides make each string and then hash it, so even the miss includes
 // the cost of making what is hashed; the difference is the hash itself.
 
-uint64_t hash_mystr(long n) {
+uint64_t hash_mystr(Bench& bench, long n) {
 
     // Make each string fresh, then hash it: hash starts at 0, so this is a
     // true miss (compute from the bytes), which is what std::hash always
-    // does. Reusing g_mystrs would let the first run's cache make the rest
+    // does. Reusing bench.strs would let the first run's cache make the rest
     // hits.
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         sum += mystr_hash(mystr_new_exact(a, text.data(), text.size()));
     }
     return sum;
 }
 
 // Both sides hash a string they just made, so the row is "make one, then
-// hash it cold". Hashing the shared g_mystrs on the mystr side while std
+// hash it cold". Hashing the shared bench.strs on the mystr side while std
 // made a fresh copy would time an allocation on one side only.
-uint64_t hash_std(long n) {
+uint64_t hash_std(Bench& bench, long n) {
 
     std::hash<std::string> hasher;
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.emplace_back(g_pieces[(std::size_t)i]);
+        kept.emplace_back(bench.pieces[(std::size_t)i]);
         sum += (uint64_t)hasher(kept.back());
     }
     return sum;
@@ -730,17 +740,16 @@ uint64_t hash_std(long n) {
 // the string already there, as interning is used. A linear one-of-each scan
 // would be O(n^2) and a straw man, so it is not measured.
 
-uint64_t intern_multi_mystr(long n) {
+uint64_t intern_multi_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2); // + intern table
+    MyArena* a = bench.scratch(bench.bytes_for(n) * 2); // + intern table
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         sum += sum_of(mystr_intern_exact(a, text.data(), text.size()));
     }
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
+        const std::string& text = bench.pieces[(std::size_t)i];
         sum += sum_of(
             mystr_intern_exact(a, text.data(), text.size())); // lookup
     }
@@ -750,16 +759,16 @@ uint64_t intern_multi_mystr(long n) {
 // A hash set, as mystr's intern table is a hash table: std::set is a tree,
 // and pairing a hash lookup against a tree is not like for like (rule 4).
 // Insert returns the stored string, as mystr_intern_n does.
-uint64_t intern_multi_std(long n) {
+uint64_t intern_multi_std(Bench& bench, long n) {
 
-    static std::unordered_set<std::string> seen;
+    std::unordered_set<std::string>& seen = bench.set;
     seen.clear();
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += std_sum(*seen.insert(g_pieces[(std::size_t)i]).first);
+        sum += std_sum(*seen.insert(bench.pieces[(std::size_t)i]).first);
     }
     for (long i = 0; i < n; ++i) {
-        sum += std_sum(*seen.find(g_pieces[(std::size_t)i])); // lookup
+        sum += std_sum(*seen.find(bench.pieces[(std::size_t)i])); // lookup
     }
     return sum;
 }
@@ -771,45 +780,46 @@ uint64_t intern_multi_std(long n) {
 // The strings are made before the clock starts, on both sides, so only the
 // repeat hash is timed.
 
-uint64_t hash_hit_mystr(long n) {
+uint64_t hash_hit_mystr(Bench& bench, long n) {
 
     // A second hash of the same strings: the repeat is a cached load.
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += mystr_hash(g_mystrs[(std::size_t)i]); // cache filled below
+        const MyStr* s = bench.strs_at[i];
+        sum += mystr_hash(s); // cache filled when Bench made the strings
     }
     return sum;
 }
 
-uint64_t hash_hit_std(long n) {
+uint64_t hash_hit_std(Bench& bench, long n) {
 
     // Only the repeat hash is timed: std::hash has no cache, so it recomputes
     // from the prebuilt strings (as it did on the first pass).
     std::hash<std::string> hasher;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += (uint64_t)hasher(g_pieces[(std::size_t)i]);
+        sum += (uint64_t)hasher(bench.pieces[(std::size_t)i]);
     }
     return sum;
 }
 
 // --- Sort: ordering many strings (the reason cmp exists) --------------------
 
-uint64_t sort_mystr(long n) {
+uint64_t sort_mystr(Bench& bench, long n) {
 
     // Build this side's own copies, then sort them: the same two steps std
     // takes (copy the strings into a vector, then sort). Sorting the shared
-    // g_mystrs pointers instead would skip the copy std pays.
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
-    static std::vector<MyStr*> strs;
-    strs.clear();
-    strs.reserve((std::size_t)n);
+    // input's pointers instead would skip the copy std pays. The array a
+    // sort orders goes in the arena, as std's goes in its vector.
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * sizeof(MyStr*));
+    MyStr** strs = (MyStr**)mymem_arena_push(
+        a, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
-        strs.push_back(mystr_new_exact(a, text.data(), text.size()));
+        const std::string& text = bench.pieces[(std::size_t)i];
+        strs[i] = mystr_new_exact(a, text.data(), text.size());
     }
-    mystr_sort(strs.data(), (std::size_t)n);
+    mystr_sort(strs, (std::size_t)n);
     const uint64_t sum = mystr_len(strs[0]) + (uint64_t)n;
     return sum;
 }
@@ -819,31 +829,30 @@ uint64_t sort_mystr(long n) {
 // caller has: mystr_sort, an introsort with mystr_cmp inlined, which
 // replaced qsort there (qsort calls the comparator through a pointer and
 // lost to std::sort on MSVC for that reason alone).
-uint64_t sort_inline_mystr(long n) {
+uint64_t sort_inline_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
-    static std::vector<const MyStr*> strs;
-    strs.clear();
-    strs.reserve((std::size_t)n);
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * sizeof(MyStr*));
+    const MyStr** strs = (const MyStr**)mymem_arena_push(
+        a, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
     for (long i = 0; i < n; ++i) {
-        const std::string& text = g_pieces[(std::size_t)i];
-        strs.push_back(mystr_new_exact(a, text.data(), text.size()));
+        const std::string& text = bench.pieces[(std::size_t)i];
+        strs[i] = mystr_new_exact(a, text.data(), text.size());
     }
-    std::sort(strs.begin(), strs.end(), [](const MyStr* x, const MyStr* y) {
+    std::sort(strs, strs + n, [](const MyStr* x, const MyStr* y) {
         return mystr_cmp(x, y) < 0;
     });
     const uint64_t sum = mystr_len(strs[0]) + (uint64_t)n;
     return sum;
 }
 
-uint64_t sort_std(long n) {
+uint64_t sort_std(Bench& bench, long n) {
 
-    static std::vector<std::string> strs;
+    std::vector<std::string>& strs = bench.strings;
     strs.clear();
     strs.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
-        strs.push_back(g_pieces[(std::size_t)i]);
+        strs.push_back(bench.pieces[(std::size_t)i]);
     }
     std::sort(strs.begin(), strs.end());
     return (uint64_t)strs.front().size() + (uint64_t)n;
@@ -851,13 +860,12 @@ uint64_t sort_std(long n) {
 
 // --- Push a C string: mystr_new vs std::string(const char*) ------------------
 
-uint64_t from_cstr_mystr(long n) {
+uint64_t from_cstr_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_new(a, g_pieces[(std::size_t)i].c_str()));
+        sum += sum_of(mystr_new(a, bench.pieces[(std::size_t)i].c_str()));
     }
     return sum;
 }
@@ -865,14 +873,14 @@ uint64_t from_cstr_mystr(long n) {
 // As for `new`: both sides keep every string alive, so the row measures
 // making a string from a C string rather than one side's freedom to recycle
 // a single SSO buffer.
-uint64_t from_cstr_std(long n) {
+uint64_t from_cstr_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.emplace_back(g_pieces[(std::size_t)i].c_str());
+        kept.emplace_back(bench.pieces[(std::size_t)i].c_str());
         sum += std_sum(kept.back());
     }
     return sum;
@@ -883,21 +891,21 @@ uint64_t from_cstr_std(long n) {
 // Both sides use the C stdio FILE API on the same file, so the comparison is
 // arena-vs-owning-buffer, not one I/O API vs another. The file is written once
 // (binary, mixed bytes) and each op reads or writes the whole thing.
-static const char* kBigFile = "bench_big_in.bin";
-static const char* kOutFile = "bench_big_out.bin";
-static long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
-static std::string g_big_bytes;
+const char* const kBigFile = "bench_big_in.bin";
+const char* const kOutFile = "bench_big_out.bin";
+const long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
 
 void make_big_file() {
 
-    g_big_bytes.resize((std::size_t)kBigFileBytes);
+    std::string bytes;
+    bytes.resize((std::size_t)kBigFileBytes);
     for (long i = 0; i < kBigFileBytes; ++i) {
-        g_big_bytes[(std::size_t)i] = (char)((i * 7 + 3) & 0xFF);
+        bytes[(std::size_t)i] = (char)((i * 7 + 3) & 0xFF);
     }
     FILE* f = std::fopen(kBigFile, "wb");
     if (f != NULL) {
         if (kBigFileBytes != 0) {
-            std::fwrite(g_big_bytes.data(), 1, (std::size_t)kBigFileBytes, f);
+            std::fwrite(bytes.data(), 1, (std::size_t)kBigFileBytes, f);
         }
         std::fclose(f);
     }
@@ -930,7 +938,7 @@ bool read_whole_std(const char* path, std::string* out) {
     return got == (std::size_t)size;
 }
 
-uint64_t readfile_mystr(long n) {
+uint64_t readfile_mystr(Bench& bench, long n) {
 
     // One arena, cleared between reads - the pattern an arena exists for.
     //
@@ -941,8 +949,7 @@ uint64_t readfile_mystr(long n) {
     // that has been used before. malloc does not pay that, because for 1 MiB
     // it recycles a block that stays faulted in. Reusing the arena is
     // therefore the like-for-like comparison, and 52 us is what it measures.
-    static MyArena* kept = NULL; // one arena for every call (rule 2)
-    MyArena* a = reuse_arena(&kept, (std::size_t)kBigFileBytes + 64);
+    MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         mymem_arena_clear(a);
@@ -956,10 +963,10 @@ uint64_t readfile_mystr(long n) {
     return sum;
 }
 
-uint64_t readfile_std(long n) {
+uint64_t readfile_std(Bench& bench, long n) {
 
     uint64_t sum = 0;
-    static std::string s; // reused, as the mystr arena is (rule 2)
+    std::string& s = bench.str;
     for (long i = 0; i < n; ++i) {
         if (!read_whole_std(kBigFile, &s)) {
             return 0;
@@ -969,10 +976,9 @@ uint64_t readfile_std(long n) {
     return sum;
 }
 
-uint64_t writefile_mystr(long n) {
+uint64_t writefile_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, (std::size_t)kBigFileBytes + 64);
+    MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
     uint32_t at = 0;
     if (!mymem_arena_read_file(a, kBigFile, &at)) {
         return 0;
@@ -987,9 +993,9 @@ uint64_t writefile_mystr(long n) {
     return sum;
 }
 
-uint64_t writefile_std(long n) {
+uint64_t writefile_std(Bench& bench, long n) {
 
-    static std::string s;
+    std::string& s = bench.str;
     if (!read_whole_std(kBigFile, &s)) {
         return 0;
     }
@@ -1018,88 +1024,133 @@ uint64_t writefile_std(long n) {
 //
 // One row per mystr function against the std::string (or std::string_view,
 // std::from_chars) code that does the same job. Each side reads the same
-// prebuilt input: g_pieces / g_mystrs ("k123:xxxx", the size of the
+// prebuilt input: bench.pieces / bench.strs ("k123:xxxx", the size of the
 // section), and the extra inputs below, built once per size before timing.
 // Needles are C strings on both sides, so both measure the strlen too.
 //
 // Rows that need std::string_view or std::from_chars (C++17) are left out
 // of a C++11 build, as the std::format row is below C++20.
 
-static MyArena* g_extra_arena = NULL;
-static std::vector<std::string> g_padded; // "  " + piece + " \n"
-static std::vector<const MyStr*> g_padded_mystrs;
-static std::vector<MyStrView> g_padded_slices; // each whole, for slice_trim
-static std::vector<std::string> g_csv; // the piece with every 4th byte a ','
-static std::vector<const MyStr*> g_csv_mystrs;
-static std::vector<std::string> g_ints; // number_for(i) as text
-static std::vector<const MyStr*> g_int_mystrs;
-static std::vector<MyStrView> g_int_slices;
-static std::vector<std::string> g_uints; // its magnitude: no sign
-static std::vector<const MyStr*> g_uint_mystrs;
-static std::vector<MyStrView> g_uint_slices;
-static std::vector<std::string> g_doubles; // number_for(i) / 1000, "%.3f"
-static std::vector<const MyStr*> g_double_mystrs;
-static std::vector<MyStrView> g_double_slices;
+// Each set: the std strings, then the mystr strings made one after another
+// into the set's own arena.
+MyArena* strings_arena(const std::vector<std::string>& texts) {
 
-void fill_extras(long n) {
-
-    if (g_extra_arena != NULL) {
-        mymem_arena_destroy(g_extra_arena);
+    std::size_t bytes = 0;
+    for (const std::string& s : texts) {
+        bytes += s.size() + 20; // header, NUL, rounding to 4
     }
-    g_extra_arena = start_arena((std::size_t)n *
-                                (2 * (std::size_t)g_piece_size + 400));
-    MyArena* a = g_extra_arena;
-    g_padded.clear();
-    g_padded_mystrs.clear();
-    g_padded_slices.clear();
-    g_csv.clear();
-    g_csv_mystrs.clear();
-    g_ints.clear();
-    g_int_mystrs.clear();
-    g_int_slices.clear();
-    g_uints.clear();
-    g_uint_mystrs.clear();
-    g_uint_slices.clear();
-    g_doubles.clear();
-    g_double_mystrs.clear();
-    g_double_slices.clear();
-    for (long i = 0; i < n; ++i) {
-        const std::string& piece = g_pieces[(std::size_t)i];
-        g_padded.push_back("  " + piece + " \n");
-        g_padded_mystrs.push_back(mystr_new(a, g_padded.back().c_str()));
-        std::string csv = piece;
-        for (std::size_t k = 3; k < csv.size(); k += 4) {
-            csv[k] = ',';
+    MyArena* a = start_arena(bytes);
+    for (const std::string& s : texts) {
+        if (mystr_new_n(a, s.data(), s.size()) == NULL) {
+            std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
+            std::exit(2);
         }
-        g_csv.push_back(csv);
-        g_csv_mystrs.push_back(mystr_new(a, csv.c_str()));
+    }
+    return a;
+}
+
+// Every string of `set`, in order, as an array pushed into `made`: the
+// pointers lie together, as std's strings do in their vector.
+const MyStr** array_of(MyArena* made, const MyArena* set, long n) {
+
+    const MyStr** at = (const MyStr**)mymem_arena_push(
+        made, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
+    const MyStr* s = mystr_first(set);
+    for (long i = 0; i < n; ++i, s = mystr_next(set, s)) {
+        at[i] = s;
+    }
+    return at;
+}
+
+// The whole of every string of `at` as a view, pushed into `made`.
+MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
+
+    MyStrView* v = (MyStrView*)mymem_arena_push(
+        made, sizeof(MyStrView), (std::size_t)n, MYMEM_ALIGNOF(MyStrView));
+    for (long i = 0; i < n; ++i) {
+        v[i] = mystr_slice(at[i]);
+    }
+    return v;
+}
+
+Bench::Bench(long size, long n)
+    : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
+      int_strs(NULL), uint_strs(NULL), double_strs(NULL), strs_at(NULL),
+      padded_strs_at(NULL), csv_strs_at(NULL), int_strs_at(NULL),
+      uint_strs_at(NULL), double_strs_at(NULL), made(NULL), padded_views(NULL),
+      int_views(NULL), uint_views(NULL), double_views(NULL), join_parts(NULL),
+      scratch_arena(NULL) {
+
+    const std::size_t count = (std::size_t)n;
+    pieces.reserve(count);
+    padded.reserve(count);
+    csv.reserve(count);
+    ints.reserve(count);
+    uints.reserve(count);
+    doubles.reserve(count);
+    for (long i = 0; i < n; ++i) {
+        char out[16];
+        std::string piece;
+        piece_text(i, size, out, &piece);
+        pieces.push_back(piece);
+        padded.push_back("  " + piece + " \n");
+        std::string c = piece;
+        for (std::size_t k = 3; k < c.size(); k += 4) {
+            c[k] = ',';
+        }
+        csv.push_back(c);
         const long long v = number_for(i);
-        g_ints.push_back(std::to_string(v));
-        g_int_mystrs.push_back(mystr_new(a, g_ints.back().c_str()));
-        g_uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
-        g_uint_mystrs.push_back(mystr_new(a, g_uints.back().c_str()));
+        ints.push_back(std::to_string(v));
+        uints.push_back(std::to_string((unsigned long long)(v < 0 ? -v : v)));
         char buf[64];
         std::snprintf(buf, sizeof buf, "%.3f", (double)v / 1000.0);
-        g_doubles.push_back(buf);
-        g_double_mystrs.push_back(mystr_new(a, buf));
+        doubles.push_back(buf);
     }
-    // After the loop, so the views lie together, as std's strings do in
-    // their vector: slice_trim reads them in order.
-    for (long i = 0; i < n; ++i) {
-        const std::size_t k = (std::size_t)i;
-        g_padded_slices.push_back(mystr_slice(g_padded_mystrs[k]));
+    strs = strings_arena(pieces);
+    // Fill every hash cache, so the "cached" row is a hit.
+    for (const MyStr* s = mystr_first(strs); s != NULL;
+         s = mystr_next(strs, s)) {
+        (void)mystr_hash(s);
     }
+    padded_strs = strings_arena(padded);
+    csv_strs = strings_arena(csv);
+    int_strs = strings_arena(ints);
+    uint_strs = strings_arena(uints);
+    double_strs = strings_arena(doubles);
+
+    made = start_arena(count * (4 * sizeof(MyStrView) + 7 * sizeof(MyStr*)) +
+                       512);
+    strs_at = array_of(made, strs, n);
+    padded_strs_at = array_of(made, padded_strs, n);
+    csv_strs_at = array_of(made, csv_strs, n);
+    int_strs_at = array_of(made, int_strs, n);
+    uint_strs_at = array_of(made, uint_strs, n);
+    double_strs_at = array_of(made, double_strs, n);
+    padded_views = views_of(made, padded_strs_at, n);
+    int_views = views_of(made, int_strs_at, n);
+    uint_views = views_of(made, uint_strs_at, n);
+    double_views = views_of(made, double_strs_at, n);
+    join_parts = (MyStr**)mymem_arena_push(
+        made, sizeof(MyStr*), count, MYMEM_ALIGNOF(MyStr*));
     for (long i = 0; i < n; ++i) {
-        const std::size_t k = (std::size_t)i;
-        g_int_slices.push_back(mystr_slice(g_int_mystrs[k]));
+        join_parts[i] = const_cast<MyStr*>(strs_at[i]);
     }
-    for (long i = 0; i < n; ++i) {
-        const std::size_t k = (std::size_t)i;
-        g_uint_slices.push_back(mystr_slice(g_uint_mystrs[k]));
-    }
-    for (long i = 0; i < n; ++i) {
-        const std::size_t k = (std::size_t)i;
-        g_double_slices.push_back(mystr_slice(g_double_mystrs[k]));
+}
+
+Bench::~Bench() {
+
+    MyArena* arenas[] = {strs,
+                         padded_strs,
+                         csv_strs,
+                         int_strs,
+                         uint_strs,
+                         double_strs,
+                         made,
+                         scratch_arena};
+    for (MyArena* a : arenas) {
+        if (a != NULL) {
+            mymem_arena_destroy(a);
+        }
     }
 }
 
@@ -1116,20 +1167,20 @@ inline uint64_t std_pos_sum(std::size_t at) {
 
 // A search row: the same loop on both sides, over every piece.
 #define SEARCH_ROW(name, mystr_expr, std_expr)                                 \
-    uint64_t name##_mystr(long n) {                                            \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            const MyStr* s = g_mystrs[(std::size_t)i];                         \
+            const MyStr* s = bench.strs_at[i];                                 \
             sum += (mystr_expr);                                               \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
-    uint64_t name##_std(long n) {                                              \
+    uint64_t name##_std(Bench& bench, long n) {                                \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            const std::string& s = g_pieces[(std::size_t)i];                   \
+            const std::string& s = bench.pieces[(std::size_t)i];               \
             sum += (std_expr);                                                 \
         }                                                                      \
         return sum;                                                            \
@@ -1233,25 +1284,25 @@ bool lt_folded(char x, char y) {
 }
 
 #define PAIR_ROW(name, mystr_expr, std_expr)                                   \
-    uint64_t name##_mystr(long n) {                                            \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 1; i < n; ++i) {                                         \
-            const MyStr* a = g_mystrs[(std::size_t)i - 1];                     \
-            const MyStr* b = g_mystrs[(std::size_t)i];                         \
-            const char* b_text = g_pieces[(std::size_t)i].c_str();             \
+            const MyStr* a = bench.strs_at[i - 1];                             \
+            const MyStr* b = bench.strs_at[i];                                 \
+            const char* b_text = bench.pieces[(std::size_t)i].c_str();         \
             (void)b;                                                           \
             (void)b_text;                                                      \
             sum += 1 + (uint64_t)(mystr_expr);                                 \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
-    uint64_t name##_std(long n) {                                              \
+    uint64_t name##_std(Bench& bench, long n) {                                \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 1; i < n; ++i) {                                         \
-            const std::string& a = g_pieces[(std::size_t)i - 1];               \
-            const std::string& b = g_pieces[(std::size_t)i];                   \
+            const std::string& a = bench.pieces[(std::size_t)i - 1];           \
+            const std::string& b = bench.pieces[(std::size_t)i];               \
             const char* b_text = b.c_str();                                    \
             (void)b_text;                                                      \
             sum += 1 + (uint64_t)(std_expr);                                   \
@@ -1272,27 +1323,27 @@ PAIR_ROW(cmp_nocase, mystr_cmp_nocase(a, b) < 0,
 
 // --- Making strings: substr, join, case --------------------------------------
 
-uint64_t substr_mystr(long n) {
+uint64_t substr_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
-    const uint32_t len = (uint32_t)g_piece_size / 2;
+    MyArena* a = bench.scratch(bench.bytes_for(n));
+    const uint32_t len = (uint32_t)bench.piece_size / 2;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_substr(a, g_mystrs[(std::size_t)i], 2, len));
+        const MyStr* s = bench.strs_at[i];
+        sum += sum_of(mystr_substr(a, s, 2, len));
     }
     return sum;
 }
 
-uint64_t substr_std(long n) {
+uint64_t substr_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
-    const std::size_t len = (std::size_t)g_piece_size / 2;
+    const std::size_t len = (std::size_t)bench.piece_size / 2;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.push_back(g_pieces[(std::size_t)i].substr(2, len));
+        kept.push_back(bench.pieces[(std::size_t)i].substr(2, len));
         sum += std_sum(kept.back());
     }
     return sum;
@@ -1300,13 +1351,12 @@ uint64_t substr_std(long n) {
 
 // Eight pieces to a result, ", " between: each side sizes the result once
 // (mystr_join measures, std reserves) and copies each piece once.
-static const long kJoinGroup = 8;
+const long kJoinGroup = 8;
 
-uint64_t join_mystr(long n) {
+uint64_t join_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
-    MyStr* const* parts = const_cast<MyStr* const*>(g_mystrs.data());
+    MyArena* a = bench.scratch(bench.bytes_for(n) * 2);
+    MyStr* const* parts = bench.join_parts; // the array mystr_join takes
     uint64_t sum = 0;
     for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
         sum += sum_of(mystr_join(a, parts + i, (std::size_t)kJoinGroup, ", "));
@@ -1314,9 +1364,9 @@ uint64_t join_mystr(long n) {
     return sum;
 }
 
-uint64_t join_std(long n) {
+uint64_t join_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)(n / kJoinGroup + 1));
     const char* sep = ", ";
@@ -1325,7 +1375,7 @@ uint64_t join_std(long n) {
         const std::size_t sep_len = std::strlen(sep);
         std::size_t total = sep_len * (std::size_t)(kJoinGroup - 1);
         for (long k = 0; k < kJoinGroup; ++k) {
-            total += g_pieces[(std::size_t)(i + k)].size();
+            total += bench.pieces[(std::size_t)(i + k)].size();
         }
         std::string out;
         out.reserve(total);
@@ -1333,7 +1383,7 @@ uint64_t join_std(long n) {
             if (k != 0) {
                 out.append(sep, sep_len);
             }
-            out += g_pieces[(std::size_t)(i + k)];
+            out += bench.pieces[(std::size_t)(i + k)];
         }
         kept.push_back(std::move(out));
         sum += std_sum(kept.back());
@@ -1342,24 +1392,24 @@ uint64_t join_std(long n) {
 }
 
 #define CASE_ROW(name, mystr_fn, map)                                          \
-    uint64_t name##_mystr(long n) {                                            \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
                                                                                \
-        static MyArena* kept = NULL;                                           \
-        MyArena* a = reuse_arena(&kept, bytes_for(n));                         \
+        MyArena* a = bench.scratch(bench.bytes_for(n));                        \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            sum += sum_of(mystr_fn(a, g_mystrs[(std::size_t)i]));              \
+            const MyStr* s = bench.strs_at[i];                                 \
+            sum += sum_of(mystr_fn(a, s));                                     \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
-    uint64_t name##_std(long n) {                                              \
+    uint64_t name##_std(Bench& bench, long n) {                                \
                                                                                \
-        static std::vector<std::string> kept;                                  \
+        std::vector<std::string>& kept = bench.strings;                        \
         kept.clear();                                                          \
         kept.reserve((std::size_t)n);                                          \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            std::string r = g_pieces[(std::size_t)i];                          \
+            std::string r = bench.pieces[(std::size_t)i];                      \
             std::transform(r.begin(), r.end(), r.begin(), map());              \
             kept.push_back(std::move(r));                                      \
             sum += std_sum(kept.back());                                       \
@@ -1388,8 +1438,25 @@ CASE_ROW(to_lower, mystr_to_lower, LowerChar)
 // is the fast one, with no locale, no exceptions and no allocation, and the
 // fair match for the slice forms, which read bytes with no terminator.
 
-#define PARSE_ROW(name, T, mystr_call, std_call)                               \
-    uint64_t name##_mystr(long n) {                                            \
+// The mystr side reads string `s`, walking `set`; the std side string i.
+#define PARSE_ROW(name, T, set, mystr_call, std_call)                          \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const MyStr* s = bench.set##_at[i];                                \
+            T v = 0;                                                           \
+            const uint32_t ok = (uint32_t)(mystr_call);                        \
+            sum += 1 + (uint64_t)ok + (uint64_t)(v != 0);                      \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    PARSE_STD(name, T, std_call)
+
+// The mystr side reads view i of an array made before the clock, as the std
+// side reads string i.
+#define PARSE_VIEW_ROW(name, T, mystr_call, std_call)                          \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
@@ -1399,7 +1466,10 @@ CASE_ROW(to_lower, mystr_to_lower, LowerChar)
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
-    uint64_t name##_std(long n) {                                              \
+    PARSE_STD(name, T, std_call)
+
+#define PARSE_STD(name, T, std_call)                                           \
+    uint64_t name##_std(Bench& bench, long n) {                                \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
@@ -1410,14 +1480,12 @@ CASE_ROW(to_lower, mystr_to_lower, LowerChar)
         return sum;                                                            \
     }
 
-PARSE_ROW(to_i64_stoll, int64_t, mystr_to_i64(g_int_mystrs[(std::size_t)i], &v),
-          (v = std::stoll(g_ints[(std::size_t)i]), 1))
-PARSE_ROW(to_u64_stoull, uint64_t,
-          mystr_to_u64(g_uint_mystrs[(std::size_t)i], &v),
-          (v = std::stoull(g_uints[(std::size_t)i]), 1))
-PARSE_ROW(to_double_stod, double,
-          mystr_to_double(g_double_mystrs[(std::size_t)i], &v),
-          (v = std::stod(g_doubles[(std::size_t)i]), 1))
+PARSE_ROW(to_i64_stoll, int64_t, int_strs, mystr_to_i64(s, &v),
+          (v = std::stoll(bench.ints[(std::size_t)i]), 1))
+PARSE_ROW(to_u64_stoull, uint64_t, uint_strs, mystr_to_u64(s, &v),
+          (v = std::stoull(bench.uints[(std::size_t)i]), 1))
+PARSE_ROW(to_double_stod, double, double_strs, mystr_to_double(s, &v),
+          (v = std::stod(bench.doubles[(std::size_t)i]), 1))
 
 #ifdef HAVE_STRING_VIEW
 // from_chars with the whole-string rule mystr applies: it must use every byte.
@@ -1428,27 +1496,25 @@ template <typename T> int std_parse(const std::string& s, T* v) {
     return r.ec == std::errc() && r.ptr == end;
 }
 
-PARSE_ROW(to_i64_from_chars, int64_t,
-          mystr_to_i64(g_int_mystrs[(std::size_t)i], &v),
-          std_parse(g_ints[(std::size_t)i], &v))
-PARSE_ROW(to_u64_from_chars, uint64_t,
-          mystr_to_u64(g_uint_mystrs[(std::size_t)i], &v),
-          std_parse(g_uints[(std::size_t)i], &v))
-PARSE_ROW(slice_to_i64, int64_t,
-          mystr_slice_to_i64((const MySlice*)&g_int_slices[(std::size_t)i], &v),
-          std_parse(g_ints[(std::size_t)i], &v))
-PARSE_ROW(slice_to_u64, uint64_t,
-          mystr_slice_to_u64((const MySlice*)&g_uint_slices[(std::size_t)i],
-                             &v),
-          std_parse(g_uints[(std::size_t)i], &v))
+PARSE_ROW(to_i64_from_chars, int64_t, int_strs, mystr_to_i64(s, &v),
+          std_parse(bench.ints[(std::size_t)i], &v))
+PARSE_ROW(to_u64_from_chars, uint64_t, uint_strs, mystr_to_u64(s, &v),
+          std_parse(bench.uints[(std::size_t)i], &v))
+PARSE_VIEW_ROW(
+    slice_to_i64, int64_t,
+    mystr_slice_to_i64((const MySlice*)&bench.int_views[(std::size_t)i], &v),
+    std_parse(bench.ints[(std::size_t)i], &v))
+PARSE_VIEW_ROW(
+    slice_to_u64, uint64_t,
+    mystr_slice_to_u64((const MySlice*)&bench.uint_views[(std::size_t)i], &v),
+    std_parse(bench.uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
-PARSE_ROW(to_double_from_chars, double,
-          mystr_to_double(g_double_mystrs[(std::size_t)i], &v),
-          std_parse(g_doubles[(std::size_t)i], &v))
-PARSE_ROW(
-    slice_to_double, double,
-    mystr_slice_to_double((const MySlice*)&g_double_slices[(std::size_t)i], &v),
-    std_parse(g_doubles[(std::size_t)i], &v))
+PARSE_ROW(to_double_from_chars, double, double_strs, mystr_to_double(s, &v),
+          std_parse(bench.doubles[(std::size_t)i], &v))
+PARSE_VIEW_ROW(slice_to_double, double,
+               mystr_slice_to_double(
+                   (const MySlice*)&bench.double_views[(std::size_t)i], &v),
+               std_parse(bench.doubles[(std::size_t)i], &v))
 #endif
 
 // --- Views: sub, trim, split, against std::string_view -----------------------
@@ -1462,18 +1528,18 @@ inline uint64_t slice_sum(MyStrView v) { return 1 + (uint64_t)v.len; }
 inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
 
 #define VIEW_ROW(name, mystrs, strs, mystr_expr, std_expr)                     \
-    uint64_t name##_mystr(long n) {                                            \
+    uint64_t name##_mystr(Bench& bench, long n) {                              \
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            const MyStr* s = mystrs[(std::size_t)i];                           \
+            const MyStr* s = bench.mystrs##_at[i];                             \
             sum += slice_sum(mystr_expr);                                      \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
-    uint64_t name##_std(long n) {                                              \
+    uint64_t name##_std(Bench& bench, long n) {                                \
                                                                                \
-        static std::vector<std::string_view> kept;                             \
+        std::vector<std::string_view>& kept = bench.views;                     \
         kept.clear();                                                          \
         kept.reserve((std::size_t)n);                                          \
         uint64_t sum = 0;                                                      \
@@ -1485,7 +1551,7 @@ inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
         return sum;                                                            \
     }
 
-static const char kSpace[] = " \t\n\v\f\r";
+const char kSpace[] = " \t\n\v\f\r";
 
 std::string_view std_trim(std::string_view v, bool left, bool right) {
 
@@ -1501,36 +1567,37 @@ std::string_view std_trim(std::string_view v, bool left, bool right) {
     return v;
 }
 
-VIEW_ROW(sub, g_mystrs, g_pieces, mystr_sub(s, 2, (uint32_t)g_piece_size / 2),
-         s.substr(2, (std::size_t)g_piece_size / 2))
-VIEW_ROW(trim, g_padded_mystrs, g_padded, mystr_trim(s),
+VIEW_ROW(sub, strs, bench.pieces,
+         mystr_sub(s, 2, (uint32_t)bench.piece_size / 2),
+         s.substr(2, (std::size_t)bench.piece_size / 2))
+VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s),
          std_trim(s, true, true))
-VIEW_ROW(trim_left, g_padded_mystrs, g_padded, mystr_trim_left(s),
+VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),
          std_trim(s, true, false))
-VIEW_ROW(trim_right, g_padded_mystrs, g_padded, mystr_trim_right(s),
+VIEW_ROW(trim_right, padded_strs, bench.padded, mystr_trim_right(s),
          std_trim(s, false, true))
 
 // slice_trim starts from a view: the whole padded string as one, made before
-// the clock (in fill_extras) on both sides.
-uint64_t slice_trim_mystr(long n) {
+// the clock (in Bench) on both sides.
+uint64_t slice_trim_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += slice_sum(
-            mystr_slice_trim((const MySlice*)&g_padded_slices[(std::size_t)i]));
+        sum += slice_sum(mystr_slice_trim(
+            (const MySlice*)&bench.padded_views[(std::size_t)i]));
     }
     return sum;
 }
 
-uint64_t slice_trim_std(long n) {
+uint64_t slice_trim_std(Bench& bench, long n) {
 
-    static std::vector<std::string_view> kept;
+    std::vector<std::string_view>& kept = bench.views;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.push_back(
-            std_trim(std::string_view(g_padded[(std::size_t)i]), true, true));
+        kept.push_back(std_trim(
+            std::string_view(bench.padded[(std::size_t)i]), true, true));
         sum += view_sum(kept.back());
     }
     return sum;
@@ -1538,69 +1605,65 @@ uint64_t slice_trim_std(long n) {
 
 // A slice back to a string, and to the interned string, against the
 // std::string made from a string_view (kept, and put in a hash set).
-uint64_t from_slice_mystr(long n) {
+uint64_t from_slice_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n));
+    MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(
-            mystr_from_slice(a, (const MySlice*)&g_int_slices[(std::size_t)i]));
+        sum += sum_of(mystr_from_slice(
+            a, (const MySlice*)&bench.int_views[(std::size_t)i]));
     }
     return sum;
 }
 
-uint64_t from_slice_std(long n) {
+uint64_t from_slice_std(Bench& bench, long n) {
 
-    static std::vector<std::string> kept;
+    std::vector<std::string>& kept = bench.strings;
     kept.clear();
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.emplace_back(std::string_view(g_ints[(std::size_t)i]));
+        kept.emplace_back(std::string_view(bench.ints[(std::size_t)i]));
         sum += std_sum(kept.back());
     }
     return sum;
 }
 
-uint64_t intern_slice_mystr(long n) {
+uint64_t intern_slice_mystr(Bench& bench, long n) {
 
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(&kept, bytes_for(n) * 2);
+    MyArena* a = bench.scratch(bench.bytes_for(n) * 2);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_intern_slice(
-            a, (const MySlice*)&g_int_slices[(std::size_t)i]));
+            a, (const MySlice*)&bench.int_views[(std::size_t)i]));
     }
     return sum;
 }
 
-uint64_t intern_slice_std(long n) {
+uint64_t intern_slice_std(Bench& bench, long n) {
 
-    static std::unordered_set<std::string> seen;
+    std::unordered_set<std::string>& seen = bench.set;
     seen.clear();
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += std_sum(
-            *seen.emplace(std::string_view(g_ints[(std::size_t)i])).first);
+            *seen.emplace(std::string_view(bench.ints[(std::size_t)i])).first);
     }
     return sum;
 }
 
 // Split each CSV piece at "," into views, all kept.
-uint64_t split_mystr(long n) {
+uint64_t split_mystr(Bench& bench, long n) {
 
     // Each piece is a 16-byte view; a CSV piece has a
     // ',' every 4 bytes.
-    static MyArena* kept = NULL;
-    MyArena* a = reuse_arena(
-        &kept,
-        (std::size_t)n * (((std::size_t)g_piece_size / 4 + 2) * 24 + 64));
+    MyArena* a = bench.scratch(
+        (std::size_t)n * (((std::size_t)bench.piece_size / 4 + 2) * 24 + 64));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
+        const MyStr* s = bench.csv_strs_at[i];
         uint32_t count = 0;
-        MyStrView* parts = mystr_split(
-            a, g_csv_mystrs[(std::size_t)i], ",", &count);
+        MyStrView* parts = mystr_split(a, s, ",", &count);
         if (parts == NULL) {
             return 0; // out of room: the harness reports the row
         }
@@ -1609,14 +1672,14 @@ uint64_t split_mystr(long n) {
     return sum;
 }
 
-uint64_t split_std(long n) {
+uint64_t split_std(Bench& bench, long n) {
 
-    static std::vector<std::string_view> kept;
+    std::vector<std::string_view>& kept = bench.views;
     kept.clear();
     const char* sep = ",";
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const std::string_view s = g_csv[(std::size_t)i];
+        const std::string_view s = bench.csv[(std::size_t)i];
         const std::size_t sep_len = std::strlen(sep);
         std::size_t count = 0;
         std::size_t pos = 0;
@@ -1636,27 +1699,27 @@ uint64_t split_std(long n) {
 }
 
 // The same pieces with nothing kept: split_next against the find loop.
-uint64_t split_next_mystr(long n) {
+uint64_t split_next_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
+        const MyStr* s = bench.csv_strs_at[i];
         uint32_t pos = 0;
         uint32_t start = 0;
         uint32_t len = 0;
-        while (mystr_split_next(
-            g_csv_mystrs[(std::size_t)i], ",", &pos, &start, &len)) {
+        while (mystr_split_next(s, ",", &pos, &start, &len)) {
             sum += 1 + (uint64_t)len;
         }
     }
     return sum;
 }
 
-uint64_t split_next_std(long n) {
+uint64_t split_next_std(Bench& bench, long n) {
 
     const char* sep = ",";
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const std::string_view s = g_csv[(std::size_t)i];
+        const std::string_view s = bench.csv[(std::size_t)i];
         const std::size_t sep_len = std::strlen(sep);
         std::size_t pos = 0;
         for (;;) {
@@ -1677,7 +1740,7 @@ uint64_t split_next_std(long n) {
 // --- The table
 // ----------------------------------------------------------------
 
-typedef uint64_t (*Fn)(long n);
+typedef uint64_t (*Fn)(Bench& bench, long n);
 
 struct Row {
     const char* label;
@@ -1703,7 +1766,7 @@ int run_checks() {
     char out[16];
     std::string text;
     for (long i = 0; i < 100; ++i) {
-        piece_text(i, out, &text);
+        piece_text(i, 8, out, &text);
         mystr_builder_add(b, text.data(), text.size());
         ref += text;
     }
@@ -1754,17 +1817,21 @@ int run_checks() {
     }
     // The string functions: each against the std code its row times.
     {
-        const long saved_size = g_piece_size;
         const long sizes[] = {8, 64};
         for (long sz : sizes) {
-            g_piece_size = sz;
-            fill_pieces(300);
-            fill_mystrs(300);
-            fill_extras(300);
+            Bench bench(sz, 300);
             int bad = 0;
+            // Every set walked side by side with the std strings.
+            const MyStr* s = mystr_first(bench.strs);
+            const MyStr* p = NULL;
+            const MyStr* is = mystr_first(bench.int_strs);
+            const MyStr* us = mystr_first(bench.uint_strs);
+            const MyStr* ds = mystr_first(bench.double_strs);
+            const MyStr* ps = mystr_first(bench.padded_strs);
+            const MyStr* csv_s = mystr_first(bench.csv_strs);
             for (std::size_t i = 0; i < 300; ++i) {
-                const MyStr* s = g_mystrs[i];
-                const std::string& t = g_pieces[i];
+                const std::string& t = bench.pieces[i];
+                bad += s == NULL || std::string(mystr_cstr(s)) != t;
                 const char* needles[] = {"xxy", "k", ":", "x", "xx", ""};
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
@@ -1782,8 +1849,7 @@ int run_checks() {
                        (uint32_t)t.find_first_of(":;");
                 bad += mystr_rfind_char(s, ':') != (uint32_t)t.rfind(':');
                 if (i > 0) {
-                    const MyStr* p = g_mystrs[i - 1];
-                    const std::string& u = g_pieces[i - 1];
+                    const std::string& u = bench.pieces[i - 1];
                     bad += (mystr_cmp_lex(p, s) < 0) != (u.compare(t) < 0);
                     bad += mystr_eq_cstr(p, t.c_str()) != (u == t ? 1 : 0);
                 }
@@ -1798,24 +1864,25 @@ int run_checks() {
                 int64_t iv = 0;
                 uint64_t uv = 0;
                 double dv = 0;
-                bad += !mystr_to_i64(g_int_mystrs[i], &iv) ||
-                       iv != std::stoll(g_ints[i]);
-                bad += !mystr_to_u64(g_uint_mystrs[i], &uv) ||
-                       uv != std::stoull(g_uints[i]);
-                bad += !mystr_to_double(g_double_mystrs[i], &dv) ||
-                       dv != std::stod(g_doubles[i]);
+                bad += !mystr_to_i64(is, &iv) ||
+                       iv != std::stoll(bench.ints[i]);
+                bad += !mystr_to_u64(us, &uv) ||
+                       uv != std::stoull(bench.uints[i]);
+                bad += !mystr_to_double(ds, &dv) ||
+                       dv != std::stod(bench.doubles[i]);
                 bad += !mystr_slice_to_double(
-                           (const MySlice*)&g_double_slices[i], &dv) ||
-                       dv != std::stod(g_doubles[i]);
+                           (const MySlice*)&bench.double_views[i], &dv) ||
+                       dv != std::stod(bench.doubles[i]);
 #ifdef HAVE_STRING_VIEW
-                const MyStrView tr = mystr_trim(g_padded_mystrs[i]);
-                const std::string_view tv = std_trim(g_padded[i], true, true);
+                const MyStrView tr = mystr_trim(ps);
+                const std::string_view tv = std_trim(
+                    bench.padded[i], true, true);
                 bad += std::string_view((const char*)tr.data, tr.len) != tv;
                 uint32_t count = 0;
-                MyStrView* parts = mystr_split(a, g_csv_mystrs[i], ",", &count);
+                MyStrView* parts = mystr_split(a, csv_s, ",", &count);
                 std::vector<std::string_view> want_parts;
                 {
-                    const std::string_view cs = g_csv[i];
+                    const std::string_view cs = bench.csv[i];
                     std::size_t pos = 0;
                     for (;;) {
                         const std::size_t at = cs.find(',', pos);
@@ -1838,13 +1905,20 @@ int run_checks() {
                                             parts[k].len) != want_parts[k];
                 }
 #endif
+                p = s;
+                s = mystr_next(bench.strs, s);
+                is = mystr_next(bench.int_strs, is);
+                us = mystr_next(bench.uint_strs, us);
+                ds = mystr_next(bench.double_strs, ds);
+                ps = mystr_next(bench.padded_strs, ps);
+                csv_s = mystr_next(bench.csv_strs, csv_s);
             }
+            bad += s != NULL; // the walk ends where the strings do
             // join, against the std loop.
-            const MyStr* j = mystr_join(
-                a, const_cast<MyStr* const*>(g_mystrs.data()), 8, ", ");
+            const MyStr* j = mystr_join(a, bench.join_parts, 8, ", ");
             std::string jw;
             for (std::size_t k = 0; k < 8; ++k) {
-                jw += (k != 0 ? ", " : "") + g_pieces[k];
+                jw += (k != 0 ? ", " : "") + bench.pieces[k];
             }
             bad += j == NULL || jw != mystr_cstr(j);
             if (bad != 0) {
@@ -1857,7 +1931,6 @@ int run_checks() {
             }
             mymem_arena_clear(a);
         }
-        g_piece_size = saved_size;
     }
     mymem_arena_clear(a);
     mymem_arena_destroy(a);
@@ -1892,8 +1965,6 @@ int main(int argc, char** argv) {
     return 2;
 #endif
 
-    timers_init();
-
     bool checks = false;
     long reps = 50000;
     for (int i = 1; i < argc; ++i) {
@@ -1915,7 +1986,7 @@ int main(int argc, char** argv) {
         return run_checks();
     }
 
-    static const Row rows[] = {
+    const Row rows[] = {
         {"builder vs +=", appends_mystr, appends_std, 0},
         {"builder (reserved) vs += (reserved)",
          appends_reserved_mystr,
@@ -2068,16 +2139,15 @@ int main(int argc, char** argv) {
     const Size sizes[] = {{8, "SSO"}, {64, "non-SSO"}};
 
     int fails = 0;
+    uint64_t sink = 0; // the sum of all the work, so nothing is optimised away
+    const Clock clock;
     make_big_file(); // the binary file the whole-file rows read and write
     std::printf("string functions vs std::string, ns per call, %ld calls, "
                 "best of %d\n",
                 reps,
                 tries);
     for (std::size_t sz = 0; sz < sizeof sizes / sizeof sizes[0]; ++sz) {
-        g_piece_size = sizes[sz].bytes;
-        fill_pieces(reps);
-        fill_mystrs(reps);
-        fill_extras(reps);
+        Bench bench(sizes[sz].bytes, reps);
         std::printf("\n--- pieces of %ld bytes (%s) ---\n",
                     sizes[sz].bytes,
                     sizes[sz].label);
@@ -2085,23 +2155,34 @@ int main(int argc, char** argv) {
             "%-24s %12s %12s %10s\n", "operation", "mystr", "std", "speedup");
         for (std::size_t r = 0; r < nrow; ++r) {
             const long calls = rows[r].calls != 0 ? rows[r].calls : reps;
-            const uint64_t before = g_sink;
+            const uint64_t before = sink;
             double m = 0;
             double s = 0;
             if (rows[r].calls != 0) {
                 // File rows: interleaved, ten times the runs (see
                 // ns_per_unit_paired).
-                ns_per_unit_paired([&] { return rows[r].mystr(calls); },
-                                   [&] { return rows[r].std_(calls); },
-                                   calls,
-                                   tries * 10,
-                                   &m,
-                                   &s);
+                ns_per_unit_paired(
+                    clock,
+                    [&] { return rows[r].mystr(bench, calls); },
+                    [&] { return rows[r].std_(bench, calls); },
+                    calls,
+                    tries * 10,
+                    &m,
+                    &s,
+                    &sink);
             } else {
                 m = ns_per_unit(
-                    [&] { return rows[r].mystr(calls); }, calls, tries);
+                    clock,
+                    [&] { return rows[r].mystr(bench, calls); },
+                    calls,
+                    tries,
+                    &sink);
                 s = ns_per_unit(
-                    [&] { return rows[r].std_(calls); }, calls, tries);
+                    clock,
+                    [&] { return rows[r].std_(bench, calls); },
+                    calls,
+                    tries,
+                    &sink);
             }
             std::printf("%-24s %12.1f %12.1f %9.2fx\n",
                         rows[r].label,
@@ -2111,17 +2192,16 @@ int main(int argc, char** argv) {
             // Each row as it lands: piped (to a log or tee) stdout is fully
             // buffered, so without this nothing shows until the program exits.
             std::fflush(stdout);
-            if (rows[r].mystr(calls) == 0 || rows[r].std_(calls) == 0 ||
-                g_sink == before) {
+            if (rows[r].mystr(bench, calls) == 0 ||
+                rows[r].std_(bench, calls) == 0 || sink == before) {
                 std::fprintf(
                     stderr, "  %s: a side produced no result\n", rows[r].label);
                 ++fails;
             }
         }
     }
-    std::printf("\n(sink %llu)\n", (unsigned long long)g_sink);
+    std::printf("\n(sink %llu)\n", (unsigned long long)sink);
     std::remove(kBigFile);
     std::remove(kOutFile);
-    timers_done();
     return fails;
 }
