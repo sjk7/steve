@@ -661,71 +661,78 @@ static uint64_t cmp_lex_rs(long n) {
     return sum;
 }
 
-/* "xxy" is in no piece, so both scan the whole string. */
-static uint64_t find_my(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const uint32_t at = mystr_find(my_pieces[i], "xxy");
-        sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);
+/* Each search twice, with a needle every piece holds (hit) and one none
+ * holds (miss), the needles the std::string harness uses: a miss reads the
+ * whole string, a hit stops early, and the two can rank differently. */
+#define FIND_ROWS(name, needle)                                                \
+    static uint64_t name##_my(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const uint32_t at = mystr_find(my_pieces[i], needle);              \
+            sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);                  \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    static uint64_t name##_rs(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const char* d = rs_data_c(&rs_pieces[i]);                          \
+            const char* at = strstr(d, needle);                                \
+            sum += 1 + (at == NULL ? 0 : (uint64_t)(at - d));                  \
+        }                                                                      \
+        return sum;                                                            \
     }
-    return sum;
-}
+FIND_ROWS(find_hit, ":x")
+FIND_ROWS(find_miss, "xxy")
 
-static uint64_t find_rs(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const char* d = rs_data_c(&rs_pieces[i]);
-        const char* at = strstr(d, "xxy");
-        sum += 1 + (at == NULL ? 0 : (uint64_t)(at - d));
+#define FIND_CHAR_ROWS(name, c)                                                \
+    static uint64_t name##_my(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const uint32_t at = mystr_find_char(my_pieces[i], c);              \
+            sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);                  \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    static uint64_t name##_rs(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const rapidstring* s = &rs_pieces[i];                              \
+            const char* d = rs_data_c(s);                                      \
+            const char* at = (const char*)memchr(d, c, rs_len(s));             \
+            sum += 1 + (at == NULL ? 0 : (uint64_t)(at - d));                  \
+        }                                                                      \
+        return sum;                                                            \
     }
-    return sum;
-}
+FIND_CHAR_ROWS(find_char_hit, ':')
+FIND_CHAR_ROWS(find_char_miss, 'z')
 
-static uint64_t find_char_my(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const uint32_t at = mystr_find_char(my_pieces[i], ':');
-        sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);
+#define STARTS_WITH_ROWS(name, prefix)                                         \
+    static uint64_t name##_my(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            sum += 1 + (uint64_t)mystr_starts_with(my_pieces[i], prefix);      \
+        }                                                                      \
+        return sum;                                                            \
+    }                                                                          \
+    static uint64_t name##_rs(long n) {                                        \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const rapidstring* s = &rs_pieces[i];                              \
+            const size_t len = strlen(prefix);                                 \
+            sum += 1 + (uint64_t)(rs_len(s) >= len &&                          \
+                                  memcmp(rs_data_c(s), prefix, len) == 0);     \
+        }                                                                      \
+        return sum;                                                            \
     }
-    return sum;
-}
-
-static uint64_t find_char_rs(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const rapidstring* s = &rs_pieces[i];
-        const char* d = rs_data_c(s);
-        const char* at = (const char*)memchr(d, ':', rs_len(s));
-        sum += 1 + (at == NULL ? 0 : (uint64_t)(at - d));
-    }
-    return sum;
-}
-
-static uint64_t starts_with_my(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        sum += 1 + (uint64_t)mystr_starts_with(my_pieces[i], "k1");
-    }
-    return sum;
-}
-
-static uint64_t starts_with_rs(long n) {
-
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const rapidstring* s = &rs_pieces[i];
-        const char* prefix = "k1";
-        const size_t len = strlen(prefix);
-        sum += 1 + (uint64_t)(rs_len(s) >= len &&
-                              memcmp(rs_data_c(s), prefix, len) == 0);
-    }
-    return sum;
-}
+STARTS_WITH_ROWS(starts_with_hit, "k")
+STARTS_WITH_ROWS(starts_with_miss, "q")
 
 static uint64_t count_my(long n) {
 
@@ -1005,9 +1012,20 @@ int main(int argc, char** argv) {
         {"len vs rs_len (in cache)", len_my, len_rs},
         {"eq vs len + memcmp", eq_my, eq_rs},
         {"cmp_lex vs memcmp", cmp_lex_my, cmp_lex_rs},
-        {"find vs strstr(rs_data)", find_my, find_rs},
-        {"find_char vs memchr(rs_data)", find_char_my, find_char_rs},
-        {"starts_with vs memcmp(rs_data)", starts_with_my, starts_with_rs},
+        {"find (hit) vs strstr(rs_data)", find_hit_my, find_hit_rs},
+        {"find (miss) vs strstr(rs_data)", find_miss_my, find_miss_rs},
+        {"find_char (hit) vs memchr(rs_data)",
+         find_char_hit_my,
+         find_char_hit_rs},
+        {"find_char (miss) vs memchr(rs_data)",
+         find_char_miss_my,
+         find_char_miss_rs},
+        {"starts_with (hit) vs memcmp(rs_data)",
+         starts_with_hit_my,
+         starts_with_hit_rs},
+        {"starts_with (miss) vs memcmp(rs_data)",
+         starts_with_miss_my,
+         starts_with_miss_rs},
         {"count vs memchr loop", count_my, count_rs},
         {"to_i64 vs strtoll(rs_data)", to_i64_my, to_i64_rs},
         {"trim (view) vs trim + rs_init_w_n", trim_my, trim_rs},
