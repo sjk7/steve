@@ -218,6 +218,7 @@ typedef struct MyStrHotFunctions {
     uint32_t (*contains)(const MyStr*, const char*);
     uint32_t (*rfind)(const MyStr*, const char*);
     uint32_t (*find_char)(const MyStr*, char);
+    uint32_t (*find_any)(const MyStr*, const char*);
     const MyStr* (*first)(const MyArena*);
     const MyStr* (*next)(const MyArena*, const MyStr*);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
@@ -1734,6 +1735,7 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_contains,
                                                mystr_rfind,
                                                mystr_find_char,
+                                               mystr_find_any,
                                                mystr_first,
                                                mystr_next,
                                                mystr_to_upper,
@@ -2235,47 +2237,76 @@ uint32_t mystr_rfind_char(const MyStr* s, char c) {
     return s == NULL ? MYSTR_NPOS : rfind_byte(s->bytes, s->len, c);
 }
 
-uint32_t mystr_find_any(const MyStr* s, const char* set) {
-
-    if (s == NULL) {
-        return MYSTR_NPOS;
-    }
-    if (set[0] == '\0') {
-        return MYSTR_NPOS;
-    }
-    if (set[1] == '\0') {
-        return find_byte(s->bytes, s->len, 0, set[0]);
-    }
-    const uchar* p = (const uchar*)s->bytes;
-    uint32_t i = 0;
 #ifdef MYSTR_SWAR
-    if (set[2] == '\0' || set[3] == '\0') {
-        // Two or three bytes: test each word for all of them at once.
-        const uint64_t a8 = BYTES_01 * (uchar)set[0];
-        const uint64_t b8 = BYTES_01 * (uchar)set[1];
-        const uint64_t c8 = BYTES_01 *
-                            (uchar)(set[2] != '\0' ? set[2] : set[1]);
-        for (; s->len - i >= 8; i += 8) {
-            const char* w = s->bytes + i;
-            const uint64_t m = byte_matches(w, a8) | byte_matches(w, b8) |
-                               byte_matches(w, c8);
-            if (m != 0) {
-                return i + (low_bit(m) >> 3);
+// Two or three bytes to look for: each word is tested for all of them at
+// once, and the last word is the one ending the string, which may overlap
+// bytes already tested (they matched nothing, so it needs no mask).
+MYSTR_HOT_HELPER uint32_t find_any_few(const char* bytes, uint32_t len,
+                                       const char* set) {
+
+    const uchar a = (uchar)set[0];
+    const uchar b = (uchar)set[1];
+    const uchar c = (uchar)(set[2] != '\0' ? set[2] : set[1]);
+    if (len < 8) {
+        for (uint32_t i = 0; i < len; ++i) {
+            const uchar x = (uchar)bytes[i];
+            if (x == a || x == b || x == c) {
+                return i;
             }
         }
+        return MYSTR_NPOS;
     }
+    const uint64_t a8 = BYTES_01 * a;
+    const uint64_t b8 = BYTES_01 * b;
+    const uint64_t c8 = BYTES_01 * c;
+    uint32_t i = 0;
+    for (; len - i > 8; i += 8) {
+        const char* w = bytes + i;
+        const uint64_t m = byte_matches(w, a8) | byte_matches(w, b8) |
+                           byte_matches(w, c8);
+        if (m != 0) {
+            return i + (low_bit(m) >> 3);
+        }
+    }
+    const char* w = bytes + len - 8;
+    const uint64_t m = byte_matches(w, a8) | byte_matches(w, b8) |
+                       byte_matches(w, c8);
+    return m != 0 ? len - 8 + (low_bit(m) >> 3) : MYSTR_NPOS;
+}
 #endif
-    // A bitmap of the set: 32 bytes to clear, not a 256-byte table.
+
+// Any number of bytes: a bitmap of the set, 32 bytes to clear, not a
+// 256-byte table.
+static MYSTR_NOINLINE uint32_t find_any_table(const char* bytes, uint32_t len,
+                                              const char* set) {
+
     uint32_t in_set[8] = {0};
     for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
         in_set[*c >> 5] |= 1u << (*c & 31u);
     }
-    for (; i < s->len; ++i) {
+    const uchar* p = (const uchar*)bytes;
+    for (uint32_t i = 0; i < len; ++i) {
         if (in_set[p[i] >> 5] & (1u << (p[i] & 31u))) {
             return i;
         }
     }
     return MYSTR_NPOS;
+}
+
+MYSTR_HOT uint32_t mystr_find_any(const MyStr* s, const char* set) {
+
+    if (s == NULL || set[0] == '\0') {
+        return MYSTR_NPOS;
+    }
+    if (set[1] == '\0') {
+        return find_byte(s->bytes, s->len, 0, set[0]);
+    }
+#ifdef MYSTR_SWAR
+    if (set[2] == '\0' || set[3] == '\0') {
+        return find_any_few(s->bytes, s->len, set);
+    }
+#endif
+    return find_any_table(s->bytes, s->len, set);
 }
 
 MYSTR_HOT uint32_t mystr_contains(const MyStr* s, const char* needle) {
