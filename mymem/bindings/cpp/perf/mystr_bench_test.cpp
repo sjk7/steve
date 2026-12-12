@@ -2914,16 +2914,21 @@ int main(int argc, char** argv) {
 
     bool checks = false;
     long reps = 50000;
+    const char* only = NULL; // --only TEXT: just the rows whose label has it
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--checks") == 0) {
             checks = true;
+        } else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) {
+            only = argv[++i];
         } else if (std::strcmp(argv[i], "--quick") == 0) {
             reps /= 2;
         } else {
             reps = std::strtol(argv[i], (char**)NULL, 10);
             if (reps <= 0) {
                 std::fprintf(
-                    stderr, "usage: %s [--checks] [--quick] [reps]\n", argv[0]);
+                    stderr,
+                    "usage: %s [--checks] [--quick] [--only TEXT] [reps]\n",
+                    argv[0]);
                 return 2;
             }
         }
@@ -3217,6 +3222,9 @@ int main(int argc, char** argv) {
         std::printf(
             "%-24s %12s %12s %10s\n", "operation", "mystr", "std", "speedup");
         for (std::size_t r = 0; r < nrow; ++r) {
+            if (only != NULL && std::strstr(rows[r].label, only) == NULL) {
+                continue;
+            }
             const long calls = rows[r].calls != 0 ? rows[r].calls : reps;
             const uint64_t before = sink;
             double m = 0;
