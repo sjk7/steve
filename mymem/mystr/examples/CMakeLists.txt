@@ -2,7 +2,7 @@
 # they stay working.
 set(MYSTR_EXAMPLES string_example stringbuilder_example sort_example
     intern_example builder_storage_example numbers_example
-    string_functions_example split_example)
+    string_functions_example split_example str_len_example)
 
 foreach(example IN LISTS MYSTR_EXAMPLES)
     add_executable(${example} ${example}.c)
