@@ -3925,3 +3925,709 @@ MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
     *count = pieces;
     return out;
 }
+
+// --- UTF-8 -------------------------------------------------------------------
+
+// The code point of the sequence at `p` (`avail` bytes there), into `*cp`;
+// returns its length, or 0 if it is not well formed: an overlong form, a
+// surrogate, past U+10FFFF, or cut short (the Unicode table 3-7 rules).
+static inline uint32_t utf8_decode(const uchar* p, uint32_t avail,
+                                   uint32_t* cp) {
+
+    const uchar c = p[0];
+    if (c < 0x80) {
+        *cp = c;
+        return 1;
+    }
+    if (c < 0xC2 || c > 0xF4) {
+        return 0; // a continuation byte, an overlong lead, or past U+10FFFF
+    }
+    if (c < 0xE0) {
+        if (avail < 2 || (p[1] & 0xC0) != 0x80) {
+            return 0;
+        }
+        *cp = ((uint32_t)(c & 0x1F) << 6) | (p[1] & 0x3Fu);
+        return 2;
+    }
+    if (c < 0xF0) {
+        // E0 needs A0-BF (no overlongs), ED needs 80-9F (no surrogates).
+        const uchar lo = c == 0xE0 ? 0xA0 : 0x80;
+        const uchar hi = c == 0xED ? 0x9F : 0xBF;
+        if (avail < 3 || p[1] < lo || p[1] > hi || (p[2] & 0xC0) != 0x80) {
+            return 0;
+        }
+        *cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) |
+              (p[2] & 0x3Fu);
+        return 3;
+    }
+    // F0 needs 90-BF (no overlongs), F4 needs 80-8F (to U+10FFFF).
+    const uchar lo = c == 0xF0 ? 0x90 : 0x80;
+    const uchar hi = c == 0xF4 ? 0x8F : 0xBF;
+    if (avail < 4 || p[1] < lo || p[1] > hi || (p[2] & 0xC0) != 0x80 ||
+        (p[3] & 0xC0) != 0x80) {
+        return 0;
+    }
+    *cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) |
+          ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3Fu);
+    return 4;
+}
+
+// ASCII runs 32 bytes a step (four words or'd, one test of their high
+// bits), and each other sequence decoded and checked.
+uint32_t mystr_utf8_valid(const MyStr* s) {
+
+    if (s == NULL) {
+        return 1;
+    }
+    const uchar* p = (const uchar*)s->bytes;
+    const uint32_t len = s->len;
+    uint32_t i = 0;
+    while (i < len) {
+#ifdef MYSTR_SWAR
+        while (len - i >= 32 &&
+               ((mystr_read64(p + i) | mystr_read64(p + i + 8) |
+                 mystr_read64(p + i + 16) | mystr_read64(p + i + 24)) &
+                BYTES_80) == 0) {
+            i += 32;
+        }
+        while (len - i >= 8 && (mystr_read64(p + i) & BYTES_80) == 0) {
+            i += 8;
+        }
+        if (i == len) {
+            break;
+        }
+#endif
+        if (p[i] < 0x80) {
+            ++i;
+            continue;
+        }
+        uint32_t cp = 0;
+        const uint32_t n = utf8_decode(p + i, len - i, &cp);
+        if (n == 0) {
+            return 0;
+        }
+        i += n;
+    }
+    return 1;
+}
+
+// Code points are the bytes that are not continuations (10xxxxxx). A plain
+// count, which compilers vectorise.
+uint32_t mystr_utf8_len(const MyStr* s) {
+
+    if (s == NULL) {
+        return 0;
+    }
+    const uchar* p = (const uchar*)s->bytes;
+    const uint32_t len = s->len;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < len; ++i) {
+        n += (p[i] & 0xC0u) != 0x80u;
+    }
+    return n;
+}
+
+uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t i = *pos;
+    if (i >= len) {
+        return 0;
+    }
+    const uchar* p = (const uchar*)s->bytes + i;
+    if (*p < 0x80) { // ASCII: no decode
+        *cp = *p;
+        *pos = i + 1;
+        return 1;
+    }
+    const uint32_t n = utf8_decode(p, len - i, cp);
+    if (n == 0) {
+        *cp = 0xFFFD; // the replacement character, one byte at a time
+        *pos = i + 1;
+        return 1;
+    }
+    *pos = i + n;
+    return 1;
+}
+
+// --- Hex ---------------------------------------------------------------------
+
+#ifdef MYSTR_SWAR
+// The eight hex digits of the four bytes in `x` (lowest byte first), as
+// eight ASCII bytes: each byte's nibbles spread into a 16-bit lane, high
+// nibble first, then 0-9 to '0'-'9' and 10-15 to 'a'-'f' with no table.
+static inline uint64_t hex8(uint32_t x) {
+
+    uint64_t t = x;
+    t = (t | (t << 16)) & 0x0000FFFF0000FFFFull;
+    t = (t | (t << 8)) & 0x00FF00FF00FF00FFull;
+    const uint64_t nib = ((t >> 4) & 0x000F000F000F000Full) |
+                         ((t & 0x000F000F000F000Full) << 8);
+    // A nibble of 10 or more has bit 7 set after adding 0x76.
+    const uint64_t letter = ((nib + BYTES_01 * 0x76u) & BYTES_80) >> 7;
+    return nib + BYTES_01 * (uchar)'0' + letter * ('a' - '0' - 10);
+}
+#endif
+
+MyStr* mystr_to_hex(MyArena* arena, const MyStr* s) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    MyStr* out = alloc(arena, (size_t)len * 2);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    char* d = out->bytes;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    for (; len - i >= 4; i += 4) {
+        const uint64_t w = hex8((uint32_t)mystr_read32(p + i));
+        memcpy(d + (size_t)i * 2, &w, 8);
+    }
+#endif
+    const char digits[] = "0123456789abcdef";
+    for (; i < len; ++i) {
+        d[(size_t)i * 2] = digits[p[i] >> 4];
+        d[(size_t)i * 2 + 1] = digits[p[i] & 15u];
+    }
+    return finish(arena, out, len * 2);
+}
+
+static MYMEM_COLD MyStr* bad_hex(void) {
+
+    (void)mymem_fail("cannot read hex: an odd length or a byte that is not "
+                     "a hex digit");
+    return NULL;
+}
+
+// One hex digit's value, or 16 if `c` is not one.
+static inline uint32_t hex_value(uchar c) {
+
+    if ((uint32_t)(c - '0') < 10u) {
+        return (uint32_t)(c - '0');
+    }
+    const uint32_t l = (uint32_t)(c | 0x20u) - 'a';
+    return l < 6u ? l + 10u : 16u;
+}
+
+MyStr* mystr_from_hex(MyArena* arena, const MyStr* s) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    if ((len & 1u) != 0) {
+        return bad_hex();
+    }
+    MyStr* out = alloc(arena, len / 2);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    uchar* d = (uchar*)out->bytes;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    // Eight digits a step: each byte checked as 0-9 or a-f/A-F (as
+    // space_bytes tests ranges), turned into its value, and the pairs packed.
+    for (; len - i >= 8; i += 8) {
+        const uint64_t x = mystr_read64(p + i);
+        const uint64_t l = x | BYTES_01 * 0x20u;
+        const uint64_t ge0 = x + BYTES_01 * (128u - '0');
+        const uint64_t gt9 = x + BYTES_01 * (128u - '9' - 1u);
+        const uint64_t gea = l + BYTES_01 * (128u - 'a');
+        const uint64_t gtf = l + BYTES_01 * (128u - 'f' - 1u);
+        const uint64_t digit = ge0 & ~gt9;
+        const uint64_t letter = gea & ~gtf;
+        if ((((digit | letter) & ~x) & BYTES_80) != BYTES_80) {
+            mymem_arena_discard_to(arena,
+                                   (uint32_t)((const uchar*)out - arena->data));
+            return bad_hex();
+        }
+        const uint64_t v = (x & BYTES_01 * 0x0Fu) +
+                           ((letter & BYTES_80) >> 7) * 9u;
+        uint64_t t = ((v << 4) | (v >> 8)) & 0x00FF00FF00FF00FFull;
+        t = (t | (t >> 8)) & 0x0000FFFF0000FFFFull;
+        t = (t | (t >> 16)) & 0xFFFFFFFFull;
+        const uint32_t four = (uint32_t)t;
+        memcpy(d + i / 2, &four, 4);
+    }
+#endif
+    for (; i < len; i += 2) {
+        const uint32_t hi = hex_value(p[i]);
+        const uint32_t lo = hex_value(p[i + 1]);
+        if ((hi | lo) > 15u) {
+            mymem_arena_discard_to(arena,
+                                   (uint32_t)((const uchar*)out - arena->data));
+            return bad_hex();
+        }
+        d[i / 2] = (uchar)((hi << 4) | lo);
+    }
+    return finish(arena, out, len / 2);
+}
+
+// --- JSON string escapes -----------------------------------------------------
+
+// The bytes a JSON string must escape: '"', '\\' and below 0x20.
+static inline uint32_t json_special(uchar c) {
+
+    return c < 0x20u || c == '"' || c == '\\';
+}
+
+#ifdef MYSTR_SWAR
+// The high bit of each of the eight bytes at `p` that JSON escapes.
+static inline uint64_t json_specials(const char* p) {
+
+    const uint64_t x = mystr_read64((const uchar*)p);
+    const uint64_t below20 = ~((x & BYTES_7F) + BYTES_01 * (128u - 0x20u)) & ~x;
+    return (below20 & BYTES_80) | zero_bytes(x ^ (BYTES_01 * (uchar)'"')) |
+           zero_bytes(x ^ (BYTES_01 * (uchar)'\\'));
+}
+#endif
+
+// The index of the first byte of `p` at or after `i` that JSON escapes, or
+// `len`.
+static inline uint32_t next_json_special(const char* p, uint32_t len,
+                                         uint32_t i) {
+
+#ifdef MYSTR_SWAR
+    for (; len - i >= 8; i += 8) {
+        const uint64_t m = json_specials(p + i);
+        if (m != 0) {
+            return i + (low_bit(m) >> 3);
+        }
+    }
+#endif
+    while (i < len && !json_special((uchar)p[i])) {
+        ++i;
+    }
+    return i;
+}
+
+// The escape of one special byte into `d` (room for 6); returns its length.
+static inline uint32_t json_escape_byte(char* d, uchar c) {
+
+    const char digits[] = "0123456789abcdef";
+    char e = 0;
+    switch (c) {
+    case '"':
+        e = '"';
+        break;
+    case '\\':
+        e = '\\';
+        break;
+    case '\b':
+        e = 'b';
+        break;
+    case '\f':
+        e = 'f';
+        break;
+    case '\n':
+        e = 'n';
+        break;
+    case '\r':
+        e = 'r';
+        break;
+    case '\t':
+        e = 't';
+        break;
+    default:
+        memcpy(d, "\\u00", 4);
+        d[4] = digits[c >> 4];
+        d[5] = digits[c & 15u];
+        return 6;
+    }
+    d[0] = '\\';
+    d[1] = e;
+    return 2;
+}
+
+// The text between the quotes of a JSON string: a copy when nothing needs
+// escaping (found eight bytes a step); else the exact length counted from
+// the first special byte on, then one pass that copies the runs between.
+MyStr* mystr_escape_json(MyArena* arena, const MyStr* s) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t first = next_json_special(p, len, 0);
+    if (first == len) {
+        return new_exact(arena, p, len);
+    }
+    uint64_t out_len = len;
+    for (uint32_t i = first; i < len; i = next_json_special(p, len, i + 1)) {
+        const uchar c = (uchar)p[i];
+        out_len += c == '"' || c == '\\' || c == '\b' || c == '\f' ||
+                           c == '\n' || c == '\r' || c == '\t'
+                       ? 1u
+                       : 5u;
+    }
+    if (out_len > MYSTR_MAX_LEN) {
+        return too_long((size_t)out_len);
+    }
+    MyStr* out = alloc(arena, (size_t)out_len);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    uint32_t pos = 0;
+    for (uint32_t i = first; i < len; i = next_json_special(p, len, i + 1)) {
+        copy_run(d, p + pos, i - pos);
+        d += i - pos;
+        d += json_escape_byte(d, (uchar)p[i]);
+        pos = i + 1;
+    }
+    copy_run(d, p + pos, len - pos);
+    return finish(arena, out, (uint32_t)out_len);
+}
+
+static MYMEM_COLD MyStr* bad_json(MyArena* arena, MyStr* out) {
+
+    mymem_arena_discard_to(arena, (uint32_t)((const uchar*)out - arena->data));
+    (void)mymem_fail("cannot unescape JSON: a bad escape sequence");
+    return NULL;
+}
+
+// Four hex digits at `p` as a number, or 0x10000 if they are not.
+static inline uint32_t hex4(const char* p) {
+
+    const uint32_t v = (hex_value((uchar)p[0]) << 12) |
+                       (hex_value((uchar)p[1]) << 8) |
+                       (hex_value((uchar)p[2]) << 4) | hex_value((uchar)p[3]);
+    const uint32_t bad = hex_value((uchar)p[0]) | hex_value((uchar)p[1]) |
+                         hex_value((uchar)p[2]) | hex_value((uchar)p[3]);
+    return bad > 15u ? 0x10000u : v;
+}
+
+// `cp` as UTF-8 into `d`; returns its length.
+static inline uint32_t utf8_encode(char* d, uint32_t cp) {
+
+    if (cp < 0x80) {
+        d[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        d[0] = (char)(0xC0 | (cp >> 6));
+        d[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        d[0] = (char)(0xE0 | (cp >> 12));
+        d[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        d[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    d[0] = (char)(0xF0 | (cp >> 18));
+    d[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    d[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    d[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+// The result is never longer than `s` (every escape is at least as long as
+// what it stands for), so it is made at that length and the room not used
+// given back. The runs between backslashes are found and copied whole.
+MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    uint32_t at = find_byte(p, len, 0, '\\');
+    if (at == MYSTR_NPOS) {
+        return new_exact(arena, p, len);
+    }
+    MyStr* out = alloc(arena, len);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    uint32_t pos = 0;
+    while (at != MYSTR_NPOS) {
+        copy_run(d, p + pos, at - pos);
+        d += at - pos;
+        if (len - at < 2) {
+            return bad_json(arena, out);
+        }
+        const char e = p[at + 1];
+        pos = at + 2;
+        switch (e) {
+        case '"':
+            *d++ = '"';
+            break;
+        case '\\':
+            *d++ = '\\';
+            break;
+        case '/':
+            *d++ = '/';
+            break;
+        case 'b':
+            *d++ = '\b';
+            break;
+        case 'f':
+            *d++ = '\f';
+            break;
+        case 'n':
+            *d++ = '\n';
+            break;
+        case 'r':
+            *d++ = '\r';
+            break;
+        case 't':
+            *d++ = '\t';
+            break;
+        case 'u': {
+            if (len - at < 6) {
+                return bad_json(arena, out);
+            }
+            uint32_t cp = hex4(p + at + 2);
+            pos = at + 6;
+            if (cp > 0xFFFF || (cp >= 0xDC00 && cp <= 0xDFFF)) {
+                return bad_json(arena, out); // not hex, or a lone low half
+            }
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                // A high surrogate: its low half must follow as \uDC00-DFFF.
+                if (len - pos < 6 || p[pos] != '\\' || p[pos + 1] != 'u') {
+                    return bad_json(arena, out);
+                }
+                const uint32_t low = hex4(p + pos + 2);
+                if (low < 0xDC00 || low > 0xDFFF) {
+                    return bad_json(arena, out);
+                }
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                pos += 6;
+            }
+            d += utf8_encode(d, cp);
+            break;
+        }
+        default:
+            return bad_json(arena, out);
+        }
+        at = find_byte(p, len, pos, '\\');
+    }
+    copy_run(d, p + pos, len - pos);
+    d += len - pos;
+    return finish_shorter(arena, out, (uint32_t)(d - out->bytes));
+}
+
+// --- Padding and repeating ---------------------------------------------------
+
+static MyStr* pad(MyArena* arena, const MyStr* s, uint32_t width, char fill,
+                  int left) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    if (len >= width) {
+        return new_exact(arena, p, len);
+    }
+    MyStr* out = alloc(arena, width);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uint32_t gap = width - len;
+    char* d = out->bytes;
+    memset(left ? d : d + len, (uchar)fill, gap);
+    copy_run(left ? d + gap : d, p, len);
+    return finish(arena, out, width);
+}
+
+MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, uint32_t width,
+                      char fill) {
+
+    return pad(arena, s, width, fill, 1);
+}
+
+MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
+                       char fill) {
+
+    return pad(arena, s, width, fill, 0);
+}
+
+// One copy of `s`, then the bytes made so far copied after themselves, so
+// the copies double: log2(times) memcpy calls, not `times`.
+MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint64_t total = (uint64_t)len * times;
+    if (total > MYSTR_MAX_LEN) {
+        return too_long((size_t)total);
+    }
+    MyStr* out = alloc(arena, (size_t)total);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    if (total != 0) {
+        if (len == 1) {
+            memset(d, (uchar)p[0], (size_t)total);
+        } else {
+            copy_run(d, p, len);
+            uint64_t done = len;
+            while (done < total) {
+                const uint64_t n = done < total - done ? done : total - done;
+                memcpy(d + done, d, (size_t)n);
+                done += n;
+            }
+        }
+    }
+    return finish(arena, out, (uint32_t)total);
+}
+
+// --- Natural order -----------------------------------------------------------
+
+static inline uint32_t is_digit(uchar c) { return (uint32_t)(c - '0') < 10u; }
+
+// Natural order from `i` in `a` and `j` in `b`: runs of digits compare as
+// numbers (fewer significant digits first, then digit by digit), the rest
+// byte by byte. Equal numbers with more leading zeros sort after, but only
+// if nothing else differs.
+static int natural_from(const uchar* a, uint32_t an, const uchar* b,
+                        uint32_t bn, uint32_t i, uint32_t j) {
+
+    int zeros = 0; // the first difference in leading zeros, as a tie-break
+    while (i < an && j < bn) {
+        if (is_digit(a[i]) && is_digit(b[j])) {
+            uint32_t ia = i;
+            uint32_t jb = j;
+            while (ia < an && a[ia] == '0') {
+                ++ia;
+            }
+            while (jb < bn && b[jb] == '0') {
+                ++jb;
+            }
+            uint32_t ea = ia;
+            uint32_t eb = jb;
+            while (ea < an && is_digit(a[ea])) {
+                ++ea;
+            }
+            while (eb < bn && is_digit(b[eb])) {
+                ++eb;
+            }
+            if (ea - ia != eb - jb) {
+                return ea - ia < eb - jb ? -1 : 1;
+            }
+            const int c = memcmp(a + ia, b + jb, ea - ia);
+            if (c != 0) {
+                return c < 0 ? -1 : 1;
+            }
+            if (zeros == 0 && ia - i != jb - j) {
+                zeros = ia - i < jb - j ? -1 : 1;
+            }
+            i = ea;
+            j = eb;
+            continue;
+        }
+        if (a[i] != b[j]) {
+            return a[i] < b[j] ? -1 : 1;
+        }
+        ++i;
+        ++j;
+    }
+    if (i < an || j < bn) {
+        return i < an ? 1 : -1; // a prefix sorts first
+    }
+    return zeros;
+}
+
+// The common prefix is skipped eight bytes a step, back to the start of
+// the digit run it ends in (a number is compared whole); only from there is
+// the text read run by run.
+int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
+
+    const uchar* ap = a != NULL ? (const uchar*)a->bytes : (const uchar*)"";
+    const uchar* bp = b != NULL ? (const uchar*)b->bytes : (const uchar*)"";
+    const uint32_t an = a != NULL ? a->len : 0;
+    const uint32_t bn = b != NULL ? b->len : 0;
+    const uint32_t n = an < bn ? an : bn;
+    uint32_t k = 0;
+#ifdef MYSTR_SWAR
+    for (; n - k >= 8; k += 8) {
+        const uint64_t x = mystr_read64(ap + k) ^ mystr_read64(bp + k);
+        if (x != 0) {
+            k += low_bit(x) >> 3;
+            break;
+        }
+    }
+#endif
+    while (k < n && ap[k] == bp[k]) {
+        ++k;
+    }
+    while (k > 0 && is_digit(ap[k - 1])) {
+        --k;
+    }
+    return natural_from(ap, an, bp, bn, k, k);
+}
+
+// --- Glob --------------------------------------------------------------------
+
+// 1 if the `n` bytes of pattern at `q` match the bytes at `p`, '?' matching
+// any byte.
+static inline uint32_t segment_matches(const uchar* p, const uchar* q,
+                                       uint32_t n) {
+
+    for (uint32_t k = 0; k < n; ++k) {
+        if (q[k] != '?' && q[k] != p[k]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// The pattern is cut at each '*' into segments. The first must match at
+// the start and the last at the end; each one between is taken at its
+// leftmost place after the one before, which is always right for '*'
+// alone (a later place leaves less room for the rest, never more). A
+// segment with no '?' is found with the string search.
+uint32_t mystr_glob(const MyStr* s, const char* pattern) {
+
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uchar* q = (const uchar*)pattern;
+    const size_t qn = strlen(pattern);
+    const uchar* star = (const uchar*)memchr(q, '*', qn);
+    if (star == NULL) {
+        return qn == len && segment_matches(p, q, len);
+    }
+    // The first segment, at the start.
+    uint32_t head = (uint32_t)(star - q);
+    if (head > len || !segment_matches(p, q, head)) {
+        return 0;
+    }
+    // The last segment, at the end.
+    const uchar* last_star = q + qn - 1;
+    while (*last_star != '*') {
+        --last_star;
+    }
+    const uint32_t tail = (uint32_t)(q + qn - 1 - last_star);
+    if (head + tail > len ||
+        !segment_matches(p + len - tail, last_star + 1, tail)) {
+        return 0;
+    }
+    // Every segment between, leftmost first, within [head, len - tail).
+    uint32_t at = head;
+    const uint32_t end = len - tail;
+    const uchar* seg = star + 1;
+    while (seg < last_star) {
+        const uchar* next = (const uchar*)memchr(
+            seg, '*', (size_t)(last_star - seg) + 1);
+        const uint32_t sn = (uint32_t)(next - seg);
+        if (sn != 0) {
+            if (sn > end - at) {
+                return 0;
+            }
+            if (memchr(seg, '?', sn) == NULL) {
+                const uint32_t f = find_in(
+                    (const char*)p, end, at, (const char*)seg, sn);
+                if (f == MYSTR_NPOS) {
+                    return 0;
+                }
+                at = f + sn;
+            } else {
+                uint32_t k = at;
+                while (k + sn <= end && !segment_matches(p + k, seg, sn)) {
+                    ++k;
+                }
+                if (k + sn > end) {
+                    return 0;
+                }
+                at = k + sn;
+            }
+        }
+        seg = next + 1;
+    }
+    return 1;
+}

@@ -34,6 +34,10 @@
 // A MyStr is a MyStrHead (mystr.h, the part a program may read) and then
 // the private fields: `head` and `len` are one and the same uint32_t, so
 // the library writes s->len and a program reads MYSTR_HEAD(s)->len.
+// Reading either name is defined in C (C11 6.5.2.3: a union member read
+// as another reinterprets the bytes, and here both are the same uint32_t).
+// C++ forbids reading a union member that was not the last written, so
+// this header is C only; C++ sees MyStr as incomplete and uses MYSTR_HEAD.
 struct MyStr {
     union {
         MyStrHead head; // the public base: mystr_len reads it in place
