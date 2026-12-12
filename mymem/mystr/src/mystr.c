@@ -789,8 +789,7 @@ int mystr_cmp_qsort(const void* a, const void* b) {
     return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
 }
 
-// --- mystr_sort and mystr_sort_by
-// ---------------------------------------------
+// --- mystr_sort and mystr_sort_by -----------------------------------------
 //
 // qsort reaches the compare through a function pointer on every step, which
 // no compiler sees through; on MSVC that cost 1.15-1.21x against std::sort.
@@ -2441,7 +2440,7 @@ static uint32_t count_byte(const char* p, uint32_t len, char c) {
 uint32_t mystr_count(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
-    if (n == 0) {
+    if (n == 0 || s == NULL) {
         return 0;
     }
     if (n == 1) {
@@ -2572,6 +2571,13 @@ uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
     if (n == 0) {
         return empty_separator();
     }
+    if (s == NULL) { // the empty string: one empty piece
+        *start = 0;
+        *len = 0;
+        const uint32_t first = *pos == 0 ? 1u : 0u;
+        *pos = 1;
+        return first;
+    }
     // *pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN
     // keeps that from wrapping).
     if (*pos > s->len) {
@@ -2666,6 +2672,14 @@ MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
         return NULL;
     }
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
+    if (s == NULL) { // the empty string: one empty piece
+        MyStrView* one = (MyStrView*)push(arena, sizeof(MyStrView), align);
+        if (one != NULL) {
+            *one = view("", 0);
+            *count = 1;
+        }
+        return one;
+    }
     const uint64_t most = (uint64_t)(s->len / n) + 1;
     MyStrView* views = NULL;
     uint32_t pieces = 0;
@@ -3200,4 +3214,540 @@ uint32_t mystr_slice_to_u64(const MySlice* s, uint64_t* out) {
 uint32_t mystr_slice_to_double(const MySlice* s, double* out) {
 
     return to_double((const char*)s->data, s->len, out);
+}
+
+// --- Replacing ---------------------------------------------------------------
+
+// `n` bytes from `src` to `dst`: inline moves up to 64 bytes, memcpy past.
+static inline void copy_run(char* dst, const char* src, size_t n) {
+
+    if (n <= 64) {
+        mystr_copy_small(dst, src, n);
+    } else {
+        memcpy(dst, src, n);
+    }
+}
+
+// `s`, just pushed by alloc and still the arena's top, made `n` bytes long
+// (n no more than it was made for), with the room past them given back.
+static MyStr* finish_shorter(MyArena* arena, MyStr* s, uint32_t n) {
+
+    (void)finish(arena, s, n);
+    const uint32_t end = (uint32_t)((const uchar*)s - arena->data) +
+                         (((uint32_t)sizeof(MyStr) + n + 4u) & ~(uint32_t)3);
+    if (end < arena->used_bytes) {
+        mymem_arena_discard_to(arena, end);
+    }
+    return s;
+}
+
+static inline uint32_t find_in(const char* bytes, uint32_t len, uint32_t from,
+                               const char* needle, size_t n) {
+
+    return n == 1 ? find_byte(bytes, len, from, needle[0])
+                  : find_bytes(bytes, len, from, needle, n);
+}
+
+// One pass when the result is no longer than `s` (`to` no longer than
+// `from`): the string is made at its largest and the room it did not need
+// given back. A longer `to` counts the occurrences first, to push exactly.
+static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
+                         const char* to, uint32_t most) {
+
+    const char* src = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const size_t fn = strlen(from);
+    const size_t tn = strlen(to);
+    uint32_t at = fn == 0 || fn > len ? MYSTR_NPOS
+                                      : find_in(src, len, 0, from, fn);
+    if (at == MYSTR_NPOS) {
+        return new_exact(arena, src, len); // nothing to replace: a copy
+    }
+    uint64_t out_len = len;
+    if (tn > fn) {
+        uint64_t k = 0;
+        for (uint32_t p = at; p != MYSTR_NPOS && k < most;
+             p = find_in(src, len, p + (uint32_t)fn, from, fn)) {
+            ++k;
+        }
+        out_len = len + k * (uint64_t)(tn - fn);
+        if (out_len > MYSTR_MAX_LEN) {
+            return too_long((size_t)out_len);
+        }
+    }
+    MyStr* out = alloc(arena, (size_t)out_len);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    uint32_t pos = 0;
+    uint32_t done = 0;
+    while (at != MYSTR_NPOS) {
+        copy_run(d, src + pos, at - pos);
+        d += at - pos;
+        copy_run(d, to, tn);
+        d += tn;
+        pos = at + (uint32_t)fn;
+        at = ++done < most ? find_in(src, len, pos, from, fn) : MYSTR_NPOS;
+    }
+    copy_run(d, src + pos, len - pos);
+    d += len - pos;
+    const uint32_t n = (uint32_t)(d - out->bytes);
+    return tn <= fn ? finish_shorter(arena, out, n) : finish(arena, out, n);
+}
+
+MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
+                         const char* to) {
+
+    return replace_in(arena, s, from, to, 0xFFFFFFFFu);
+}
+
+MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
+                           const char* to) {
+
+    return replace_in(arena, s, from, to, 1);
+}
+
+// A plain select per byte, which compilers vectorise: 16 or 32 bytes a step.
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    MyStr* out = alloc(arena, len);
+    if (out == NULL) {
+        return NULL;
+    }
+    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    uchar* d = (uchar*)out->bytes;
+    const uchar f = (uchar)from;
+    const uchar t = (uchar)to;
+    for (uint32_t i = 0; i < len; ++i) {
+        d[i] = p[i] == f ? t : p[i];
+    }
+    return finish(arena, out, len);
+}
+
+// --- Cutting at one separator ------------------------------------------------
+
+static uint32_t cut_at(const char* b, uint32_t len, uint32_t at, size_t n,
+                       MyStrView* before, MyStrView* after) {
+
+    if (at == MYSTR_NPOS) {
+        *before = view(b, len);
+        *after = view(b + len, 0);
+        return 0;
+    }
+    *before = view(b, at);
+    *after = view(b + at + n, len - at - (uint32_t)n);
+    return 1;
+}
+
+uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
+                   MyStrView* after) {
+
+    const char* b = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const size_t n = strlen(sep);
+    const uint32_t at = n == 0 ? 0 : find_in(b, len, 0, sep, n);
+    return cut_at(b, len, at, n, before, after);
+}
+
+uint32_t mystr_rcut(const MyStr* s, const char* sep, MyStrView* before,
+                    MyStrView* after) {
+
+    const char* b = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const size_t n = strlen(sep);
+    uint32_t at = MYSTR_NPOS;
+    if (n == 0) {
+        at = len;
+    } else if (n == 1) {
+        at = rfind_byte(b, len, sep[0]);
+    } else if (s != NULL) {
+        at = mystr_rfind(s, sep);
+    }
+    return cut_at(b, len, at, n, before, after);
+}
+
+// --- Fields and lines --------------------------------------------------------
+
+#ifdef MYSTR_SWAR
+#define BYTES_80 0x8080808080808080ull
+// The high bit of each byte of `x` that is ASCII white space: ' ', or \t \n
+// \v \f \r (9 to 13). For a byte below 128, x + (128 - k) has its high bit
+// clear exactly when x < k, and no byte carries into the next.
+static inline uint64_t space_bytes(uint64_t x) {
+
+    const uint64_t x7 = x & BYTES_7F;
+    const uint64_t below14 = ~(x7 + BYTES_01 * (128u - 14u));
+    const uint64_t below9 = ~(x7 + BYTES_01 * (128u - 9u));
+    const uint64_t control = below14 & ~below9 & ~x;
+    return (control | zero_bytes(x ^ (BYTES_01 * (uchar)' '))) & BYTES_80;
+}
+#endif
+
+// The fields of `p` (runs of bytes that are not white space) into `views`,
+// or only counted when `views` is NULL; returns how many. Eight bytes a
+// step: a field starts at a byte that is not space after one that is, and
+// ends at a space after one that is not, so two masks give every start and
+// end in the word at once.
+static uint32_t fields_into(MyStrView* views, const char* p, uint32_t len) {
+
+    uint32_t k = 0;
+    uint32_t i = 0;
+    uint32_t start = 0;
+    int in_field = 0;
+#ifdef MYSTR_SWAR
+    for (; len - i >= 8; i += 8) {
+        const uint64_t sp = space_bytes(mystr_read64((const uchar*)p + i));
+        const uint64_t word = ~sp & BYTES_80;
+        // The byte before each, as space or word: the last of the previous
+        // word for the first byte.
+        const uint64_t prev_sp = (sp << 8) | (in_field ? 0u : 0x80u);
+        const uint64_t prev_word = (word << 8) | (in_field ? 0x80u : 0u);
+        uint64_t edges = (word & prev_sp) | (sp & prev_word);
+        while (edges != 0) {
+            const uint32_t at = i + (low_bit(edges) >> 3);
+            if (!in_field) {
+                start = at;
+            } else {
+                if (views != NULL) {
+                    views[k].data = (const uchar*)p + start;
+                    views[k].len = at - start;
+                }
+                ++k;
+            }
+            in_field = !in_field;
+            edges &= edges - 1;
+        }
+    }
+#endif
+    for (; i < len; ++i) {
+        const int space = is_space_ascii((uchar)p[i]);
+        if (!in_field && !space) {
+            start = i;
+            in_field = 1;
+        } else if (in_field && space) {
+            if (views != NULL) {
+                views[k].data = (const uchar*)p + start;
+                views[k].len = i - start;
+            }
+            ++k;
+            in_field = 0;
+        }
+    }
+    if (in_field) {
+        if (views != NULL) {
+            views[k].data = (const uchar*)p + start;
+            views[k].len = len - start;
+        }
+        ++k;
+    }
+    return k;
+}
+
+MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
+    const uint64_t most = (uint64_t)len / 2 + 1; // fields need a space between
+    MyStrView* views = NULL;
+    uint32_t k = 0;
+    if (most * sizeof(MyStrView) + align <
+        (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
+        // As mystr_split: at the largest, then the room not used given back.
+        int fast = 0;
+        views = (MyStrView*)mymem_arena_push_fast(
+            arena, (size_t)most * sizeof(MyStrView), align, &fast);
+        k = fields_into(views, p, len);
+        mymem_arena_discard_to(
+            arena, (uint32_t)((const uchar*)(views + k) - arena->data));
+    } else {
+        k = fields_into(NULL, p, len);
+        views = (MyStrView*)mymem_arena_push(
+            arena, sizeof(MyStrView), k != 0 ? k : 1, align);
+        if (views == NULL) {
+            return NULL;
+        }
+        (void)fields_into(views, p, len);
+    }
+    *count = k;
+    return views;
+}
+
+MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
+
+    const uint32_t len = s != NULL ? s->len : 0;
+    uint32_t n = 0;
+    MyStrView* lines = mystr_split(arena, s, "\n", &n);
+    if (lines == NULL) {
+        return NULL;
+    }
+    // The empty text has no lines, and a text ending in a newline has no
+    // line after it: split gave one empty piece there.
+    if (len == 0) {
+        n = 0;
+    } else if (s->bytes[len - 1] == '\n') {
+        --n;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (lines[i].len != 0 && lines[i].data[lines[i].len - 1] == '\r') {
+            --lines[i].len;
+        }
+    }
+    *count = n;
+    return lines;
+}
+
+// --- Prefixes, suffixes and byte sets ----------------------------------------
+
+MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
+
+    const char* b = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const size_t n = strlen(prefix);
+    if (n <= len && memcmp(b, prefix, n) == 0) {
+        return view(b + n, len - (uint32_t)n);
+    }
+    return view(b, len);
+}
+
+MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix) {
+
+    const char* b = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const size_t n = strlen(suffix);
+    if (n <= len && memcmp(b + len - n, suffix, n) == 0) {
+        return view(b, len - (uint32_t)n);
+    }
+    return view(b, len);
+}
+
+// A set of bytes as 256 bits: 32 bytes to clear, one shift and mask to test.
+typedef struct MyStrByteSet {
+    uint32_t bits[8];
+} MyStrByteSet;
+
+static inline void byte_set(MyStrByteSet* set, const char* chars) {
+
+    memset(set, 0, sizeof *set);
+    for (const uchar* c = (const uchar*)chars; *c != '\0'; ++c) {
+        set->bits[*c >> 5] |= 1u << (*c & 31u);
+    }
+}
+
+static inline uint32_t in_byte_set(const MyStrByteSet* set, uchar c) {
+
+    return (set->bits[c >> 5] >> (c & 31u)) & 1u;
+}
+
+MyStrView mystr_trim_chars(const MyStr* s, const char* set) {
+
+    const uchar* b = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    uint32_t end = s != NULL ? s->len : 0;
+    MyStrByteSet in;
+    byte_set(&in, set);
+    uint32_t start = 0;
+    while (start < end && in_byte_set(&in, b[start])) {
+        ++start;
+    }
+    while (end > start && in_byte_set(&in, b[end - 1])) {
+        --end;
+    }
+    return view((const char*)b + start, end - start);
+}
+
+uint32_t mystr_find_not_any(const MyStr* s, const char* set) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    if (set[0] != '\0' && set[1] == '\0') {
+        // One byte: the first word with a byte that is not it.
+        const uint64_t c8 = BYTES_01 * (uchar)set[0];
+        for (; len - i >= 8; i += 8) {
+            const uint64_t other = ~byte_matches(p + i, c8) & BYTES_80;
+            if (other != 0) {
+                return i + (low_bit(other) >> 3);
+            }
+        }
+    }
+#endif
+    MyStrByteSet in;
+    byte_set(&in, set);
+    for (; i < len; ++i) {
+        if (!in_byte_set(&in, (uchar)p[i])) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+uint32_t mystr_rfind_any(const MyStr* s, const char* set) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    if (set[0] == '\0') {
+        return MYSTR_NPOS;
+    }
+    if (set[1] == '\0') {
+        return rfind_byte(p, len, set[0]);
+    }
+    MyStrByteSet in;
+    byte_set(&in, set);
+    for (uint32_t i = len; i-- > 0;) {
+        if (in_byte_set(&in, (uchar)p[i])) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+uint32_t mystr_rfind_not_any(const MyStr* s, const char* set) {
+
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    MyStrByteSet in;
+    byte_set(&in, set);
+    for (uint32_t i = len; i-- > 0;) {
+        if (!in_byte_set(&in, (uchar)p[i])) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+// --- Without case ------------------------------------------------------------
+
+#ifdef MYSTR_SWAR
+// Eight bytes with ASCII A-Z made a-z: the bytes from 'A' to 'Z' (below 128)
+// found as in space_bytes, and 0x20 added to each by its high bit >> 2.
+static inline uint64_t fold_word(uint64_t x) {
+
+    const uint64_t x7 = x & BYTES_7F;
+    const uint64_t from_a = x7 + BYTES_01 * (128u - 'A');
+    const uint64_t past_z = x7 + BYTES_01 * (128u - 'Z' - 1u);
+    const uint64_t upper = from_a & ~past_z & ~x & BYTES_80;
+    return x | (upper >> 2);
+}
+#endif
+
+// 1 if the `n` bytes at `a` and `b` are equal with ASCII case folded.
+static uint32_t equal_nocase(const char* a, const char* b, size_t n) {
+
+    size_t i = 0;
+#ifdef MYSTR_SWAR
+    for (; n - i >= 8; i += 8) {
+        if (fold_word(mystr_read64((const uchar*)a + i)) !=
+            fold_word(mystr_read64((const uchar*)b + i))) {
+            return 0;
+        }
+    }
+    if (i < n && n >= 8) {
+        // The last 1 to 7 bytes: the word ending at n, overlapping bytes
+        // already found equal.
+        return fold_word(mystr_read64((const uchar*)a + n - 8)) ==
+               fold_word(mystr_read64((const uchar*)b + n - 8));
+    }
+#endif
+    for (; i < n; ++i) {
+        if (fold_ascii((uchar)a[i]) != fold_ascii((uchar)b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+uint32_t mystr_starts_with_nocase(const MyStr* s, const char* prefix) {
+
+    const size_t n = strlen(prefix);
+    const uint32_t len = s != NULL ? s->len : 0;
+    return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n));
+}
+
+uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
+
+    const size_t n = strlen(suffix);
+    const uint32_t len = s != NULL ? s->len : 0;
+    return n <= len && (n == 0 || equal_nocase(s->bytes + len - n, suffix, n));
+}
+
+// Candidates are the bytes equal to the needle's first byte in either case,
+// eight at a time; each is checked with equal_nocase.
+uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
+
+    const size_t n = strlen(needle);
+    const uint32_t len = s != NULL ? s->len : 0;
+    if (n == 0) {
+        return 0;
+    }
+    if (n > len) {
+        return MYSTR_NPOS;
+    }
+    const char* p = s->bytes;
+    const uchar lo = fold_ascii((uchar)needle[0]);
+    const uchar up = (uchar)(lo - 'a') < 26u ? (uchar)(lo - ('a' - 'A')) : lo;
+    const uint32_t last = len - (uint32_t)n; // the last start
+    uint32_t i = 0;
+#ifdef MYSTR_SWAR
+    const uint64_t lo8 = BYTES_01 * lo;
+    const uint64_t up8 = BYTES_01 * up;
+    for (; i + 7 <= last; i += 8) { // all eight starts are starts
+        uint64_t m = byte_matches(p + i, lo8) | byte_matches(p + i, up8);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            if (equal_nocase(p + at + 1, needle + 1, n - 1)) {
+                return at;
+            }
+            m &= m - 1;
+        }
+    }
+#endif
+    for (; i <= last; ++i) {
+        const uchar c = (uchar)p[i];
+        if ((c == lo || c == up) &&
+            equal_nocase(p + i + 1, needle + 1, n - 1)) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+}
+
+// --- Splitting into strings --------------------------------------------------
+
+MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
+                         uint32_t* count, uint32_t flags) {
+
+    const size_t n = strlen(sep);
+    if (n == 0) {
+        (void)empty_separator();
+        return NULL;
+    }
+    const char* p = s != NULL ? s->bytes : "";
+    const uint32_t len = s != NULL ? s->len : 0;
+    const uint32_t pieces = (n == 1 ? count_byte(p, len, sep[0])
+                                    : (s != NULL ? mystr_count(s, sep) : 0)) +
+                            1;
+    MyStr** out = (MyStr**)mymem_arena_push(
+        arena, sizeof(MyStr*), pieces, (uint32_t)MYMEM_ALIGNOF(MyStr*));
+    if (out == NULL) {
+        return NULL;
+    }
+    uint32_t pos = 0;
+    for (uint32_t k = 0; k < pieces; ++k) {
+        uint32_t at = k + 1 < pieces ? find_in(p, len, pos, sep, n) : len;
+        if (at == MYSTR_NPOS) {
+            at = len;
+        }
+        out[k] = (flags & MYSTR_SPLIT_INTERN) != 0
+                     ? intern_in(arena, p + pos, at - pos)
+                     : new_exact(arena, p + pos, at - pos);
+        if (out[k] == NULL) {
+            return NULL;
+        }
+        pos = at + (uint32_t)n;
+    }
+    *count = pieces;
+    return out;
 }
