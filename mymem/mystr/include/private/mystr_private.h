@@ -167,6 +167,13 @@ static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
 #endif
 }
 
+// Sixteen bytes held in registers while they are copied (two words: the
+// compiler makes it one vector register where it has them).
+typedef struct MyStrChunk16 {
+    uint64_t lo;
+    uint64_t hi;
+} MyStrChunk16;
+
 MYSTR_HOT_HELPER void mystr_copy_small(void* dst, const void* src, size_t n) {
 
 #ifndef MYSTR_WORD_PATHS
@@ -193,18 +200,31 @@ MYSTR_HOT_HELPER void mystr_copy_small(void* dst, const void* src, size_t n) {
     } else if (n > 16 && n <= 64) {
         // 17 to 64 bytes: 16-byte chunks from the front and the back, which
         // overlap in the middle, so every byte is copied with no loop and
-        // no call. 64 bytes is a typical identifier or path segment.
-        uint64_t w[8];
-        memcpy(w, s, 16);
-        memcpy(w + 2, s + n - 16, 16);
+        // no call. 64 bytes is a typical identifier or path segment. Each
+        // path loads all its chunks, then stores them, with no chunk live
+        // across a branch: held across one (or in an array) they were kept
+        // on the stack, a store and a load more per chunk.
         if (n > 32) {
-            memcpy(w + 4, s + 16, 16);
-            memcpy(w + 6, s + n - 32, 16);
-            memcpy(d + 16, w + 4, 16);
-            memcpy(d + n - 32, w + 6, 16);
+            MyStrChunk16 c0;
+            MyStrChunk16 c1;
+            MyStrChunk16 c2;
+            MyStrChunk16 c3;
+            memcpy(&c0, s, 16);
+            memcpy(&c1, s + 16, 16);
+            memcpy(&c2, s + n - 32, 16);
+            memcpy(&c3, s + n - 16, 16);
+            memcpy(d, &c0, 16);
+            memcpy(d + 16, &c1, 16);
+            memcpy(d + n - 32, &c2, 16);
+            memcpy(d + n - 16, &c3, 16);
+        } else {
+            MyStrChunk16 c0;
+            MyStrChunk16 c1;
+            memcpy(&c0, s, 16);
+            memcpy(&c1, s + n - 16, 16);
+            memcpy(d, &c0, 16);
+            memcpy(d + n - 16, &c1, 16);
         }
-        memcpy(d, w, 16);
-        memcpy(d + n - 16, w + 2, 16);
     } else if (n > 64) {
         memcpy(d, s, n);
     } else if (n != 0) {
