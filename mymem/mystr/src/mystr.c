@@ -1750,15 +1750,6 @@ static inline uchar fold_ascii(uchar c) {
     return (uchar)(c - 'A') < 26u ? (uchar)(c + ('a' - 'A')) : c;
 }
 
-MYSTR_HOT uint32_t mystr_eq_cstr(const MyStr* s, const char* t) {
-
-    if (s == NULL) {
-        return t[0] == '\0'; // NULL is the empty string
-    }
-    const size_t n = strlen(t);
-    return n == s->len && mystr_bytes_equal(s->bytes, t, n);
-}
-
 MYSTR_HOT int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
 
     if (a == b) {
@@ -1866,6 +1857,47 @@ static inline uint64_t byte_matches(const char* p, uint64_t c8) {
     return zero_bytes(mystr_read64((const uchar*)p) ^ c8);
 }
 #endif
+
+// One pass instead of strlen and then a compare: each word of `t` is tested
+// for a NUL and against the string's word together, so strings that differ
+// early (most unequal ones) stop there, without reading the rest of `t`. A
+// word of `t` is read only when it cannot cross into the next page, which a
+// NUL earlier in it does not own; at a page edge, and under ASan (which
+// rightly reports reading past a C string's NUL), strlen as before.
+MYSTR_HOT uint32_t mystr_eq_cstr(const MyStr* s, const char* t) {
+
+    if (s == NULL) {
+        return t[0] == '\0'; // NULL is the empty string
+    }
+#if defined(MYSTR_SWAR) && !defined(MYMEM_ASAN)
+    const uint32_t len = s->len;
+    if (len >= 7) {
+        const uchar* a = (const uchar*)s->bytes;
+        const uchar* b = (const uchar*)t;
+        for (uint32_t i = 0; ((uintptr_t)(b + i) & 4095u) <= 4088u; i += 8) {
+            const uint64_t tw = mystr_read64(b + i);
+            if (len - i < 8) {
+                // The last 0-7 bytes and the NUL: the string's are the word
+                // ending at its NUL, shifted down to start at i.
+                const unsigned r = len - i;
+                const uint64_t sw = mystr_read64(a + len - 7) >>
+                                    (8u * (7u - r));
+                const uint64_t keep = r == 7
+                                          ? ~(uint64_t)0
+                                          : ((uint64_t)1 << (8u * (r + 1u))) -
+                                                1u;
+                return (((tw ^ sw) & keep) | (zero_bytes(tw) & (keep >> 8))) ==
+                       0;
+            }
+            if (((tw ^ mystr_read64(a + i)) | zero_bytes(tw)) != 0) {
+                return 0; // a byte differs, or t ends before the string does
+            }
+        }
+    }
+#endif
+    const size_t n = strlen(t);
+    return n == s->len && mystr_bytes_equal(s->bytes, t, n);
+}
 
 // Sixteen bytes at a time where every CPU of the kind has the instructions
 // (NEON on 64-bit ARM, SSE2 on x86-64): the work libc's memchr does, inline,

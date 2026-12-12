@@ -11,6 +11,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #define STR_FILE "mystr_test_arena.bin"
 
@@ -625,6 +629,50 @@ static void walk_matches_made(void) {
  * against the naive search, count and split. Needles run to 12 bytes, past
  * the 8-byte word, so a long needle's middle compare is reached on short
  * and long haystacks alike. */
+/* eq_cstr reads the C string a word at a time only where the word cannot
+ * reach into the next page: a C string ending on the last byte before a
+ * page nobody may read must still compare, with no fault. */
+static void eq_cstr_at_page_edges(void) {
+
+#ifndef _WIN32
+    const long page = sysconf(_SC_PAGESIZE);
+    assert(page > 0);
+    uchar* two = (uchar*)mmap(NULL,
+                              (size_t)page * 2,
+                              PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANON,
+                              -1,
+                              0);
+    assert(two != MAP_FAILED);
+    assert(mprotect(two + page, (size_t)page, PROT_NONE) == 0);
+    MyArena* a = mymem_arena_create(1u << 16);
+    assert(a != NULL);
+    for (size_t n = 0; n <= 40; ++n) {
+        /* t is n bytes and its NUL, the NUL the last readable byte. */
+        char* text = (char*)two + page - (long)n - 1;
+        for (size_t i = 0; i < n; ++i) {
+            text[i] = (char)('a' + i % 26);
+        }
+        text[n] = '\0';
+        mymem_arena_clear(a);
+        MyStr* same = mystr_new_n(a, text, n);
+        assert(mystr_eq_cstr(same, text) == 1);
+        char longer[48];
+        memcpy(longer, text, n);
+        longer[n] = 'q';
+        longer[n + 1] = '\0';
+        MyStr* more = mystr_new(a, longer);
+        assert(mystr_eq_cstr(more, text) == 0);
+        if (n != 0) {
+            MyStr* fewer = mystr_new_n(a, text, n - 1);
+            assert(mystr_eq_cstr(fewer, text) == 0);
+        }
+    }
+    mymem_arena_destroy(a);
+    assert(munmap(two, (size_t)page * 2) == 0);
+#endif
+}
+
 static void search_matches_naive(void) {
 
     MyArena* a = mymem_arena_create(1 << 20);
@@ -678,6 +726,19 @@ static void search_matches_naive(void) {
             }
         }
         assert(mystr_find_any(s, set) == any);
+
+        /* eq_cstr against strlen + memcmp: the needle, the string itself,
+         * and the string with its last byte changed. */
+        assert(mystr_eq_cstr(s, nd) == (nn == hn && memcmp(h, nd, nn) == 0));
+        assert(mystr_eq_cstr(s, h) == 1);
+        if (hn != 0) {
+            char g[40];
+            memcpy(g, h, hn + 1);
+            g[hn - 1] = 'z';
+            assert(mystr_eq_cstr(s, g) == 0);
+            g[hn - 1] = '\0'; /* one byte shorter */
+            assert(mystr_eq_cstr(s, g) == 0);
+        }
         assert(mystr_starts_with(s, nd) ==
                (nn <= hn && memcmp(h, nd, nn) == 0));
         assert(mystr_ends_with(s, nd) ==
@@ -1073,6 +1134,7 @@ int mystr_test_main(void) {
 
     walk_matches_made();
     search_matches_naive();
+    eq_cstr_at_page_edges();
     stack_builder_in_place();
     stack_builder_shares_arena();
     doubles_match_strtod();
