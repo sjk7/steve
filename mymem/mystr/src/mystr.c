@@ -199,6 +199,7 @@ typedef struct MyStrHotFunctions {
     uint32_t (*find_from)(const MyStr*, uint32_t, const char*);
     uint32_t (*contains)(const MyStr*, const char*);
     uint32_t (*rfind)(const MyStr*, const char*);
+    uint32_t (*find_char)(const MyStr*, char);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
     MyStr* (*to_lower)(MyArena*, const MyStr*);
 } MyStrHotFunctions;
@@ -1712,6 +1713,7 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_cstr,
                                                mystr_find_from,
                                                mystr_contains,
                                                mystr_rfind,
+                                               mystr_find_char,
                                                mystr_to_upper,
                                                mystr_to_lower};
 #endif
@@ -1841,15 +1843,75 @@ static inline uint64_t byte_matches(const char* p, uint64_t c8) {
 }
 #endif
 
+// Sixteen bytes at a time where every CPU of the kind has the instructions
+// (NEON on 64-bit ARM, SSE2 on x86-64): the work libc's memchr does, inline,
+// so a short or medium search pays no call. v16_matches gives a mask with
+// MYSTR_V16_BITS bits per byte, set where the byte equals the splatted byte.
+#if defined(MYSTR_SWAR) && (defined(__aarch64__) || defined(_M_ARM64))
+#include <arm_neon.h>
+#define MYSTR_V16 1
+#define MYSTR_V16_BITS 4u
+typedef uint8x16_t MyStrV16;
+static inline MyStrV16 v16_splat(char c) { return vdupq_n_u8((uint8_t)c); }
+static inline uint64_t v16_matches(const char* p, MyStrV16 c16) {
+
+    const uint8x16_t eq = vceqq_u8(vld1q_u8((const uint8_t*)p), c16);
+    return vget_lane_u64(
+        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
+}
+#elif defined(MYSTR_SWAR) && (defined(__SSE2__) || defined(_M_X64))
+#include <emmintrin.h>
+#define MYSTR_V16 1
+#define MYSTR_V16_BITS 1u
+typedef __m128i MyStrV16;
+static inline MyStrV16 v16_splat(char c) { return _mm_set1_epi8(c); }
+static inline uint64_t v16_matches(const char* p, MyStrV16 c16) {
+
+    return (uint64_t)(uint32_t)_mm_movemask_epi8(
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i*)(const void*)p), c16));
+}
+#endif
+
 // The first `c` in [from, len) of `p`, or MYSTR_NPOS.
 static inline uint32_t find_byte(const char* p, uint32_t len, uint32_t from,
                                  char c) {
 
     uint32_t i = from;
+#ifdef MYSTR_V16
+    if (len - i >= 16) {
+        const MyStrV16 c16 = v16_splat(c);
+        if (len - i >= 256) {
+            // Long runs to memchr, after one vector, so a byte near the start
+            // never pays its call.
+            const uint64_t m = v16_matches(p + i, c16);
+            if (m != 0) {
+                return i + low_bit(m) / MYSTR_V16_BITS;
+            }
+            const char* at = (const char*)memchr(p + i + 16, c, len - i - 16);
+            return at != NULL ? (uint32_t)(at - p) : MYSTR_NPOS;
+        }
+        for (; len - i >= 16; i += 16) {
+            const uint64_t m = v16_matches(p + i, c16);
+            if (m != 0) {
+                return i + low_bit(m) / MYSTR_V16_BITS;
+            }
+        }
+        if (i == len) {
+            return MYSTR_NPOS;
+        }
+        // The last 1 to 15 bytes: the vector that ends the string, without
+        // the bytes before i that it overlaps.
+        const unsigned skip = 16u - (len - i);
+        const uint64_t m = v16_matches(p + len - 16, c16) >>
+                           (skip * MYSTR_V16_BITS);
+        return m != 0 ? i + low_bit(m) / MYSTR_V16_BITS : MYSTR_NPOS;
+    }
+#elif !defined(MYSTR_SWAR)
     if (len - i >= 64) {
         const char* at = (const char*)memchr(p + i, c, len - i);
         return at != NULL ? (uint32_t)(at - p) : MYSTR_NPOS;
     }
+#endif
 #ifdef MYSTR_SWAR
     const uint64_t c8 = BYTES_01 * (uchar)c;
     for (; len - i >= 8; i += 8) {
@@ -2124,7 +2186,7 @@ MYSTR_HOT uint32_t mystr_rfind(const MyStr* s, const char* needle) {
     return rfind_bytes_long(s->bytes, s->len, needle, n);
 }
 
-uint32_t mystr_find_char(const MyStr* s, char c) {
+MYSTR_HOT uint32_t mystr_find_char(const MyStr* s, char c) {
 
     return s == NULL ? MYSTR_NPOS : find_byte(s->bytes, s->len, 0, c);
 }
