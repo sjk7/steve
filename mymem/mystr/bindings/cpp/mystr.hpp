@@ -88,9 +88,11 @@ class Str {
     const MyStr* get() const { return s; }
     bool valid() const { return s != NULL; }
 
-    // Length and bytes: the C in-place reads, no call.
-    uint32_t size() const { return mystr_len(s); }
-    bool empty() const { return s == NULL || mystr_len(s) == 0; }
+    // Length and bytes: the C in-place reads, no call. Null reads as 0, as
+    // the C searches and compares read it as "": the C macros assert on NULL
+    // in a test build, and a default Str is a common value to measure.
+    uint32_t size() const { return s != NULL ? mystr_len(s) : 0u; }
+    bool empty() const { return size() == 0; }
     const char* c_str() const { return mystr_cstr(s); }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
@@ -99,11 +101,19 @@ class Str {
     bool operator!=(Str o) const { return mystr_eq(s, o.s) == 0; }
     bool operator==(const char* t) const { return mystr_eq_cstr(s, t) != 0; }
     bool operator!=(const char* t) const { return mystr_eq_cstr(s, t) == 0; }
-    int compare(Str o) const { return mystr_cmp(s, o.s); }
-    bool operator<(Str o) const { return mystr_cmp(s, o.s) < 0; }
-    bool operator<=(Str o) const { return mystr_cmp(s, o.s) <= 0; }
-    bool operator>(Str o) const { return mystr_cmp(s, o.s) > 0; }
-    bool operator>=(Str o) const { return mystr_cmp(s, o.s) >= 0; }
+    // mystr_cmp needs two real strings, so a null side is the empty one here:
+    // the class answers for a default Str instead of reading through NULL.
+    int compare(Str o) const {
+
+        if (s == NULL || o.s == NULL) {
+            return (s != NULL) - (o.s != NULL); // null is the empty string
+        }
+        return mystr_cmp(s, o.s);
+    }
+    bool operator<(Str o) const { return compare(o) < 0; }
+    bool operator<=(Str o) const { return compare(o) <= 0; }
+    bool operator>(Str o) const { return compare(o) > 0; }
+    bool operator>=(Str o) const { return compare(o) >= 0; }
 
     uint64_t hash() const { return mystr_hash(s); }
 
@@ -132,12 +142,22 @@ class Str {
         return mystr_ends_with(s, suffix) != 0;
     }
 
-    // Views: no copy, no allocation, no failure.
-    View view() const { return mystr_slice(s); }
-    View sub(Pos start, uint32_t len) const { return mystr_sub(s, start, len); }
-    View trim() const { return mystr_trim(s); }
-    View trim_left() const { return mystr_trim_left(s); }
-    View trim_right() const { return mystr_trim_right(s); }
+    // Views: no copy, no allocation, no failure. Null is the empty view, as
+    // it is the empty string to the rest of the class.
+    View view() const { return s != NULL ? View(mystr_slice(s)) : View(); }
+    View sub(Pos start, uint32_t len) const {
+
+        return s != NULL ? View(mystr_sub(s, start, len)) : View();
+    }
+    View trim() const { return s != NULL ? View(mystr_trim(s)) : View(); }
+    View trim_left() const {
+
+        return s != NULL ? View(mystr_trim_left(s)) : View();
+    }
+    View trim_right() const {
+
+        return s != NULL ? View(mystr_trim_right(s)) : View();
+    }
 
     // Strings made from this one, each in `arena` (invalid() if it does not
     // fit: check before size() or c_str()).
