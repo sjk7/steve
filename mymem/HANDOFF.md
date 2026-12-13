@@ -37,8 +37,9 @@ State at commit after the `MyInterned` commit (search `git log` for
 - 64-byte `len` bench row fixed (it was a cache-footprint artifact, not the
   library): now cycles 256 strings.
 - One-member / small structs: `MyOffset`, `MyPos`, `MyMark`, `MyCount`,
-  `MyAlign`, `MySplit`, `MyCut`, `MyInterned`; see `type_safety_plan.md` for
-  what each prevents and the A/B results.
+  `MyAlign`, `MySplit`, `MyCut`, `MyInterned`; the rules block at the top of
+  `mymem.h` and `mystr.h` says which type a call takes and why. The work list
+  itself (`type_safety_plan.md`) was deleted once all seven items were done.
 - `type_safety_plan.md` item 6, `MyInterned`: done. `mystr_intern`, `_n`,
   `_exact`, `_slice` and `mystr_split_strs` unchanged in signature except the
   intern functions now return `MyInterned`; `mystr_interned_eq(a, b)` is the

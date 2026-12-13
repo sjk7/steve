@@ -24,6 +24,9 @@
 //  - Lengths and offsets are uint32_t, so a string is under 4 GiB (and under
 //    the arena's own limit, MYMEM_MAX_SIZE). MYSTR_NPOS (0xFFFFFFFF) means
 //    "not found" / "to the end".
+//  - A search returns a MyPos and a start is a MyPos: ask with
+//    mystr_pos_found, never `if (mystr_find(...))`. Interning returns a
+//    MyInterned, compared with mystr_interned_eq, never `==` on two MyStr*.
 //  - mystr_new_n stops at a NUL; the *_exact functions copy n bytes as given
 //    and need n readable bytes. Use *_exact only for a length you know.
 //  - A needle, separator or set is a C string, so it cannot hold a NUL byte.

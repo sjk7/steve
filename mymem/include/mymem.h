@@ -13,6 +13,17 @@ extern "C" {
 typedef struct MyArena MyArena;
 typedef struct MySlice MySlice;
 
+// Rules that are easy to get wrong (each is repeated where it applies):
+//  - A failing call returns 0, NULL or an invalid MyOffset; read
+//    mymem_last_error straight after it (see below).
+//  - Pointers into an arena stay valid until a clear, destroy or a pop past
+//    them. Store MyOffset, not a pointer, in anything saved.
+//  - The numbers in a call are types of their own where a swap would
+//    compile: MyOffset for a position, MyMark for a point to pop to,
+//    MyCount and MyAlign for a push's count and alignment. Build them with
+//    mymem_mark, mymem_count and mymem_align; `if (mystr_find(...))` and a
+//    swapped (size, align, count) do not compile.
+
 // Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained, or if `size` is over the
 // limit; mymem_last_error() says which.
