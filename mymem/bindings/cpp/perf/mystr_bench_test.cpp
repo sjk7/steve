@@ -892,36 +892,6 @@ uint64_t intern_multi_std(Bench& bench, long n) {
     return sum;
 }
 
-// --- Hash, cache hit: mystr's memoized hash vs std::hash recomputed ---------
-//
-// Both sides hash `n` strings a second time. mystr computes each hash once and
-// keeps it, so the repeat is a load; std::hash has no cache and recomputes.
-// The strings are made before the clock starts, on both sides, so only the
-// repeat hash is timed.
-
-uint64_t hash_hit_mystr(Bench& bench, long n) {
-
-    // A second hash of the same strings: the repeat is a cached load.
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        const MyStr* s = bench.strs_at[i];
-        sum += mystr_hash(s); // cache filled when Bench made the strings
-    }
-    return sum;
-}
-
-uint64_t hash_hit_std(Bench& bench, long n) {
-
-    // Only the repeat hash is timed: std::hash has no cache, so it recomputes
-    // from the prebuilt strings (as it did on the first pass).
-    std::hash<std::string> hasher;
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        sum += (uint64_t)hasher(bench.pieces[(std::size_t)i]);
-    }
-    return sum;
-}
-
 // --- Sort: ordering many strings (the reason cmp exists) --------------------
 
 uint64_t sort_mystr(Bench& bench, long n) {
@@ -3288,7 +3258,6 @@ int main(int argc, char** argv) {
         {"eq vs ==", eq_mystr, eq_std, 0},
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
-        {"hash cached vs std::hash", hash_hit_mystr, hash_hit_std, 0},
         {"sort (std::sort+cmp) vs std::sort", sort_inline_mystr, sort_std, 0},
         {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
         {"sort (qsort) vs std::sort", sort_qsort_mystr, sort_std, 0},
