@@ -25,7 +25,7 @@ permanently, not only here. Check items off as they are done and built.
       and the `mystr_sub` example still describe arena-allocated MySlice.
 
 ## D. Header rules, permanent
-- [ ] D1. "Using this library correctly" block at the top of mystr.h: view
+- [x] D1. "Using this library correctly" block at the top of mystr.h: view
       lifetime, NULL handling, ordering, 4 GB length limit, `*_exact`.
 
 ## E. len question
@@ -34,6 +34,6 @@ permanently, not only here. Check items off as they are done and built.
 
 ## F. Finish
 - [x] F1. Clean build (0 warnings) on MSVC and clang-cl; `--checks` passes. (done for this step)
-- [ ] F2. Custom tests for the new order and the assert; ctest NOT run
+- [x] F2. Custom tests for the new order and the assert; ctest NOT run
       (standing instruction) unless lifted.
-- [ ] F3. Commit and push to main after each compiling step.
+- [x] F3. Commit and push to main after each compiling step.
