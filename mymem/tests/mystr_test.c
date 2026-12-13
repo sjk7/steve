@@ -1797,6 +1797,31 @@ static void string_functions(void) {
     assert(mystr_ends_with(s, "World"));
     assert(mystr_ends_with(s, ""));
     assert(!mystr_ends_with(ab, "xab"));
+    /* The shapes an 8-byte load at the string's end gets wrong when the
+     * suffix's end is not the word's end: lengths either side of 8, with
+     * every suffix from the whole string down to one byte, and a changed
+     * byte past the suffix (it is not part of any match). */
+    {
+        static const char* const texts[] = {"a", "ab", "abcdefg", "abcdefgh",
+                                            "abcdefghi", "abcdefghijkl"};
+        for (int t = 0; t < (int)(sizeof texts / sizeof texts[0]); ++t) {
+            const MyStr* x = mystr_new(a, texts[t]);
+            const uint32_t len = mystr_len(x);
+            assert(x != NULL);
+            for (uint32_t n = 0; n <= len + 1; ++n) {
+                char suffix[16];
+                memcpy(suffix, texts[t] + (len - n), n);
+                suffix[n] = '\0';
+                assert(mystr_ends_with(x, suffix) == (uint32_t)(n <= len));
+            }
+            char changed[16];
+            snprintf(changed, sizeof changed, "%s", texts[t]);
+            if (len != 0) {
+                changed[len - 1] = 'z';
+                assert(!mystr_ends_with(x, changed));
+            }
+        }
+    }
     /* A failed allocation is NULL: the empty string to every predicate and
      * search, not a crash. */
     assert(mystr_eq(NULL, NULL) == 1);
