@@ -2168,13 +2168,13 @@ int mystr_test_main(void) {
     MyStr* in3 = mystr_intern(a, "other");
     assert(in3 != NULL && in3 != in1);
     assert(mystr_intern(a, "hello") != NULL);
-    const uint32_t in1_offset = mystr_offset_of(a, in1);
+    const MyOffset in1_offset = mystr_offset_of(a, in1);
 
     /* Offsets: found again by offset, in this arena. Save the offset in a
      * variable: later calls (interning, here) push more and may move the
      * intern header, but never move a string that is already there. */
-    const uint32_t off = mystr_offset_of(a, in1);
-    assert(off != MYMEM_NO_OFFSET);
+    const MyOffset off = mystr_offset_of(a, in1);
+    assert(mymem_offset_valid(off));
     assert(mystr_at(a, off) == in1);
 
     /* Save, load into a fresh arena: every offset still names its string. */

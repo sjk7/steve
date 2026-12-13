@@ -11,7 +11,7 @@
  *
  * Failing, everywhere in mymem and mystr: a call that does something
  * returns 1 or 0; a call that returns a pointer returns NULL; one that
- * returns an offset returns MYMEM_NO_OFFSET. mymem_last_error() then says
+ * returns an offset returns an invalid MyOffset. mymem_last_error() then says
  * why. Section 6 shows it.
  *
  * This program checks each claim it prints, so it fails (as a test) if one
@@ -147,17 +147,17 @@ static void offsets(MyArena* arena) {
     MyPoint* p = MYMEM_PUSH_ARRAY(arena, MyPoint, 1);
     p->x = 1.5;
     p->y = -2.5;
-    const uint32_t at = mymem_arena_offset_of(arena, p);
+    const MyOffset at = mymem_arena_offset_of(arena, p);
 
     MyPoint copy = {0.0, 0.0};
     const int got = MYMEM_GET(arena, at, copy);
     const void* again = mymem_arena_at(arena, at);
 
     printf("    the MyPoint is at offset %u; read back (%g, %g)\n",
-           at,
+           at.v,
            copy.x,
            copy.y);
-    check(at != MYMEM_NO_OFFSET && got == 1 && copy.y == -2.5,
+    check(mymem_offset_valid(at) && got == 1 && copy.y == -2.5,
           "an offset finds the value again");
     check(again == (const void*)p,
           "mymem_arena_at turns it back into a pointer");

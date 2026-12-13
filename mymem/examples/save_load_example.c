@@ -42,10 +42,11 @@ typedef struct Particle {
 /* Where the array starts: just after the header, rounded up to Particle's
  * alignment. MYMEM_PUSH_ARRAY does the same rounding when saving, and
  * loading puts every byte back at the same offset, so both sides agree. */
-static uint32_t particles_offset(void) {
+static MyOffset particles_offset(void) {
 
     uint32_t align = (uint32_t)MYMEM_ALIGNOF(Particle);
-    return ((uint32_t)sizeof(SaveHeader) + align - 1) / align * align;
+    return mymem_offset(((uint32_t)sizeof(SaveHeader) + align - 1) / align *
+                        align);
 }
 
 /* (2) Checked, not assumed: the address must be a multiple of the type's
@@ -93,7 +94,8 @@ int main(void) {
 
     int r = 0;
     Particle first;
-    uint32_t offset = particles_offset();
+    const MyOffset at = particles_offset();
+    const uint32_t offset = at.v;
 
     if (!save_particles(SAVE_FILE)) {
         return 1;
@@ -168,7 +170,7 @@ int main(void) {
 
     /* The alternative when you only want to read one: copy it out (the
      * arena's PUN). Bounds-checked, any offset, no cast at all. */
-    if (!MYMEM_GET(arena, offset, first)) {
+    if (!MYMEM_GET(arena, at, first)) {
         mymem_arena_destroy(arena);
         return 1;
     }

@@ -36,15 +36,16 @@ typedef struct MySlice MySlice;
 //
 // Size limit: arena sizes are uint32_t, so an arena holds at most 4 GiB - 1
 // byte (0xFFFFFFFF), on 32- and 64-bit builds alike. This applies to every size
-// and offset below. They are all taken as size_t, so a larger value is
-// never cut short: it fails with the message "...: uint32 max is the maximum
-// size: 4294967295 bytes". Saved files can describe more (their length field
-// is 64-bit), and load and append_file fail on them the same way.
+// below. Sizes are taken as size_t, so a larger value is never cut short: it
+// fails with the message "...: uint32 max is the maximum size: 4294967295
+// bytes". Offsets are MyOffset (a uint32_t), so they cannot be larger. Saved
+// files can describe more (their length field is 64-bit), and load and
+// append_file fail on them the same way.
 MyArena* mymem_arena_create(size_t size);
 
 // Failing, everywhere in mymem and mystr: a function that does something
 // returns 1 if it worked and 0 if not; one that returns a pointer returns
-// NULL; one that returns an offset returns MYMEM_NO_OFFSET. Either way this
+// NULL; one that returns an offset returns an invalid MyOffset (mymem_offset_valid). Either way this
 // says why the most recent failure on this thread happened:
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, n);
 //   if (xs == NULL) {
@@ -59,10 +60,41 @@ MyArena* mymem_arena_create(size_t size);
 // the library: copy it to keep it, or to hand it to another thread.
 const char* mymem_last_error(void);
 
-// What the offset functions return when there is no offset to give. Never a
+// A position in an arena, counted in bytes from its start: the form to save
+// in a file or a table, because a pointer does not survive a load. It is a
+// struct of its own, not a bare uint32_t, so an offset cannot be mixed up with
+// a length, a count or a pointer, or passed where a size is wanted. It costs
+// nothing: the same 4 bytes, in a register, as the integer.
+//   MyOffset at = mymem_arena_offset_of(arena, p);
+//   if (!mymem_offset_valid(at)) { ... }     // not inside the arena
+//   const void* again = mymem_arena_at(arena, at);
+// To store one, store `at.v`; to rebuild one after a load, mymem_offset(v).
+// Every function that takes or gives a position in an arena uses it.
+typedef struct MyOffset {
+    uint32_t v;
+} MyOffset;
+
+// The offset functions return this when there is no offset to give. Never a
 // real offset: an arena holds at most 0xFFFFFFFF bytes, so the last byte's
-// offset is one less.
-#define MYMEM_NO_OFFSET 0xFFFFFFFFu
+// offset is one less. Test with mymem_offset_valid, not by comparing.
+static inline uint32_t mymem_offset_valid(MyOffset o) {
+
+    return o.v != 0xFFFFFFFFu;
+}
+
+// An offset from its saved number (see MyOffset).
+static inline MyOffset mymem_offset(uint32_t v) {
+
+    MyOffset o;
+    o.v = v;
+    return o;
+}
+
+// The "no offset" value the offset functions return.
+static inline MyOffset mymem_offset_none(void) {
+
+    return mymem_offset(0xFFFFFFFFu);
+}
 
 // 'blow away' the arena, and free the memory. `arena` may be NULL.
 void mymem_arena_destroy(MyArena* arena);
@@ -89,17 +121,17 @@ uint32_t mymem_arena_get_committed(const MyArena* arena);
 uint32_t mymem_arena_id(const MyArena* arena);
 
 // The offset of `p` from the arena's start, if `p` points inside the used
-// bytes; otherwise MYMEM_NO_OFFSET (see mymem_last_error). This is how to
+// bytes; otherwise an invalid MyOffset (see mymem_last_error). This is how to
 // store a position that outlives the arena's address (save, load, another
 // process): save the offset, not the pointer.
-//   uint32_t offset = mymem_arena_offset_of(arena, p);
-//   if (offset == MYMEM_NO_OFFSET) { ... }
-uint32_t mymem_arena_offset_of(const MyArena* arena, const void* p);
+//   MyOffset offset = mymem_arena_offset_of(arena, p);
+//   if (!mymem_offset_valid(offset)) { ... }
+MyOffset mymem_arena_offset_of(const MyArena* arena, const void* p);
 
 // The address of `offset` used bytes into the arena, or NULL (see
 // mymem_last_error) if `offset` is past the used bytes. Rebuilds a pointer
 // from an offset, in this arena.
-const void* mymem_arena_at(const MyArena* arena, uint32_t offset);
+const void* mymem_arena_at(const MyArena* arena, MyOffset offset);
 
 // --- Rolling back ------------------------------------------------------------
 //
@@ -172,12 +204,12 @@ int mymem_arena_reserve(MyArena* arena, size_t size);
 // mymem_last_error) if that range is not inside the used part of the arena.
 // Read the bytes as bytes; to get a typed value out, use MYMEM_GET, not a cast
 // of this pointer.
-uchar* mymem_arena_read(const MyArena* arena, size_t offset, size_t size);
+uchar* mymem_arena_read(const MyArena* arena, MyOffset offset, size_t size);
 
 // Copy `size` used bytes starting at `offset` into `dst`. Fails, leaving
 // `dst` unchanged, if that range is not inside the used part of the arena.
 // Usually called through MYMEM_GET.
-int mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
+int mymem_arena_get(const MyArena* arena, MyOffset offset, void* dst,
                     size_t size);
 
 // Read a value of x's type from `offset` into the variable `x` (which may be
@@ -225,7 +257,7 @@ MySlice* mymem_slice_view(MyArena* arena, const void* data, size_t len);
 // A view of `len` used bytes of `arena`, starting at `offset`. Returns NULL,
 // changing nothing, if that range is not inside the used bytes; see
 // mymem_last_error.
-MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len);
+MySlice* mymem_slice_at(MyArena* arena, MyOffset offset, size_t len);
 
 // A view of the NUL-terminated string `s`, without its NUL. The string must
 // outlive the slice.
@@ -375,7 +407,7 @@ int mymem_arena_load(MyArena* arena, const char* filename);
 // Append the data from a file written by mymem_arena_save. The file's header
 // is checked as mymem_arena_load does.
 int mymem_arena_append_file(MyArena* arena, const char* filename,
-                            uint32_t* offset);
+                            MyOffset* offset);
 
 // Append the raw bytes of any file, such as an image or a text file. No
 // header is expected or checked. Reads in committed chunks as the bytes
@@ -383,17 +415,17 @@ int mymem_arena_append_file(MyArena* arena, const char* filename,
 // sizes the file first and reads it in one call, and is the one to prefer
 // when the whole file is wanted at once.
 int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                uint32_t* offset);
+                                MyOffset* offset);
 
 // Read the whole of any file into the arena, raw, at its current top (no
 // header); *offset, if given, is where the bytes start. Use this and
 // mymem_arena_write_file to move file contents in and out without a header:
-//   uint32_t at = 0;
+//   MyOffset at;
 //   if (!mymem_arena_read_file(arena, "image.png", &at)) ...
 //   const uchar* bytes = mymem_arena_at(arena, at);
 // Fails, changing nothing, if the file does not fit in the free space.
 int mymem_arena_read_file(MyArena* arena, const char* filename,
-                          uint32_t* offset);
+                          MyOffset* offset);
 
 // Write the arena's used bytes to `filename` exactly as they are: no header,
 // the complement of mymem_arena_read_file. (mymem_arena_save is the framed

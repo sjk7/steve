@@ -270,7 +270,7 @@ uint32_t mymem_arena_id(const MyArena* arena) {
     return arena->id;
 }
 
-uint32_t mymem_arena_offset_of(const MyArena* arena, const void* p) {
+MyOffset mymem_arena_offset_of(const MyArena* arena, const void* p) {
 
     ASSERT_ARENA(arena);
     const uintptr_t base = (uintptr_t)arena->data;
@@ -280,18 +280,18 @@ uint32_t mymem_arena_offset_of(const MyArena* arena, const void* p) {
         (void)fail(0,
                    "the pointer is not inside this arena: it uses %s",
                    bytes_text(arena->used_bytes, have));
-        return MYMEM_NO_OFFSET;
+        return mymem_offset_none();
     }
-    return (uint32_t)(at - base);
+    return mymem_offset((uint32_t)(at - base));
 }
 
-const void* mymem_arena_at(const MyArena* arena, uint32_t offset) {
+const void* mymem_arena_at(const MyArena* arena, MyOffset offset) {
 
     ASSERT_ARENA(arena);
-    if (offset > arena->used_bytes) {
+    if (offset.v > arena->used_bytes) {
         return NULL;
     }
-    return arena->data + offset;
+    return arena->data + offset.v;
 }
 
 void mymem_arena_destroy(MyArena* arena) {
@@ -469,26 +469,26 @@ static int check_range(const MyArena* arena, const char* verb, size_t offset,
                 bytes_text(arena->used_bytes, have));
 }
 
-uchar* mymem_arena_read(const MyArena* arena, size_t offset, size_t size) {
+uchar* mymem_arena_read(const MyArena* arena, MyOffset offset, size_t size) {
 
     ASSERT_ARENA(arena);
-    if (!check_range(arena, "read", offset, size)) {
+    if (!check_range(arena, "read", offset.v, size)) {
         return NULL;
     }
-    return arena->data + offset;
+    return arena->data + offset.v;
 }
 
-int mymem_arena_get(const MyArena* arena, size_t offset, void* dst,
+int mymem_arena_get(const MyArena* arena, MyOffset offset, void* dst,
                     size_t size) {
 
     ASSERT_ARENA(arena);
     assert(dst != NULL || size == 0);
 
-    if (!check_range(arena, "get", offset, size)) {
+    if (!check_range(arena, "get", offset.v, size)) {
         return 0;
     }
     if (size != 0) {
-        memcpy(dst, arena->data + offset, size);
+        memcpy(dst, arena->data + offset.v, size);
     }
     return 1;
 }
@@ -752,9 +752,10 @@ MySlice* mymem_slice_view(MyArena* arena, const void* data, size_t len) {
     return new_slice(arena, (const uchar*)data, (uint32_t)len);
 }
 
-MySlice* mymem_slice_at(MyArena* arena, size_t offset, size_t len) {
+MySlice* mymem_slice_at(MyArena* arena, MyOffset at_offset, size_t len) {
 
     ASSERT_ARENA(arena);
+    const size_t offset = at_offset.v;
     if (!mymem_range_ok(arena->used_bytes, offset, len)) {
         char want[TEXT_MAX];
         char at[TEXT_MAX];
@@ -966,7 +967,7 @@ static int open_arena_file(const char* filename, FILE** file,
 // The arena never grows: if the data does not fit in the free space, this
 // fails and the arena is unchanged. On any failure, used_bytes is as it was.
 static int append_arena_data(MyArena* arena, FILE* file, const char* filename,
-                             uint64_t length, uint32_t* offset) {
+                             uint64_t length, MyOffset* offset) {
 
     const uint32_t start = arena->used_bytes;
     const uint32_t free_bytes = arena->capacity_bytes - start;
@@ -1018,7 +1019,7 @@ static int append_arena_data(MyArena* arena, FILE* file, const char* filename,
     }
 
     if (offset != NULL) {
-        *offset = start;
+        *offset = mymem_offset(start);
     }
     return 1;
 }
@@ -1071,7 +1072,7 @@ int mymem_arena_load(MyArena* MYMEM_RESTRICT arena,
 }
 
 int mymem_arena_append_file(MyArena* arena, const char* filename,
-                            uint32_t* offset) {
+                            MyOffset* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1085,7 +1086,7 @@ int mymem_arena_append_file(MyArena* arena, const char* filename,
 }
 
 int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
-                                uint32_t* offset) {
+                                MyOffset* offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1152,7 +1153,7 @@ int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
         return fail(err, "Failed to close '%s'", filename);
     }
     if (offset != NULL) {
-        *offset = start;
+        *offset = mymem_offset(start);
     }
     return 1;
 }
@@ -1163,7 +1164,7 @@ int mymem_arena_append_raw_file(MyArena* arena, const char* filename,
 // its own, for "pull the whole file into the arena".
 int mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
                           const char* MYMEM_RESTRICT filename,
-                          uint32_t* MYMEM_RESTRICT offset) {
+                          MyOffset* MYMEM_RESTRICT offset) {
 
     ASSERT_ARENA(arena);
     assert(filename != NULL);
@@ -1224,7 +1225,7 @@ int mymem_arena_read_file(MyArena* MYMEM_RESTRICT arena,
         return fail(err, "Failed to close '%s'", filename);
     }
     if (offset != NULL) {
-        *offset = start;
+        *offset = mymem_offset(start);
     }
     return 1;
 }
