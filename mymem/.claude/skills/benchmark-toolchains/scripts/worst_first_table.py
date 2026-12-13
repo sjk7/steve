@@ -39,7 +39,13 @@ rows = [r for r in rows if r[1].startswith(COMPOSED) == composed]
 
 
 def sp(r): return float(r[4][:-1])
-def best(r): return float(r[5].rstrip('x').split('-')[1])
+
+
+def best(r):
+
+    if len(r) < 6:
+        return sp(r)
+    return max(float(x.rstrip('x')) for x in r[5].split('-'))
 def base(name): return re.sub(r' \((hit|miss)\)', '', name)
 def ns(x): return f'{float(x):,.1f}'
 
@@ -48,7 +54,7 @@ def cells(r):
     spc = r[4]
     if sp(r) < 1.0:
         spc = f'**{spc}**' + (' †' if best(r) >= 1.0 else '')
-    return [r[1], ns(r[2]), ns(r[3]), spc, r[5]]
+    return [r[1], ns(r[2]), ns(r[3]), spc, r[5] if len(r) > 5 else '']
 
 
 head = ['operation', 'mystr ns', f'{other} ns', 'speedup', f'range ({nruns} runs)']

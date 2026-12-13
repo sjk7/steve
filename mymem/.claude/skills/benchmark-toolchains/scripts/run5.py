@@ -51,9 +51,14 @@ def make_page(d, page, title, env_lines):
     def wf(*a):
         return py('worst_first_table.py', *a).rstrip('\n') + '\n'
 
+    st = os.stat(os.path.join(d, 'run1.txt')).st_mtime
+    en = os.stat(os.path.join(d, 'run5.txt')).st_mtime
+    stamp = datetime.datetime.fromtimestamp
     out = [f'# {title}\n\n',
-           f'Date {datetime.date.today()}. {env_lines}\n',
-           f'Library and harness commit {commit()}. Median of 5 whole runs.\n',
+           f'Date {datetime.datetime.now():%Y-%m-%d %H:%M}. {env_lines}\n',
+           f'Runs made {stamp(st):%Y-%m-%d %H:%M:%S} to '
+           f'{stamp(en):%Y-%m-%d %H:%M:%S}. Library and harness commit '
+           f'{commit()}. Median of 5 whole runs.\n',
            'Losses in bold; a dagger marks a loss that some run won '
            '(within noise).\n',
            '\n## Losses, 64-byte pieces\n\n', wf('--losses', tsv, 'std', '5', '64'),
@@ -66,7 +71,7 @@ def make_page(d, page, title, env_lines):
            '\n### Losses\n\n', wf('--losses', '--composed', tsv, 'std', '5', '64', '8'),
            '\n### 64-byte pieces\n\n', wf('--composed', tsv, 'std', '5', '64'),
            '\n### 8-byte pieces (SSO)\n\n', wf('--composed', tsv, 'std', '5', '8')]
-    with open(page, 'w', encoding='utf-8', newline='\n') as f:
+    with open(page, 'w', encoding='utf-8', newline='\n', errors='replace') as f:
         f.write(''.join(out))
 
 
