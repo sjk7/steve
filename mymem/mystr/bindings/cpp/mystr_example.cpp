@@ -33,7 +33,7 @@ static int run_mystr_example() {
 
     // Making, reading and comparing, as std::string does.
     const mystr::Str s = mystr::Str::make(a.get(), "Hello, World");
-    CHECK(s.valid() && s.size() == 12);
+    CHECK(s.ok() && s.size() == 12);
     CHECK(std::strcmp(s.c_str(), "Hello, World") == 0);
     CHECK(s == "Hello, World");
     CHECK(s != "hello, world");
@@ -59,16 +59,16 @@ static int run_mystr_example() {
 
     // Numbers, both ways.
     const mystr::Str n = mystr::Str::from_i64(a.get(), -42);
-    CHECK(n.valid() && n == "-42");
+    CHECK(n.ok() && n == "-42");
     int64_t back = 0;
     CHECK(n.to_i64(&back) && back == -42);
 
     // Format and concat, each in the arena.
     const mystr::Str f = mystr::Str::format(a.get(), "item %d;", 7);
-    CHECK(f.valid() && f == "item 7;");
+    CHECK(f.ok() && f == "item 7;");
     const mystr::Str world = mystr::Str::make_exact(a.get(), "World", 5);
     const mystr::Str both = mystr::concat(a.get(), hello, world);
-    CHECK(both.valid() && both == "HelloWorld" && both.size() == 10);
+    CHECK(both.ok() && both == "HelloWorld" && both.size() == 10);
 
     // A C function takes a Str as it is.
     CHECK(mystr_len(s) == 12 && mystr_contains(s, "World"));

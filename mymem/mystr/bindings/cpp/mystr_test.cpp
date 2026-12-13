@@ -75,7 +75,7 @@ std::string_view sv(mystr::View v) {
 // for. `t` is the same bytes as `s`.
 void check_string(const mystr::Str s, const std::string& t) {
 
-    EXPECT(s.valid());
+    EXPECT(s.ok());
     EXPECT(s.size() == mystr_len(s));
     EXPECT(s.length() == s.size()); // std::string's name, same read
     EXPECT(s.size() == t.size());
@@ -85,6 +85,7 @@ void check_string(const mystr::Str s, const std::string& t) {
     // Comparing: the C calls, then the operators against std::string's.
     const mystr::Str u; // null: the empty string to these calls
     EXPECT(u.empty() && u.size() == 0 && u.length() == 0);
+    EXPECT(!u.ok()); // never made: the empty string, not a value
     EXPECT(s == s && !(s != s));
     EXPECT(s.compare(s) == 0 && s <= s && s >= s);
     EXPECT((s == t.c_str()) == (t == t.c_str()));
@@ -151,7 +152,7 @@ void check_numbers(MyArena* a) {
         0, 1, -1, 7, -7, 42, -42, 123456789, -123456789, INT64_MAX, INT64_MIN};
     for (int64_t v : values) {
         const mystr::Str s = mystr::Str::from_i64(a, v);
-        EXPECT(s.valid());
+        EXPECT(s.ok());
         EXPECT(s == std::to_string(v).c_str());
         int64_t back = 0;
         EXPECT(s.to_i64(&back));
@@ -164,14 +165,14 @@ void check_numbers(MyArena* a) {
     }
     for (uint64_t v : {0ull, 1ull, 42ull, 18446744073709551615ull}) {
         const mystr::Str s = mystr::Str::from_u64(a, v);
-        EXPECT(s.valid() && s == std::to_string(v).c_str());
+        EXPECT(s.ok() && s == std::to_string(v).c_str());
         uint64_t back = 0;
         EXPECT(s.to_u64(&back) && back == v);
         mymem_arena_clear(a);
     }
     for (double v : {0.5, -1.25, 3.0, 1e10}) {
         const mystr::Str s = mystr::Str::format(a, "%.4f", v);
-        EXPECT(s.valid());
+        EXPECT(s.ok());
         double back = 0;
         EXPECT(s.to_double(&back));
         EXPECT(back == std::stod(s.c_str()));
@@ -198,9 +199,9 @@ void check_making(MyArena* a) {
     // as given, NUL and all.
     const char with_nul[] = {'a', '\0', 'b'};
     const mystr::Str n = mystr::Str::make_n(a, with_nul, 3);
-    EXPECT(n.valid() && n.size() == 1 && n == "a");
+    EXPECT(n.ok() && n.size() == 1 && n == "a");
     const mystr::Str exact = mystr::Str::make_exact(a, with_nul, 3);
-    EXPECT(exact.valid() && exact.size() == 3);
+    EXPECT(exact.ok() && exact.size() == 3);
     EXPECT(sv(exact.view()) == std::string_view(with_nul, 3));
     EXPECT(mystr::Str::make_n(a, "hello", 2) == "he");
     EXPECT(mystr::Str::make_n(a, "hello", 0).empty());
@@ -245,9 +246,11 @@ void check_null(MyArena* a) {
     // The header's NULL rules: null is the empty string to the predicates
     // and searches, and size()/empty()/valid() answer without a string.
     const mystr::Str z;
-    EXPECT(!z.valid() && z.get() == NULL);
+    EXPECT(!z.ok() && z.get() == mystr::Str::empty_string() &&
+           z.get() != NULL);
     // A default Str is the empty string to every member.
     EXPECT(z.empty() && z.size() == 0 && z.length() == 0);
+    EXPECT(!z.ok());
     EXPECT(std::strcmp(z.c_str(), "") == 0);
     EXPECT(z.find("x").none() && z.rfind("x").none());
     EXPECT(z.contains("") && z.starts_with("") && z.ends_with(""));
@@ -260,7 +263,7 @@ void check_null(MyArena* a) {
 
     // A make that does not fit is invalid, and says so.
     const mystr::Str none = mystr::Str::make_exact(a, "x", (std::size_t)-1);
-    EXPECT(!none.valid());
+    EXPECT(!none.ok());
 }
 
 // The ordinal predicates and the views over a set of strings, each against
@@ -319,6 +322,41 @@ void check_ordering(MyArena* a) {
     }
 }
 
+// A caller's bad pointers never fault through the class: each make with a
+// null arena or a null text returns the empty Str with ok() false, and is
+// empty, safe to read, and never a null pointer.
+void check_bad_pointers(MyArena* a) {
+
+    const mystr::Str made[] = {
+        mystr::Str::make(NULL, "x"),
+        mystr::Str::make(NULL, NULL),
+        mystr::Str::make(a, NULL),
+        mystr::Str::make_n(a, NULL, 3),
+        mystr::Str::make_exact(a, NULL, 3),
+        mystr::Str::from_i64(NULL, 5),
+        mystr::Str::from_u64(NULL, 5),
+        mystr::Str::format(NULL, "%d", 5),
+        mystr::Str::format(a, NULL),
+    };
+    for (const mystr::Str& s : made) {
+        EXPECT(!s.ok());
+        EXPECT(s.size() == 0 && s.empty());
+        EXPECT(s.get() == mystr::Str::empty_string() && s.get() != NULL);
+        EXPECT(std::strcmp(s.c_str(), "") == 0);
+        EXPECT(s.find("x").none() && !s.contains("x"));
+        EXPECT(s == mystr::Str() && s.compare(s) == 0);
+    }
+    // Zero bytes needs no text, so this one really does succeed.
+    const mystr::Str empty = mystr::Str::make_exact(a, NULL, 0);
+    EXPECT(empty.ok() && empty.size() == 0);
+    // A failed substr/replace_all is the same empty Str.
+    const mystr::Str one = mystr::Str::make(a, "one");
+    EXPECT(!one.substr(NULL, mystr::Pos(), 1).ok());
+    EXPECT(!one.replace_all(NULL, "o", "0").ok());
+    EXPECT(!one.replace_all(a, NULL, "0").ok());
+    EXPECT(!one.replace_all(a, "o", NULL).ok());
+}
+
 // View: the members std::string_view has, each against it. A View has no
 // c_str(), so the copy into an arena is the way to one, and that is checked.
 void check_view(MyArena* a) {
@@ -371,7 +409,7 @@ void check_view(MyArena* a) {
     const char raw[] = "ab\0cd";
     const mystr::View tail = mystr::Str::make_exact(a, raw, 5).view();
     const mystr::Str copy = tail.make_copy(a);
-    EXPECT(copy.valid() && copy.size() == 5);
+    EXPECT(copy.ok() && copy.size() == 5);
     EXPECT(sv(copy.view()) == std::string_view(raw, 5));
 
     // The slice forms take the view itself: a trimmed view, and a number
@@ -403,6 +441,7 @@ int main() {
     check_making(a);
     check_null(a);
     check_ordering(a);
+    check_bad_pointers(a);
     check_view(a);
     mymem_arena_destroy(a);
 

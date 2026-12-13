@@ -3019,7 +3019,7 @@ uint64_t news_cpp(Bench& bench, long n) {
         const std::string& text = bench.pieces[(std::size_t)i];
         const mystr::Str s = mystr::Str::make_exact(
             a, text.data(), text.size());
-        sum += s.valid() ? (uint64_t)s.size() : 1;
+        sum += s.ok() ? (uint64_t)s.size() : 1;
     }
     return sum;
 }
