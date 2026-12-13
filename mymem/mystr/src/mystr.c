@@ -3146,22 +3146,27 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
         return 1;
     }
 #endif
-    const int neg = n != 0 && p[0] == '-';
+    // A leading '-' or '+' is skipped, and its sign folded in without a
+    // branch: the magnitude is parsed against the unsigned 64-bit limit, so
+    // the parse is the same for both signs; a negative is in range when its
+    // magnitude is at most 2^63. Only the single value 2^63 (whose
+    // magnitude, negated, is INT64_MIN) is in range on one side only.
+    const unsigned sign = n != 0 && p[0] == '-';
     const size_t skip = n != 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
-    const uint64_t max = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
     uint64_t mag = 0;
     const int r = n - skip <= 19
-                      ? parse_digits19(p + skip, n - skip, max, &mag)
-                      : parse_digits_long(p + skip, n - skip, max, &mag);
+                      ? parse_digits19(p + skip, n - skip, UINT64_MAX, &mag)
+                      : parse_digits_long(p + skip, n - skip, UINT64_MAX, &mag);
     if (r == 0) {
         return not_a_number(what, p, n);
     }
-    if (r < 0) {
+    if (r < 0 || mag > (uint64_t)INT64_MAX + 1u ||
+        (sign == 0 && mag == (uint64_t)INT64_MAX + 1u)) {
         return out_of_range(what, p, n);
     }
     // -(mag - 1) - 1, not -(int64_t)mag: INT64_MIN's magnitude is not an
-    // int64_t.
-    *out = neg && mag != 0 ? -(int64_t)(mag - 1) - 1 : (int64_t)mag;
+    // int64_t. For a positive, sign is 0 and this is (int64_t)mag.
+    *out = sign != 0 && mag != 0 ? -(int64_t)(mag - 1) - 1 : (int64_t)mag;
     return 1;
 }
 
