@@ -17,6 +17,11 @@
             // with `_MSC_VER`, so IntelliSense must parse them as C. A C
             // compilerArgs line makes it use MSVC's C mode; without it it
             // drops ms_extensions and reports the headers as broken.
+            //
+            // Deliberately not compileCommands: a CMake tree here is configured
+            // with the VC98 cl.exe that is first on PATH, whose command lines
+            // cannot find stdint.h, and the extension prefers that file over
+            // this configuration.
             "compilerArgs": ["/TC"]
         }
     ],
