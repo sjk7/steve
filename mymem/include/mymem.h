@@ -61,7 +61,8 @@ MyArena* mymem_arena_create(size_t size);
 // the library: copy it to keep it, or to hand it to another thread.
 const char* mymem_last_error(void);
 
-// A position in an arena, counted in bytes from its start: the form to save
+// A position in an arena, counted in bytes from its start (or, for
+// mymem_slice_sub, from the start of a slice): the form to save
 // in a file or a table, because a pointer does not survive a load. It is a
 // struct of its own, not a bare uint32_t, so an offset cannot be mixed up with
 // a length, a count or a pointer, or passed where a size is wanted. It costs
@@ -286,7 +287,7 @@ MySlice* mymem_slice_str(MyArena* arena, const char* s);
 
 // A view of `len` bytes of `slice`, starting at `start`. Returns NULL,
 // changing nothing, if that range is not inside `slice`.
-MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
+MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, MyOffset start,
                          size_t len);
 
 // The bytes and their length. `data` is never NULL for a valid slice, and

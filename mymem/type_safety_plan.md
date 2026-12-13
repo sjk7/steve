@@ -34,7 +34,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Items 1, 2, 3 DONE. Items 4 to 7: not started.
+- Items 1, 2, 3, 7 DONE. Still open: 4 (push args), 5 (multi-output calls), 6 (MyInterned).
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -114,7 +114,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
 - Larger API change than 1 to 5: do it after them, with its own asm check.
 
 ### 7. mymem slices
-- [ ] `mymem_slice_sub(arena, slice, start, len)`: two adjacent `size_t`. Use
+- [x] DONE: `mymem_slice_sub` takes `MyOffset start` (documented as also a position within a slice). `mymem_slice_sub(arena, slice, start, len)`: two adjacent `size_t`. Use
   `MyOffset` for `start`, as `mymem_slice_at` does now.
 
 ## Considered and rejected
