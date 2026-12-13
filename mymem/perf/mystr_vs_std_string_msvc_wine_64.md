@@ -177,8 +177,20 @@ only if it won on MSVC and on the Mac:
 - `fields` at 8 B (0.97x, 9.9 against 9.6 ns) loses in every run, by
   0.3 ns. The string_view loop writes its views to a reused buffer; mystr
   pushes its views onto the arena, and the push's alignment and room check
-  is the fixed cost. Plain stores in place of `memset` for the 4-byte
-  alignment pad were tried and lost (0.81x).
+  is the fixed cost. MSVC's link-time code generation also leaves
+  `mystr_fields` a call, where the std loop is inlined into the benchmark,
+  and mystr loads the string pointer before it can read the length. Three
+  fixes were timed against this build, alternating runs, and all lost at
+  8 B:
+  - plain stores in place of `memset` for the 4-byte alignment pad:
+    19.0 against 15.8 ns (timed on battery, where the whole row is slower);
+  - a separate path for strings of 16 bytes or less, with the SWAR scan
+    moved out of line so the short path saves few registers, scanning
+    without branches: 13.7 against 9.9 ns (a store for every byte);
+  - the same short path scanning with branches, shaped like the std loop:
+    10.3 against 9.9 ns. MSVC still did not inline it (351 bytes).
+
+  The SWAR scan, at 9.9 ns, stays the fastest of these at 8 B.
 - The file rows tie (0.94-1.03x across runs) and are bound by Wine's file
   system and the 1 MiB copy.
 
