@@ -1323,19 +1323,22 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
     return made;
 }
 
-MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n) {
+MyInterned mystr_intern_n(MyArena* arena, const char* s, size_t n) {
 
-    return intern_in(arena, s, bounded_len(s, n));
+    MyInterned in = {intern_in(arena, s, bounded_len(s, n))};
+    return in;
 }
 
-MyStr* mystr_intern(MyArena* arena, const char* s) {
+MyInterned mystr_intern(MyArena* arena, const char* s) {
 
-    return intern_in(arena, s, strlen(s));
+    MyInterned in = {intern_in(arena, s, strlen(s))};
+    return in;
 }
 
-MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
+MyInterned mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
 
-    return intern_in(arena, s, n);
+    MyInterned in = {intern_in(arena, s, n)};
+    return in;
 }
 
 // --- Builders ----------------------------------------------------------------
@@ -2576,7 +2579,7 @@ MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice) {
     return mystr_new_exact(arena, (const char*)slice->data, slice->len);
 }
 
-MyStr* mystr_intern_slice(MyArena* arena, const MyStrView* slice) {
+MyInterned mystr_intern_slice(MyArena* arena, const MyStrView* slice) {
 
     return mystr_intern_exact(arena, (const char*)slice->data, slice->len);
 }

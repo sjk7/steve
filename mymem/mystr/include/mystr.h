@@ -331,9 +331,9 @@ MyStrView mystr_sub(const MyStr* s, MyPos start, uint32_t len);
 // The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
 MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos start, uint32_t len);
 
-// A copy of a slice's bytes as a string, and as the interned string.
+// A copy of a slice's bytes as a string (the interned form is in the
+// interning section, below).
 MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice);
-MyStr* mystr_intern_slice(MyArena* arena, const MyStrView* slice);
 
 // A view of `s` without its leading and trailing ASCII white space (space,
 // \t, \n, \v, \f, \r): both ends, the front only, or the back only.
@@ -444,14 +444,33 @@ uint32_t mystr_slice_to_double(const MyStrView* s, double* out);
 // any string; interning makes them cheap to find. The table is part of the
 // arena, so it saves and loads with it, and grows by pushing a bigger one.
 
-// The one copy of this string in `arena`, making it if it is new. NULL (see
-// mymem_last_error) if it does not fit.
-MyStr* mystr_intern_n(MyArena* arena, const char* s, size_t n);
-MyStr* mystr_intern(MyArena* arena, const char* s);
+// An interned string: one pointer, so a register by value like MyStr*. Its
+// own type, not a MyStr*, so `==` is only written between interned strings
+// (mystr_interned_eq), where it means equal text; two MyStr* from mystr_new
+// compare unequal whatever their bytes. `.s` is the string for everything
+// else, and is NULL if interning failed (see mymem_last_error).
+typedef struct MyInterned {
+    const MyStr* s;
+} MyInterned;
+
+// The one copy of this string in `arena`, making it if it is new.
+MyInterned mystr_intern_n(MyArena* arena, const char* s, size_t n);
+MyInterned mystr_intern(MyArena* arena, const char* s);
 
 // mystr_intern_n for exactly `n` bytes, with no scan for a NUL inside them:
 // the length is already the whole string (see mystr_new_exact).
-MyStr* mystr_intern_exact(MyArena* arena, const char* s, size_t n);
+MyInterned mystr_intern_exact(MyArena* arena, const char* s, size_t n);
+
+// mystr_from_slice as the interned string.
+MyInterned mystr_intern_slice(MyArena* arena, const MyStrView* slice);
+
+// 1 if `a` and `b` are the same interned string (the same arena and text),
+// else 0. This is the pointer compare interning exists for; two equal texts
+// interned in different arenas are not equal.
+static inline uint32_t mystr_interned_eq(MyInterned a, MyInterned b) {
+
+    return a.s == b.s;
+}
 
 // --- Builders ----------------------------------------------------------------
 //
@@ -597,8 +616,9 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 #define MYSTR_SPLIT_INTERN 1u
 
 // The pieces mystr_split gives, each copied out as a string of its own in
-// `arena` (interned with MYSTR_SPLIT_INTERN), in an array of `*count`
-// pointers. NULL (see mymem_last_error) if `sep` is empty or they do not fit.
+// `arena` (interned with MYSTR_SPLIT_INTERN: equal pieces are then one
+// string, so their pointers are equal), in an array of `*count` pointers.
+// NULL (see mymem_last_error) if `sep` is empty or they do not fit.
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags);
 

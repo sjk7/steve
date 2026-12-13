@@ -77,18 +77,18 @@ static void borrow(MyArena* arena) {
 /* --- 4. Interning --------------------------------------------------------
  *
  * An interned string is stored once per arena: asking again for the same
- * bytes returns the same MyStr*, so comparing pointers is enough. Handy
+ * bytes returns the same MyInterned, so mystr_interned_eq is enough. Handy
  * for keys read many times (tokens, field names, tags). */
 static void intern(MyArena* arena) {
 
-    MyStr* first = mystr_intern(arena, "content-type");
-    MyStr* again = mystr_intern(arena, "content-type");
-    MyStr* other = mystr_intern(arena, "content-length");
+    const MyInterned first = mystr_intern(arena, "content-type");
+    const MyInterned again = mystr_intern(arena, "content-type");
+    const MyInterned other = mystr_intern(arena, "content-length");
 
     printf("    same bytes -> same pointer: %s\n",
-           first == again ? "yes" : "no");
+           mystr_interned_eq(first, again) ? "yes" : "no");
     printf("    different text -> different pointer: %s\n",
-           first != other ? "yes" : "no");
+           !mystr_interned_eq(first, other) ? "yes" : "no");
 }
 
 /* --- 5. Saving and loading -----------------------------------------------
