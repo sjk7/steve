@@ -35,12 +35,28 @@ def progress(d, msg):
 
 
 def commit():
+    """The commit, and whether the tree was clean while the runs were made.
+
+    The build clone can be behind the source repo, so when MYMEM_SOURCE_REPO
+    names that repo, its commit is the one the page records.
+    """
+
+    repo = os.environ.get('MYMEM_SOURCE_REPO')
+    if repo:
+        args = ['git', '-C', repo]
+    else:
+        args = ['git']
     try:
-        return subprocess.run(['git', 'rev-parse', '--short', 'HEAD'],
+        head = subprocess.run(args + ['rev-parse', '--short', 'HEAD'],
                               capture_output=True, text=True,
                               check=True).stdout.strip()
+        dirty = subprocess.run(args + ['status', '--porcelain'],
+                               capture_output=True, text=True,
+                               check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return 'unknown'
+    where = f' ({repo})' if repo else ''
+    return head + where + (' + uncommitted edits' if dirty else '')
 
 
 def make_page(d, page, title, env_lines):
