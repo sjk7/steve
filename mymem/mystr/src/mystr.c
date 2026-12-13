@@ -3557,6 +3557,28 @@ MYSTR_HOT_HELPER uint32_t fields_into(MyStrView* views, const char* p,
     return k;
 }
 
+// mystr_fields when the room for every possible field is not committed:
+// counted first, then pushed exactly. Out of line, so the common path's
+// function keeps one copy of fields_into and saves only the registers that
+// copy needs (MSVC saves, in the prologue, every register a function uses
+// anywhere).
+static MYSTR_NOINLINE MyStrView* fields_counted(MyArena* arena, const char* p,
+                                                uint32_t len, uint32_t* count) {
+
+    const uint32_t k = fields_into(NULL, p, len);
+    MyStrView* views = (MyStrView*)mymem_arena_push(
+        arena,
+        sizeof(MyStrView),
+        k != 0 ? k : 1,
+        (uint32_t)MYMEM_ALIGNOF(MyStrView));
+    if (views == NULL) {
+        return NULL;
+    }
+    (void)fields_into(views, p, len);
+    *count = k;
+    return views;
+}
+
 MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
 
     const char* p = s != NULL ? s->bytes : "";
@@ -3575,13 +3597,7 @@ MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
         mymem_arena_discard_to(
             arena, (uint32_t)((const uchar*)(views + k) - arena->data));
     } else {
-        k = fields_into(NULL, p, len);
-        views = (MyStrView*)mymem_arena_push(
-            arena, sizeof(MyStrView), k != 0 ? k : 1, align);
-        if (views == NULL) {
-            return NULL;
-        }
-        (void)fields_into(views, p, len);
+        return fields_counted(arena, p, len, count);
     }
     *count = k;
     return views;
