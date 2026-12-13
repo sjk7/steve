@@ -52,6 +52,8 @@ def page(title, before, after):
           'changed.\n')
     print('Rows ordered worst first by the speedup after. WORSE: the speedup '
           'fell more than 10%.\n')
+    print('Bold: under 1x in all 5 after runs. A row under 1x whose range '
+          'reaches 1x is within noise, not a loss.\n')
     old, new = set(load(before)), set(load(after))
     for label, keys in (('Only in the before runs (not compared)',
                          old - new),
@@ -67,8 +69,14 @@ def load(path):
     rows = {}
     for line in open(path):
         f = line.rstrip('\n').split('\t')
-        rows[(f[0], f[1])] = (float(f[2]), float(f[3]), float(f[4][:-1]))
+        rows[(f[0], f[1])] = (float(f[2]), float(f[3]), float(f[4][:-1]), f[5])
     return rows
+
+
+def best_after(row):
+    """The best speedup of the after runs: 1x or more means it is noise."""
+
+    return max(float(x.rstrip('x')) for x in row[3].split('-'))
 
 
 args = sys.argv[1:]
@@ -81,11 +89,12 @@ else:
     before_tsv, after_tsv, sizes = args[0], args[1], args[2:]
 before, after = load(before_tsv), load(after_tsv)
 out = []
-for k, (m1, s1, x1) in after.items():
+for k, (m1, s1, x1, r1) in after.items():
     if sizes and k[0] not in sizes or k not in before:
         continue
-    m0, s0, x0 = before[k]
+    m0, s0, x0, _ = before[k]
     out.append((x1, k, m0, m1, x0, x1))
+after_ranges = {k: r for k, (_, _, _, r) in after.items()}
 out.sort()
 if args[:1] == ['--page']:
     print()
@@ -95,6 +104,8 @@ print('|---:|---|---:|---:|---:|---:|---:|---|')
 for _, k, m0, m1, x0, x1 in out:
     ch = x1 / x0
     note = ('FIXED' if x0 < 1 <= x1 else 'WORSE' if ch < 0.9 else '')
-    sp = f'**{x1:.2f}x**' if x1 < 1 else f'{x1:.2f}x'
+    # A "loss" needs the after runs to be under 1x too, not just the median.
+    lost = x1 < 1 and best_after(after_ranges[k]) < 1.0
+    sp = f'**{x1:.2f}x**' if lost else f'{x1:.2f}x'
     print(f'| {k[0]} B | {k[1]} | {m0:,.1f} | {m1:,.1f} | {x0:.2f}x | '
           f'{sp} | {ch:.2f}x | {note} |')
