@@ -1,7 +1,7 @@
 # Handoff
 
-State at commit after `52346b1`. Read `AGENTS.md` first (repo rules), then
-this file. Everything below is pushed to `main`; the tree was clean.
+State at commit after the `MyInterned` commit (search `git log` for
+"MyInterned"). Read `AGENTS.md` first (repo rules), then this file.
 
 ## Standing instructions from the user
 - Do NOT run ctest. No full benchmark runs. `--checks` and small custom tests
@@ -37,14 +37,18 @@ this file. Everything below is pushed to `main`; the tree was clean.
 - 64-byte `len` bench row fixed (it was a cache-footprint artifact, not the
   library): now cycles 256 strings.
 - One-member / small structs: `MyOffset`, `MyPos`, `MyMark`, `MyCount`,
-  `MyAlign`, `MySplit`, `MyCut`; see `type_safety_plan.md` for what each
-  prevents and the A/B results.
+  `MyAlign`, `MySplit`, `MyCut`, `MyInterned`; see `type_safety_plan.md` for
+  what each prevents and the A/B results.
+- `type_safety_plan.md` item 6, `MyInterned`: done. `mystr_intern`, `_n`,
+  `_exact`, `_slice` and `mystr_split_strs` unchanged in signature except the
+  intern functions now return `MyInterned`; `mystr_interned_eq(a, b)` is the
+  pointer compare; `.s` is the `MyStr*`. MSVC and clang-cl clean, `--checks`
+  and `mymem_test` pass (17/17), A/B of the intern rows shows no change.
+  `mystr_split_strs` still returns `MyStr**` (an array cannot hold the
+  wrapper); interning there just makes equal pointers equal.
 
 ## Open work
-1. `type_safety_plan.md` item 6, `MyInterned`: `mystr_intern*` return a
-   one-member struct so pointer `==` is only available on interned strings.
-   Largest API change; do it last, with its own asm check and A/B.
-2. `thread_local_plan.md`, none done yet. Cheapest first:
+1. `thread_local_plan.md`, none done yet. Cheapest first:
    - A1 `strerror` in `fail()` (myarena_common.c) is not thread-safe: use
      `strerror_s` on MSVC and `strerror_r` elsewhere (two POSIX flavours),
      behind `#ifdef`. Mac/Linux code cannot be built here.

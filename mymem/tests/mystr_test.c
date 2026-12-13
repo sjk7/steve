@@ -93,42 +93,43 @@ static void intern_survives_pops(void) {
 
     MyArena* ia = mymem_arena_create(1u << 20);
     assert(ia != NULL);
-    MyStr* k1 = mystr_intern(ia, "alpha");
-    assert(k1 != NULL && mystr_intern(ia, "alpha") == k1);
+    const MyStr* k1 = mystr_intern(ia, "alpha").s;
+    assert(k1 != NULL && mystr_interned_eq(mystr_intern(ia, "alpha"),
+                                           mystr_intern(ia, "alpha")));
 
     /* Pops above the index leave it intact: grow the table past several
      * doublings with fmt trims in between, and every key comes back. */
-    MyStr* keys[600];
+    MyInterned keys[600];
     char name[32];
     for (int i = 0; i < 600; ++i) {
         snprintf(name, sizeof name, "key-%d", i);
         keys[i] = mystr_intern(ia, name);
-        assert(keys[i] != NULL && strcmp(mystr_cstr(keys[i]), name) == 0);
+        assert(keys[i].s != NULL && strcmp(mystr_cstr(keys[i].s), name) == 0);
         assert(mystr_fmt(ia, "noise %d", i) != NULL);
     }
     for (int i = 0; i < 600; ++i) {
         snprintf(name, sizeof name, "key-%d", i);
-        assert(mystr_intern(ia, name) == keys[i]);
-        assert(mystr_hash(keys[i]) != 0);
+        assert(mystr_interned_eq(mystr_intern(ia, name), keys[i]));
+        assert(mystr_hash(keys[i].s) != 0);
     }
-    assert(mystr_intern(ia, "alpha") == k1);
+    assert(mystr_eq(mystr_intern(ia, "alpha").s, k1));
 
     /* Cleared: interning starts over and is consistent again. */
     mymem_arena_clear(ia);
-    MyStr* k2 = mystr_intern(ia, "alpha");
-    assert(k2 != NULL && strcmp(mystr_cstr(k2), "alpha") == 0);
-    assert(mystr_intern(ia, "alpha") == k2);
-    assert(mystr_intern(ia, "beta") != k2);
+    const MyInterned k2 = mystr_intern(ia, "alpha");
+    assert(k2.s != NULL && strcmp(mystr_cstr(k2.s), "alpha") == 0);
+    assert(mystr_interned_eq(mystr_intern(ia, "alpha"), k2));
+    assert(!mystr_interned_eq(mystr_intern(ia, "beta"), k2));
 
     /* Popped to below an interned string: that string is gone, so it is
      * made again, and found again after that. */
     const MyMark mark = mymem_arena_mark(ia);
-    MyStr* g1 = mystr_intern(ia, "gamma");
-    assert(g1 != NULL);
+    const MyInterned g1 = mystr_intern(ia, "gamma");
+    assert(g1.s != NULL);
     assert(mymem_arena_pop_to(ia, mark));
-    MyStr* g2 = mystr_intern(ia, "gamma");
-    assert(g2 != NULL && strcmp(mystr_cstr(g2), "gamma") == 0);
-    assert(mystr_intern(ia, "gamma") == g2);
+    const MyInterned g2 = mystr_intern(ia, "gamma");
+    assert(g2.s != NULL && strcmp(mystr_cstr(g2.s), "gamma") == 0);
+    assert(mystr_interned_eq(mystr_intern(ia, "gamma"), g2));
     mymem_arena_destroy(ia);
 }
 
@@ -1826,8 +1827,8 @@ static void string_functions(void) {
     assert(mystr_substr(a, s, mystr_pos(99), 1) == NULL);
     MyStr* world = mystr_from_slice(a, &w);
     assert(world != NULL && mystr_eq_cstr(world, "World"));
-    MyStr* iw = mystr_intern_slice(a, &w);
-    assert(iw != NULL && iw == mystr_intern(a, "World"));
+    const MyInterned iw = mystr_intern_slice(a, &w);
+    assert(iw.s != NULL && mystr_interned_eq(iw, mystr_intern(a, "World")));
 
     MyStr* padded = mystr_new(a, " \t\n hi there \r\v\f ");
     MyStrView t = mystr_trim(padded);
@@ -2163,12 +2164,12 @@ int mystr_test_main(void) {
     mymem_arena_destroy(tiny);
 
     /* Interning: the same bytes come back as the same string. */
-    MyStr* in1 = mystr_intern(a, "key");
-    MyStr* in2 = mystr_intern(a, "key");
-    assert(in1 != NULL && in1 == in2);
-    MyStr* in3 = mystr_intern(a, "other");
-    assert(in3 != NULL && in3 != in1);
-    assert(mystr_intern(a, "hello") != NULL);
+    const MyStr* in1 = mystr_intern(a, "key").s;
+    const MyInterned in2 = mystr_intern(a, "key");
+    assert(in1 != NULL && mystr_interned_eq(in2, mystr_intern(a, "key")));
+    const MyInterned in3 = mystr_intern(a, "other");
+    assert(in3.s != NULL && !mystr_interned_eq(in3, in2));
+    assert(mystr_intern(a, "hello").s != NULL);
     const MyOffset in1_offset = mystr_offset_of(a, in1);
 
     /* Offsets: found again by offset, in this arena. Save the offset in a
@@ -2188,7 +2189,7 @@ int mystr_test_main(void) {
     /* The loaded copy is a new address, but the same string. */
     assert(reloaded != in1 && mystr_eq(reloaded, in1));
     /* Interning works after a load too. */
-    assert(mystr_intern(loaded, "key") == reloaded);
+    assert(mystr_intern(loaded, "key").s == reloaded);
     remove(STR_FILE);
     mymem_arena_destroy(loaded);
 

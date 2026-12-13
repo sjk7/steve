@@ -124,9 +124,10 @@ static void pieces(MyArena* arena) {
 
     /* A view kept as a string, or as the one interned copy. */
     MyStr* kept = mystr_new_exact(arena, (const char*)ext.data, ext.len);
-    MyStr* interned = mystr_intern_exact(arena, (const char*)ext.data, ext.len);
+    const MyInterned interned = mystr_intern_exact(
+        arena, (const char*)ext.data, ext.len);
     CHECK(mystr_eq_cstr(kept, "pdf"));
-    CHECK(interned == mystr_intern(arena, "pdf"));
+    CHECK(interned.s == mystr_intern(arena, "pdf").s);
 
     MyStr* line = mystr_new(arena, "   name = value \n");
     show("trim", mystr_trim(line));

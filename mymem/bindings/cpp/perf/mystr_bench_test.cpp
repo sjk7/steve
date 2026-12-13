@@ -864,12 +864,12 @@ uint64_t intern_multi_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string& text = bench.pieces[(std::size_t)i];
-        sum += sum_of(mystr_intern_exact(a, text.data(), text.size()));
+        sum += sum_of(mystr_intern_exact(a, text.data(), text.size()).s);
     }
     for (long i = 0; i < n; ++i) {
         const std::string& text = bench.pieces[(std::size_t)i];
         sum += sum_of(
-            mystr_intern_exact(a, text.data(), text.size())); // lookup
+            mystr_intern_exact(a, text.data(), text.size()).s); // lookup
     }
     return sum;
 }
@@ -1889,7 +1889,8 @@ uint64_t intern_slice_mystr(Bench& bench, long n) {
     MyArena* a = bench.scratch(bench.bytes_for(n) * 2);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_intern_slice(a, &bench.int_views[(std::size_t)i]));
+        sum += sum_of(
+            mystr_intern_slice(a, &bench.int_views[(std::size_t)i]).s);
     }
     return sum;
 }

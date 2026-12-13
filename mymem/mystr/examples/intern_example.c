@@ -42,16 +42,18 @@ static void check(int ok, const char* what) {
 /* --- 1. One copy, one pointer -------------------------------------------- */
 static void one_copy(MyArena* arena) {
 
-    MyStr* a = mystr_intern(arena, "content-type");
-    MyStr* b = mystr_intern(arena, "content-type");
+    const MyInterned a = mystr_intern(arena, "content-type");
+    const MyInterned b = mystr_intern(arena, "content-type");
     MyStr* c = mystr_new(arena, "content-type");
 
-    printf("    intern twice: %s pointer\n", a == b ? "same" : "different");
+    printf("    intern twice: %s pointer\n",
+           mystr_interned_eq(a, b) ? "same" : "different");
     printf("    mystr_new:    %s pointer, but mystr_eq says %s\n",
-           a == c ? "same" : "different",
-           mystr_eq(a, c) ? "equal" : "not equal");
-    check(a == b, "interning equal text twice gives one string");
-    check(a != c && mystr_eq(a, c), "mystr_new makes its own copy");
+           a.s == c ? "same" : "different",
+           mystr_eq(a.s, c) ? "equal" : "not equal");
+    check(mystr_interned_eq(a, b) != 0,
+          "interning equal text twice gives one string");
+    check(a.s != c && mystr_eq(a.s, c), "mystr_new makes its own copy");
 }
 
 /* --- 2. Repeated text is stored once ---------------------------------------
@@ -60,10 +62,10 @@ static void one_copy(MyArena* arena) {
 static const char sentence[] =
     "the cat sat on the mat and the dog sat on the cat ";
 
-/* Split `text` at spaces and make each word with `make`. Returns the number
+/* Split `text` at spaces and copy each word with `copy`. Returns the number
  * of words. */
 static int add_words(MyArena* arena, const char* text,
-                     MyStr* (*make)(MyArena*, const char*, size_t)) {
+                     MyStr* (*copy)(MyArena*, const char*, size_t)) {
 
     int count = 0;
     const char* p = text;
@@ -71,7 +73,24 @@ static int add_words(MyArena* arena, const char* text,
         const char* space = strchr(p, ' ');
         const size_t n = space != NULL ? (size_t)(space - p) : strlen(p);
         if (n > 0) {
-            make(arena, p, n);
+            copy(arena, p, n);
+            ++count;
+        }
+        p += n + (space != NULL ? 1 : 0);
+    }
+    return count;
+}
+
+/* The same for interning, whose result is a MyInterned. */
+static int add_interned(MyArena* arena, const char* text) {
+
+    int count = 0;
+    const char* p = text;
+    while (*p != '\0') {
+        const char* space = strchr(p, ' ');
+        const size_t n = space != NULL ? (size_t)(space - p) : strlen(p);
+        if (n > 0) {
+            mystr_intern_exact(arena, p, n);
             ++count;
         }
         p += n + (space != NULL ? 1 : 0);
@@ -86,7 +105,7 @@ static void stored_once(void) {
     int words = 0;
     for (int i = 0; i < 200; ++i) {
         words += add_words(copies, sentence, mystr_new_exact);
-        add_words(interned, sentence, mystr_intern_exact);
+        add_interned(interned, sentence);
     }
     const uint32_t copy_bytes = mymem_arena_get_used(copies);
     const uint32_t intern_bytes = mymem_arena_get_used(interned);
@@ -106,9 +125,9 @@ static void stored_once(void) {
  * byte compare, the same cost for a 2-letter word as for a 40-letter one. */
 static void keywords(MyArena* arena) {
 
-    MyStr* const kw_if = mystr_intern(arena, "if");
-    MyStr* const kw_while = mystr_intern(arena, "while");
-    MyStr* const kw_return = mystr_intern(arena, "return");
+    const MyInterned kw_if = mystr_intern(arena, "if");
+    const MyInterned kw_while = mystr_intern(arena, "while");
+    const MyInterned kw_return = mystr_intern(arena, "return");
 
     static const char* const source[] = {"while",
                                          "x",
@@ -124,12 +143,12 @@ static void keywords(MyArena* arena) {
                                          "whiled"};
     int ifs = 0, whiles = 0, returns = 0, names = 0;
     for (size_t i = 0; i < sizeof source / sizeof source[0]; ++i) {
-        MyStr* token = mystr_intern(arena, source[i]);
-        if (token == kw_if) {
+        const MyInterned token = mystr_intern(arena, source[i]);
+        if (mystr_interned_eq(token, kw_if)) {
             ++ifs;
-        } else if (token == kw_while) {
+        } else if (mystr_interned_eq(token, kw_while)) {
             ++whiles;
-        } else if (token == kw_return) {
+        } else if (mystr_interned_eq(token, kw_return)) {
             ++returns;
         } else {
             ++names;
@@ -153,12 +172,12 @@ static void keywords(MyArena* arena) {
 static void two_arenas(MyArena* arena) {
 
     MyArena* other = mymem_arena_create(4096);
-    MyStr* here = mystr_intern(arena, "shared");
-    MyStr* there = mystr_intern(other, "shared");
+    const MyInterned here = mystr_intern(arena, "shared");
+    const MyInterned there = mystr_intern(other, "shared");
     printf("    same text, two arenas: %s pointer, mystr_eq says %s\n",
-           here == there ? "same" : "different",
-           mystr_eq(here, there) ? "equal" : "not equal");
-    check(here != there && mystr_eq(here, there),
+           mystr_interned_eq(here, there) ? "same" : "different",
+           mystr_eq(here.s, there.s) ? "equal" : "not equal");
+    check(!mystr_interned_eq(here, there) && mystr_eq(here.s, there.s),
           "each arena interns separately");
     mymem_arena_destroy(other);
 }
@@ -197,17 +216,17 @@ static void save_and_load(void) {
 
     const char* file = "intern_example.bin";
     MyArena* saved = mymem_arena_create(1u << 16);
-    MyStr* before = mystr_intern(saved, "content-type");
+    const MyStr* before = mystr_intern(saved, "content-type").s;
     const MyOffset offset = mystr_offset_of(saved, before);
     check(mymem_arena_save(saved, file) != 0, "save");
 
     MyArena* loaded = mymem_arena_create(1u << 16);
     check(mymem_arena_load(loaded, file) != 0, "load");
     const MyStr* at = mystr_at(loaded, offset);
-    MyStr* again = mystr_intern(loaded, "content-type");
+    const MyInterned again = mystr_intern(loaded, "content-type");
     printf("    after load, interning \"content-type\" returns the %s\n",
-           again == at ? "loaded string" : "a new string");
-    check(again == at, "the intern table survives save and load");
+           again.s == at ? "loaded string" : "a new string");
+    check(again.s == at, "the intern table survives save and load");
 
     remove(file);
     mymem_arena_destroy(saved);

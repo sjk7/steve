@@ -34,7 +34,11 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Items 1, 2, 3, 7 DONE. Item 4: done (a and b). Item 5 done (split_next and cut/rcut). Only item 6 (MyInterned) is open.
+- Items 1 to 7 DONE (item 6 `MyInterned` last: `mystr_intern*` return
+  `MyInterned`, `mystr_interned_eq` is the pointer compare; built clean on
+  MSVC and clang-cl, `--checks` and the test binary pass, A/B of the intern
+  rows shows no change; the clang-cl split_strs intern swing is run order,
+  not code, and reverses when old and new swap places).
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -104,7 +108,10 @@ Not hot-path rule: the type may appear in the public signature, but code in
   `double*` already differ; no change.
 
 ### 6. Interned strings: `MyInterned`
-- [ ] Interning exists so that `a == b` (pointer equality) means equal text,
+- [x] DONE: `MyInterned { const MyStr* s; }` from `mystr_intern`,
+  `_n`, `_exact`, `_slice`; `mystr_interned_eq(a, b)` is the pointer compare;
+  tests, examples and bench use `.s`. A/B of the intern rows: no change.
+  Interning exists so that `a == b` (pointer equality) means equal text,
   but a `MyStr*` from `mystr_new` and one from `mystr_intern` have the same
   type, so `==` on two non-interned strings compiles and is wrong.
 - Fix: `mystr_intern*` return `MyInterned { const MyStr* s; }` (8 bytes,

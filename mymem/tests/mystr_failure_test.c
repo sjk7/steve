@@ -205,15 +205,16 @@ int mystr_failure_test_main(void) {
     MyArena* one = mymem_arena_create(4096);
     MyArena* two = mymem_arena_create(4096);
     assert(one != NULL && two != NULL);
-    MyStr* one_key = mystr_intern(one, "key");
-    MyStr* two_key = mystr_intern(two, "key"); /* same bytes, other arena */
+    const MyStr* one_key = mystr_intern(one, "key").s;
+    /* same bytes, other arena */
+    const MyStr* two_key = mystr_intern(two, "key").s;
     assert(one_key != NULL && two_key != NULL);
     assert(one_key != two_key);
     assert(mystr_len(two_key) == 3 &&
            memcmp(mystr_cstr(two_key), "key", 3) == 0);
     /* Each arena still holds only its own string, found and deduplicated. */
-    assert(mystr_intern(one, "key") == one_key);
-    assert(mystr_intern(two, "key") == two_key);
+    assert(mystr_intern(one, "key").s == one_key);
+    assert(mystr_intern(two, "key").s == two_key);
     printf("  two arenas, each with its own state -> ** AS EXPECTED: no crash "
            "**\n");
 
@@ -242,7 +243,7 @@ int mystr_failure_test_main(void) {
                 text, sizeof text, "arena %d item %d ", k, i);
             memset(text + len, 'x', KEY_BYTES);
             text[len + KEY_BYTES] = '\0';
-            assert(mystr_intern(many[k], text) != NULL);
+            assert(mystr_intern(many[k], text).s != NULL);
         }
     }
     /* Snapshot arena 0's first bytes, then intern again in the last arena:
@@ -256,7 +257,7 @@ int mystr_failure_test_main(void) {
             text, sizeof text, "arena %d item %d ", ARENAS - 1, i);
         memset(text + len, 'x', KEY_BYTES);
         text[len + KEY_BYTES] = '\0';
-        assert(mystr_intern(many[ARENAS - 1], text) != NULL);
+        assert(mystr_intern(many[ARENAS - 1], text).s != NULL);
     }
     assert(mymem_arena_get_used(many[0]) == head_used);
     assert(memcmp(mymem_arena_get_data(many[0]), head, HEAD) == 0);
@@ -280,10 +281,10 @@ int mystr_failure_test_main(void) {
     assert(small != NULL);
     int interned = 0;
     char key[16];
-    MyStr* last = NULL;
+    const MyStr* last = NULL;
     for (; interned < 10000; ++interned) {
         snprintf(key, sizeof key, "item%d", interned);
-        last = mystr_intern(small, key);
+        last = mystr_intern(small, key).s;
         if (last == NULL) {
             break;
         }
@@ -301,7 +302,7 @@ int mystr_failure_test_main(void) {
      * freed arena's state either. */
     MyArena* three = mymem_arena_create(4096);
     assert(three != NULL);
-    MyStr* three_key = mystr_intern(three, "key");
+    const MyStr* three_key = mystr_intern(three, "key").s;
     assert(three_key != NULL && three_key != one_key);
     printf("  a new arena after one is destroyed -> ** AS EXPECTED: no crash "
            "**\n");
@@ -314,7 +315,7 @@ int mystr_failure_test_main(void) {
     printf("\nmystr: interning after a load\n");
     MyArena* source = mymem_arena_create(4096);
     assert(source != NULL);
-    MyStr* saved = mystr_intern(source, "saved");
+    const MyStr* saved = mystr_intern(source, "saved").s;
     assert(saved != NULL);
     const MyOffset saved_at = mystr_offset_of(source, saved);
     assert(mymem_offset_valid(saved_at));
@@ -324,7 +325,7 @@ int mystr_failure_test_main(void) {
     assert(mymem_arena_load(target, "mystr_fail_reload.bin"));
     const MyStr* reloaded = mystr_at(target, saved_at);
     assert(reloaded != NULL);
-    assert(mystr_intern(target, "saved") == reloaded);
+    assert(mystr_intern(target, "saved").s == reloaded);
     printf("  intern after load returns the loaded string -> ** AS EXPECTED "
            "**\n");
     remove("mystr_fail_reload.bin");
