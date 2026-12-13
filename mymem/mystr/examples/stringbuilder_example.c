@@ -42,13 +42,11 @@ static void build_report(MyArena* arena) {
 static void build_from_slice(MyArena* arena) {
 
     MyStr* source = mystr_new(arena, "prefix-middle-suffix");
-    /* Where the string's bytes are in the arena. */
-    const uint32_t at = mymem_arena_offset_of(arena, mystr_cstr(source));
-    MySlice* middle = mymem_slice_at(arena, at + 7, 6); /* "middle" */
+    const MyStrView middle = mystr_sub(source, 7, 6); /* "middle" */
 
     MyStrBuilder* b = mystr_builder_begin(arena);
     mystr_builder_add_cstr(b, "[");
-    mystr_builder_add_slice(b, middle);
+    mystr_builder_add_slice(b, &middle);
     mystr_builder_add_cstr(b, "]");
     MyStr* wrapped = mystr_builder_end(b);
 

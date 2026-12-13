@@ -761,7 +761,7 @@ static void search_matches_naive(void) {
         MyStr* strs[40];
         assert(n <= 40);
         for (uint32_t i = 0; i < n; ++i) {
-            strs[i] = mystr_from_slice(a, (const MySlice*)&parts[i]);
+            strs[i] = mystr_from_slice(a, &parts[i]);
             assert(strs[i] != NULL);
         }
         MyStr* back = mystr_join(a, strs, n, nd);
@@ -1649,7 +1649,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, fixed[k]);
         assert(mystr_to_double(s, &got));
         assert(mystr_slice_to_double(
-            (const MySlice*)&(MyStrView){mystr_slice(s).data,
+            &(MyStrView){mystr_slice(s).data,
                                          mystr_slice(s).len},
             &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
@@ -1675,7 +1675,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, text);
         assert(mystr_to_double(s, &got));
         assert(mystr_slice_to_double(
-            (const MySlice*)&(MyStrView){mystr_slice(s).data,
+            &(MyStrView){mystr_slice(s).data,
                                          mystr_slice(s).len},
             &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
@@ -1701,7 +1701,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, bad[k]);
         assert(!mystr_to_double(s, &v) && v == 42.0);
         assert(!mystr_slice_to_double(
-                   (const MySlice*)&(MyStrView){mystr_slice(s).data,
+                   &(MyStrView){mystr_slice(s).data,
                                                 mystr_slice(s).len},
                    &v) &&
                v == 42.0);
@@ -1726,14 +1726,14 @@ static void string_functions(void) {
     MyStr* ab = mystr_new(a, "ab");
     MyStr* b = mystr_new(a, "b");
     MyStr* hi = mystr_new(a, "\xff");
-    assert(mystr_cmp_lex(abc, abd) < 0);
-    assert(mystr_cmp_lex(abd, abc) > 0);
-    assert(mystr_cmp_lex(ab, abc) < 0); /* a prefix sorts first */
-    assert(mystr_cmp_lex(b, abc) > 0);  /* unlike mystr_cmp's length order */
-    assert(mystr_cmp(b, abc) < 0);
-    assert(mystr_cmp_lex(abc, abc) == 0);
-    assert(mystr_cmp_lex(e, ab) < 0);
-    assert(mystr_cmp_lex(hi, abc) > 0); /* bytes compare unsigned */
+    assert(mystr_cmp(abc, abd) < 0);
+    assert(mystr_cmp(abd, abc) > 0);
+    assert(mystr_cmp(ab, abc) < 0); /* a prefix sorts first */
+    assert(mystr_cmp(b, abc) > 0);  /* unlike mystr_cmp_len's length order */
+    assert(mystr_cmp_len(b, abc) < 0);
+    assert(mystr_cmp(abc, abc) == 0);
+    assert(mystr_cmp(e, ab) < 0);
+    assert(mystr_cmp(hi, abc) > 0); /* bytes compare unsigned */
     MyStr* up = mystr_new(a, "HELLO, world");
     assert(mystr_eq_nocase(s, up));
     assert(!mystr_eq_nocase(s, abc));
@@ -1749,7 +1749,7 @@ static void string_functions(void) {
         mystr_sort_by(words, 3, mystr_cmp_nocase);
         assert(mystr_eq_cstr(words[0], "Apple"));
         assert(mystr_eq_cstr(words[2], "pear"));
-        mystr_sort_by(words, 3, mystr_cmp_lex);
+        mystr_sort_by(words, 3, mystr_cmp);
         assert(mystr_eq_cstr(words[0], "Apple")); /* 'A' < 'f' < 'p' */
     }
 
@@ -1825,9 +1825,9 @@ static void string_functions(void) {
     assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
     assert(mystr_cstr(hello)[5] == '\0');
     assert(mystr_substr(a, s, 99, 1) == NULL);
-    MyStr* world = mystr_from_slice(a, (const MySlice*)&w);
+    MyStr* world = mystr_from_slice(a, &w);
     assert(world != NULL && mystr_eq_cstr(world, "World"));
-    MyStr* iw = mystr_intern_slice(a, (const MySlice*)&w);
+    MyStr* iw = mystr_intern_slice(a, &w);
     assert(iw != NULL && iw == mystr_intern(a, "World"));
 
     MyStr* padded = mystr_new(a, " \t\n hi there \r\v\f ");
@@ -1853,8 +1853,8 @@ static void string_functions(void) {
     assert(f != NULL && n == 3);
     assert(f[0].len == 1 && f[1].len == 0);
     assert(memcmp(f[2].data, "b", 1) == 0);
-    /* A view passes to the slice functions as a MySlice. */
-    assert(mymem_slice_len((const MySlice*)&f[0]) == 1);
+    /* A view passes to the slice functions as it is. */
+    assert(mystr_slice_len(&f[0]) == 1);
     f = mystr_split(a, e, ",", &n);
     assert(f != NULL && n == 1 && f[0].len == 0);
     f = mystr_split(a, mystr_new(a, "a::b::"), "::", &n);
@@ -1929,17 +1929,17 @@ static void string_functions(void) {
     MyStr* row = mystr_new(a, " 12 ,-3,2.25,x");
     f = mystr_split(a, row, ",", &n);
     assert(f != NULL && n == 4);
-    assert(!mystr_slice_to_i64((const MySlice*)&f[0], &i)); /* trim first */
+    assert(!mystr_slice_to_i64(&f[0], &i)); /* trim first */
     {
         /* " 12 " -> "12" */
-        const MyStrView tv0 = mystr_slice_trim((const MySlice*)&f[0]);
-        assert(mystr_slice_to_i64((const MySlice*)&tv0, &i) && i == 12);
+        const MyStrView tv0 = mystr_slice_trim(&f[0]);
+        assert(mystr_slice_to_i64(&tv0, &i) && i == 12);
     }
-    assert(mystr_slice_to_i64((const MySlice*)&f[1], &i) && i == -3);
-    assert(!mystr_slice_to_u64((const MySlice*)&f[1], &v));
-    assert(mystr_slice_to_double((const MySlice*)&f[2], &d) && d == 2.25);
+    assert(mystr_slice_to_i64(&f[1], &i) && i == -3);
+    assert(!mystr_slice_to_u64(&f[1], &v));
+    assert(mystr_slice_to_double(&f[2], &d) && d == 2.25);
     /* The slice is not NUL-terminated: "2.25" is followed by ",x". */
-    assert(!mystr_slice_to_double((const MySlice*)&f[3], &d));
+    assert(!mystr_slice_to_double(&f[3], &d));
     {
         /* A number longer than the stack copy goes through the heap. */
         char longnum[300];
@@ -1948,9 +1948,9 @@ static void string_functions(void) {
         longnum[sizeof longnum - 2] = '5';
         longnum[sizeof longnum - 1] = '\0';
         MyStrView lv = mystr_slice(mystr_new(a, longnum));
-        assert(mystr_slice_to_double((const MySlice*)&lv, &d) && d == 0.5);
+        assert(mystr_slice_to_double(&lv, &d) && d == 0.5);
         MyStrView sub280 = mystr_sub(mystr_new(a, longnum), 0, 280);
-        assert(mystr_slice_to_u64((const MySlice*)&sub280, &v) && v == 0);
+        assert(mystr_slice_to_u64(&sub280, &v) && v == 0);
     }
 
     mymem_arena_destroy(a);
@@ -1990,9 +1990,9 @@ int mystr_test_main(void) {
     MyStr* world = mystr_new(a, "world");
     assert(mystr_eq(hello, hello2));
     assert(!mystr_eq(hello, hell));
-    assert(mystr_cmp(hell, hello) < 0);
-    assert(mystr_cmp(hello, world) < 0);
-    assert(mystr_cmp(hello, hello2) == 0);
+    assert(mystr_cmp_len(hell, hello) < 0);
+    assert(mystr_cmp_len(hello, world) < 0);
+    assert(mystr_cmp_len(hello, hello2) == 0);
 
     /* mystr_cmp_qsort is a qsort comparator on a MyStr* array: same answer
      * as mystr_cmp, and qsort puts the strings in mystr_cmp order. */
@@ -2094,7 +2094,7 @@ int mystr_test_main(void) {
     assert(mystr_builder_add_fmt(b, "%d", 42));
     assert(mystr_builder_add_char(b, ':'));
     assert(mystr_builder_add_str(b, hello));
-    assert(mystr_builder_add_slice(b, (const MySlice*)&view));
+    assert(mystr_builder_add_slice(b, &view));
     MyStr* built = mystr_builder_end(b);
     assert(built != NULL);
     assert(strcmp(mystr_cstr(built), "id=42:hellohello") == 0);

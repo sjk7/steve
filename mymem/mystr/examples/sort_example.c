@@ -5,10 +5,10 @@
  * first sorts before, equal to, or after the second, just as qsort's does,
  * but typed, so no void* casts.
  *
- * mystr_sort, with no callback, uses mystr_cmp's order: shorter strings
- * first, then bytes. That is fast and right for grouping and lookup, but it
- * is not alphabetical ("fig" comes before "apple"). For the orders people
- * read, pass a callback, as below:
+ * mystr_sort, with no callback, sorts in byte order, as strcmp and
+ * std::sort on std::strings do: "apple" before "fig", "Zed" before "apple".
+ * For any other order (case-insensitive, descending, by a field), pass a
+ * callback, as below:
  *
  *   1. ascending,  case-sensitive    ("Apple" < "Banana" < "apple")
  *   2. descending, case-sensitive
@@ -157,13 +157,13 @@ int main(void) {
                          descending_nocase,
                          down_nocase);
 
-    /* For comparison: no callback, mystr_cmp's order, shortest first. */
+    /* For comparison: no callback, byte order. */
     MyStr* strs[WORD_COUNT];
     for (int i = 0; i < WORD_COUNT; ++i) {
         strs[i] = mystr_new(arena, words[i]);
     }
     mystr_sort(strs, WORD_COUNT);
-    printf("\n5. mystr_sort, no callback: by length, then bytes\n   ");
+    printf("\n5. mystr_sort, no callback: byte order\n   ");
     for (int i = 0; i < WORD_COUNT; ++i) {
         printf(" %s", mystr_cstr(strs[i]));
     }

@@ -798,8 +798,7 @@ uint64_t cmp_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        sum += (uint64_t)(mystr_cmp(bench.strs_at[i - 1], bench.strs_at[i]) <
-                          0);
+        sum += (uint64_t)(mystr_cmp(bench.strs_at[i - 1], bench.strs_at[i]) < 0);
     }
     return sum;
 }
@@ -1509,7 +1508,6 @@ uint64_t len_std(Bench& bench, long n) {
 }
 
 PAIR_ROW(eq_cstr, mystr_eq_cstr(a, b_text), a == b_text)
-PAIR_ROW(cmp_lex, mystr_cmp_lex(a, b) < 0, a.compare(b) < 0)
 PAIR_ROW(eq_nocase, mystr_eq_nocase(a, b),
          a.size() == b.size() &&
              std::equal(a.begin(), a.end(), b.begin(), eq_folded))
@@ -1698,12 +1696,14 @@ PARSE_ROW(to_u64_from_chars, uint64_t, uint_strs, mystr_to_u64(s, &v),
           std_parse(bench.uints[(std::size_t)i], &v))
 PARSE_VIEW_ROW(
     slice_to_i64, int64_t,
-    mystr_slice_to_i64((const MySlice*)&bench.int_blocks[(std::size_t)i * 32],
+    mystr_slice_to_i64(reinterpret_cast<const MyStrView*>(
+        &bench.int_blocks[(std::size_t)i * 32]),
                        &v),
     std_parse(bench.ints[(std::size_t)i], &v))
 PARSE_VIEW_ROW(
     slice_to_u64, uint64_t,
-    mystr_slice_to_u64((const MySlice*)&bench.uint_blocks[(std::size_t)i * 32],
+    mystr_slice_to_u64(reinterpret_cast<const MyStrView*>(
+        &bench.uint_blocks[(std::size_t)i * 32]),
                        &v),
     std_parse(bench.uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
@@ -1711,7 +1711,7 @@ PARSE_ROW(to_double_from_chars, double, double_strs, mystr_to_double(s, &v),
           std_parse(bench.doubles[(std::size_t)i], &v))
 PARSE_VIEW_ROW(slice_to_double, double,
                mystr_slice_to_double(
-                   (const MySlice*)&bench.double_views[(std::size_t)i], &v),
+                   &bench.double_views[(std::size_t)i], &v),
                std_parse(bench.doubles[(std::size_t)i], &v))
 #endif
 
@@ -1824,7 +1824,7 @@ uint64_t slice_trim_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += slice_sum(mystr_slice_trim(
-            (const MySlice*)&bench.padded_views[(std::size_t)i]));
+            &bench.padded_views[(std::size_t)i]));
     }
     return sum;
 }
@@ -1851,7 +1851,7 @@ uint64_t from_slice_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_from_slice(
-            a, (const MySlice*)&bench.int_views[(std::size_t)i]));
+            a, &bench.int_views[(std::size_t)i]));
     }
     return sum;
 }
@@ -1875,7 +1875,7 @@ uint64_t intern_slice_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         sum += sum_of(mystr_intern_slice(
-            a, (const MySlice*)&bench.int_views[(std::size_t)i]));
+            a, &bench.int_views[(std::size_t)i]));
     }
     return sum;
 }
@@ -2847,7 +2847,7 @@ int run_checks() {
                 bad += mystr_rfind_char(s, ':') != (uint32_t)t.rfind(':');
                 if (i > 0) {
                     const std::string& u = bench.pieces[i - 1];
-                    bad += (mystr_cmp_lex(p, s) < 0) != (u.compare(t) < 0);
+                    bad += (mystr_cmp(p, s) < 0) != (u.compare(t) < 0);
                     bad += mystr_eq_cstr(p, t.c_str()) != (u == t ? 1u : 0u);
                 }
                 const MyStr* up = mystr_to_upper(a, s);
@@ -2868,7 +2868,7 @@ int run_checks() {
                 bad += !mystr_to_double(ds, &dv) ||
                        dv != std::stod(bench.doubles[i]);
                 bad += !mystr_slice_to_double(
-                           (const MySlice*)&bench.double_views[i], &dv) ||
+                           &bench.double_views[i], &dv) ||
                        dv != std::stod(bench.doubles[i]);
 #ifdef HAVE_STRING_VIEW
                 const MyStrView tr = mystr_trim(ps);
@@ -3218,7 +3218,6 @@ int main(int argc, char** argv) {
          0},
         {"count vs find loop", count_mystr, count_std, 0},
         {"eq_cstr vs == const char*", eq_cstr_mystr, eq_cstr_std, 0},
-        {"cmp_lex vs compare", cmp_lex_mystr, cmp_lex_std, 0},
         {"eq_nocase vs std::equal", eq_nocase_mystr, eq_nocase_std, 0},
         {"cmp_nocase vs lexicographical_compare",
          cmp_nocase_mystr,
