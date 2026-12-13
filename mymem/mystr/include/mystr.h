@@ -12,6 +12,22 @@
 // by offset (a uint32_t) in anything that is saved; a MyStr* is only ever
 // obtained from the arena being used.
 //
+// Rules that are easy to get wrong (each is repeated where it applies):
+//  - Anything that makes a string returns NULL when the arena is full. Check
+//    it before mystr_len or mystr_cstr, which do not accept NULL (they assert
+//    in builds without NDEBUG). The searches and compares accept NULL as "".
+//  - mystr_cmp, mystr_sort and mystr_cmp_qsort are alphabetical by bytes, as
+//    strcmp is. Only mystr_cmp_len groups by length, and says so.
+//  - A MyStrView (from mystr_slice, mystr_sub, mystr_trim, mystr_split, ...)
+//    points into its string and dies with it: when the arena is cleared,
+//    popped or destroyed. Keep the bytes with mystr_from_slice.
+//  - Lengths and offsets are uint32_t, so a string is under 4 GiB (and under
+//    the arena's own limit, MYMEM_MAX_SIZE). MYSTR_NPOS (0xFFFFFFFF) means
+//    "not found" / "to the end".
+//  - mystr_new_n stops at a NUL; the *_exact functions copy n bytes as given
+//    and need n readable bytes. Use *_exact only for a length you know.
+//  - A needle, separator or set is a C string, so it cannot hold a NUL byte.
+//
 // Speed: the small accessors (mystr_eq, a builder add) are calls. Built with
 // link-time optimisation (-flto, or MSVC's /GL and /LTCG) against the static
 // library, the linker inlines them into the caller's loops, as if they were
