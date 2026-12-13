@@ -3328,6 +3328,38 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     const uint32_t len = s != NULL ? s->head.len : 0;
     const size_t fn = small_len(from);
     const size_t tn = small_len(to);
+#if defined(_MSC_VER) && defined(__clang__)
+    // A short string and a shorter replacement (clang-cl): one pass, each
+    // match found by comparing in place and the result written as it goes,
+    // with no search call per match and no second look at the bytes.
+    if (len <= 32 && fn >= 2 && fn <= 8 && tn < fn) {
+        MyStr* out = alloc(arena, len);
+        if (out == NULL) {
+            return NULL;
+        }
+        char* d = out->bytes;
+        uint32_t i = 0;
+        uint32_t done = 0;
+        while (i < len) {
+            if (done < most && len - i >= fn && src[i] == from[0]) {
+                size_t k = 1;
+                while (k < fn && src[i + k] == from[k]) {
+                    ++k;
+                }
+                if (k == fn) {
+                    for (size_t j = 0; j < tn; ++j) {
+                        *d++ = to[j];
+                    }
+                    i += (uint32_t)fn;
+                    ++done;
+                    continue;
+                }
+            }
+            *d++ = src[i++];
+        }
+        return finish(arena, out, (uint32_t)(d - out->bytes));
+    }
+#endif
     uint32_t at = fn == 0 || fn > len ? MYSTR_NPOS
                                       : find_in(src, len, 0, from, fn);
     if (at == MYSTR_NPOS) {
