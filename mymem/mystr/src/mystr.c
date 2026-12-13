@@ -3031,6 +3031,39 @@ static int parse_digits_long(const char* p, size_t n, uint64_t max,
 static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
 
     static const char what[] = "a 64-bit integer";
+#if defined(_MSC_VER) && defined(__clang__)
+    // clang-cl turns the sign test below into selects, so where the first
+    // digit is read waits on the first byte. A number that starts with a
+    // digit (most do) takes a branch instead, which the CPU can guess and run
+    // ahead of.
+    if (n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
+        uint64_t v = 0;
+        const int r = parse_digits19(p, n, (uint64_t)INT64_MAX, &v);
+        if (r == 0) {
+            return not_a_number(what, p, n);
+        }
+        if (r < 0) {
+            return out_of_range(what, p, n);
+        }
+        *out = (int64_t)v;
+        return 1;
+    }
+    // The same for a '-' and then a digit: the magnitude may be 2^63, which
+    // negated wraps to INT64_MIN.
+    if (n - 2 < 19 && p[0] == '-' && (unsigned)((uchar)p[1] - '0') <= 9) {
+        uint64_t v = 0;
+        const int r =
+            parse_digits19(p + 1, n - 1, (uint64_t)INT64_MAX + 1u, &v);
+        if (r == 0) {
+            return not_a_number(what, p, n);
+        }
+        if (r < 0) {
+            return out_of_range(what, p, n);
+        }
+        *out = (int64_t)(0 - v);
+        return 1;
+    }
+#endif
     const int neg = n != 0 && p[0] == '-';
     const size_t skip = n != 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
     const uint64_t max = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
