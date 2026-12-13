@@ -1,0 +1,19 @@
+{
+    "configurations": [
+        {
+            "name": "Win32",
+            "includePath": [
+                "${workspaceFolder}/mymem/include",
+                "${workspaceFolder}/mymem/mystr/include",
+                "${workspaceFolder}/mymem/bindings/cpp",
+                "${workspaceFolder}/mymem/mystr/bindings/cpp"
+            ],
+            "defines": [],
+            "cppStandard": "c++17",
+            "cStandard": "c11",
+            "intelliSenseMode": "windows-msvc-x64",
+            "compileCommands": ""
+        }
+    ],
+    "version": 4
+}
