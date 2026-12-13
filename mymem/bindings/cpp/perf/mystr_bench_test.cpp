@@ -418,6 +418,9 @@ struct Bench {
     // The std side: "k123:xxx...", and the same pieces padded with white
     // space, with every 4th byte a ',', and numbers as text.
     std::vector<std::string> pieces;
+    // The pieces by pointer, as strs_at holds the mystr side, so the len row
+    // reads both sides through the same kind of array.
+    std::vector<const std::string*> pieces_at;
     std::vector<std::string> padded;  // "  " + piece + " \n"
     std::vector<std::string> csv;     // the piece with every 4th byte a ','
     std::vector<std::string> ints;    // number_for(i) as text
@@ -1279,6 +1282,9 @@ Bench::Bench(long size, long n)
     made = start_arena(count * (4 * sizeof(MyStrView) + 13 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
+    for (const std::string& piece : pieces) {
+        pieces_at.push_back(&piece);
+    }
     padded_strs_at = array_of(made, padded_strs, n);
     csv_strs_at = array_of(made, csv_strs, n);
     int_strs_at = array_of(made, int_strs, n);
@@ -1503,8 +1509,8 @@ uint64_t len_std(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 +
-               (uint64_t)bench.pieces[(std::size_t)(i & (kLenSpan - 1))].size();
+        sum += 1 + (uint64_t)bench.pieces_at[(std::size_t)(i & (kLenSpan - 1))]
+                       ->size();
     }
     return sum;
 }
