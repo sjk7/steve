@@ -70,6 +70,16 @@ static MYMEM_COLD MyStr* too_long(size_t n) {
     return NULL;
 }
 
+// The bytes one string of length n occupies: its header, its n bytes, the NUL
+// and the rounding that keeps the next string 4-aligned. The rounding is not
+// slack for its own sake: three lengths in four left the top misaligned and
+// the next push paid a padded memset (case mapping at 8 bytes measured 9.7 ns
+// against 6.3 at 7, for that alone).
+MYSTR_HOT_HELPER size_t mystr_slot_bytes(size_t n) {
+
+    return (sizeof(MyStr) + n + 1u + 3u) & ~(size_t)3;
+}
+
 // mymem_arena_push for space the caller writes itself: inline when the room
 // is already committed, the real push (padding, commit, failure message)
 // otherwise. A NULL always comes from the real push, so the message is set.
@@ -87,15 +97,13 @@ static MyStr* alloc(MyArena* arena, size_t n) {
     if ((uint64_t)n > MYSTR_MAX_LEN) {
         return too_long(n);
     }
-    // Rounded up to 4, as new_exact's push is, so the NEXT string starts
-    // aligned: three lengths in four otherwise left the top misaligned and
-    // the next push paid a padded memset (case mapping at 8 bytes measured
-    // 9.7 ns against 6.3 at 7, for that alone).
-    return (MyStr*)push(arena,
-                        (sizeof(MyStr) + n + 1 + 3) & ~(size_t)3,
+    return (MyStr*)push(arena, mystr_slot_bytes(n),
                         (uint32_t)MYMEM_ALIGNOF(MyStr));
 }
 
+// The one place a string's header is written: the length, a hash not yet
+// computed, the arena that owns it, and the NUL after the bytes. Every make
+// ends here, so there is one definition of what a valid string's header is.
 static MyStr* finish(MyArena* arena, MyStr* s, uint32_t n) {
 
     s->head.len = n;
@@ -156,8 +164,7 @@ MYSTR_HOT const MyStr* mystr_first(const MyArena* arena) {
 MYSTR_HOT const MyStr* mystr_next(const MyArena* arena, const MyStr* s) {
 
     const uint32_t at = (uint32_t)((const uchar*)(const void*)s - arena->data) +
-                        (((uint32_t)sizeof(MyStr) + s->head.len + 4u) &
-                         ~(uint32_t)3);
+                        (uint32_t)mystr_slot_bytes(s->head.len);
     return at < arena->used_bytes
                ? (const MyStr*)(const void*)(arena->data + at)
                : NULL;
@@ -276,7 +283,7 @@ static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
     // len is 3 mod 4, so three strings in four used to leave the top
     // misaligned and every later push paid a padded memset. Rounding costs at
     // most 3 bytes of slack and takes the padding off the hot path.
-    const size_t need = (sizeof(MyStr) + len + 1 + 3) & ~(size_t)3;
+    const size_t need = mystr_slot_bytes(len);
     // The common case writes the string first and moves the arena's top
     // last. The bytes are stored as chars, which may alias anything, so a
     // top bumped *before* them had to be reloaded from memory on the next
@@ -312,10 +319,7 @@ static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
     // back from memory by a caller that hashes the new string straight away.
     // Written last, the 0 just stored in hash is still known.
     mystr_copy_short(out->bytes, s, len);
-    out->bytes[len] = '\0';
-    out->head.len = (uint32_t)len;
-    out->hash = 0;
-    out->arena = arena->id;
+    finish(arena, out, (uint32_t)len);
     if (fast) {
         arena->used_bytes = at + (uint32_t)need;
     }
@@ -341,8 +345,7 @@ MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
         // new_exact_other). `need <` room keeps the exact fit, which needs a
         // commit for whatever follows, on the slow path.
         const uint32_t at = arena->used_bytes;
-        const uint32_t need = ((uint32_t)sizeof(MyStr) + (uint32_t)len + 4u) &
-                              ~(uint32_t)3;
+        const uint32_t need = (uint32_t)mystr_slot_bytes(len);
         if ((at & 3u) == 0 && need < arena->committed_bytes - at) {
             MyStr* out = (MyStr*)(void*)(arena->data + at);
 #ifdef MYMEM_ASAN
@@ -351,12 +354,8 @@ MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
             // Bytes and NUL first, header last, top moved last: see
             // new_exact_other for why that order.
             mystr_copy_short(out->bytes, s, len);
-            out->bytes[len] = '\0';
-            out->head.len = (uint32_t)len;
-            out->hash = 0;
-            out->arena = arena->id;
             arena->used_bytes = at + need;
-            return out;
+            return finish(arena, out, (uint32_t)len);
         }
     }
     return new_exact_other(arena, s, len);

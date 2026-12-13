@@ -20,8 +20,9 @@
 // as one: null stays null, and the header's NULL rules are unchanged.
 #include "mymem.hpp"
 #include "mystr.h"
-#include <cstddef>
 #include <algorithm>
+#include <cassert>
+#include <cstddef>
 #include <cstring>
 #if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #include <string_view>
@@ -170,36 +171,46 @@ class View {
     MyStrView v;
 };
 
-// A string: one pointer to a MyStr somebody's arena owns. A default Str() is
-// null, and every member reads it as the empty string, as the C searches do:
-// size() and length() are 0, c_str() is "", empty() is true. Nothing here
-// faults on a default Str, and valid() says which one you have.
+// A string: one pointer to a MyStr somebody's arena owns. A Str is never
+// null: the default, a failed make and a null MyStr all hold one static
+// empty string, so every member reads it and size() is one load with no
+// branch, as std::string_view::size is. ok() is false only when the make
+// that built it did not fit.
 class Str {
   public:
-    Str() : s(NULL) {}
+    Str() : s(empty_string()) {}
     // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
-    // design
-    Str(const MyStr* s) : s(s) {}
+    // design. A NULL (a failed make) becomes the empty string, as every
+    // member used to read it. A copy of an existing Str uses the compiler's
+    // copy constructor instead: no test on that path, which is the hot one.
+    Str(const MyStr* p) : s(p != NULL ? p : empty_string()) {}
     // NOLINTNEXTLINE(google-explicit-constructor): the C interned form
-    Str(MyInterned in) : s(in.s) {}
+    Str(MyInterned in) : s(in.s != NULL ? in.s : empty_string()) {}
+    // One load, no test: only the pointer-to-Str path can meet a null, and
+    // that is where the conversion above spends its compare.
+    Str(const Str&) = default;
+    Str& operator=(const Str&) = default;
 
     // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
     operator const MyStr*() const { return s; }
 
     const MyStr* get() const { return s; }
-    bool valid() const { return s != NULL; }
+    // False only when the make that built this did not fit (a null MyStr
+    // became the empty string).
+    bool ok() const { return s != empty_string(); }
 
-    // Length and bytes: one inline load, as std::string_view::size is. Null is
-    // 0 and "", the same as a failed make, which the C treats as the empty
-    // string too. The compare is the one cost std::string::size does not pay,
-    // and it is what makes a default Str safe. Removing it means biasing every
-    // MyStr pointer by a fixed offset so a null Str reads a null page instead:
-    // a layout change across the C API and the arena push, not a header edit.
-    uint32_t size() const { return s != NULL ? mystr_len(s) : 0u; }
-    // std::string's name for the same read.
+    // Length and bytes: one inline load, exactly as std::string_view::size,
+    // because s is never null. length() is std::string's name for it.
+    uint32_t size() const { return mystr_len(s); }
     uint32_t length() const { return size(); }
-    bool empty() const { return s == NULL || mystr_len(s) == 0; }
-    const char* c_str() const { return s != NULL ? mystr_cstr(s) : ""; }
+    bool empty() const { return mystr_len(s) == 0; }
+    const char* c_str() const { return mystr_cstr(s); }
+
+    // The static empty string every default or failed Str holds. Never null.
+    static const MyStr* empty_string() {
+
+        return (const MyStr*)(const void*)empty_string_storage_;
+    }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
     // first, as std::string's == does.
@@ -207,15 +218,7 @@ class Str {
     bool operator!=(Str o) const { return mystr_eq(s, o.s) == 0; }
     bool operator==(const char* t) const { return mystr_eq_cstr(s, t) != 0; }
     bool operator!=(const char* t) const { return mystr_eq_cstr(s, t) == 0; }
-    // mystr_cmp needs two real strings, so a null side is the empty one here:
-    // the class answers for a default Str instead of reading through NULL.
-    int compare(Str o) const {
-
-        if (s == NULL || o.s == NULL) {
-            return (s != NULL) - (o.s != NULL); // null is the empty string
-        }
-        return mystr_cmp(s, o.s);
-    }
+    int compare(Str o) const { return mystr_cmp(s, o.s); }
     bool operator<(Str o) const { return compare(o) < 0; }
     bool operator<=(Str o) const { return compare(o) <= 0; }
     bool operator>(Str o) const { return compare(o) > 0; }
@@ -248,70 +251,111 @@ class Str {
         return mystr_ends_with(s, suffix) != 0;
     }
 
-    // Views: no copy, no allocation, no failure. Null is the empty view, as
-    // it is the empty string to the rest of the class.
-    View view() const { return s != NULL ? View(mystr_slice(s)) : View(); }
+    // Views: no copy, no allocation, no failure.
+    View view() const { return View(mystr_slice(s)); }
     View sub(Pos start, uint32_t len) const {
 
-        return s != NULL ? View(mystr_sub(s, start, len)) : View();
+        return View(mystr_sub(s, start, len));
     }
-    View trim() const { return s != NULL ? View(mystr_trim(s)) : View(); }
-    View trim_left() const {
+    View trim() const { return View(mystr_trim(s)); }
+    View trim_left() const { return View(mystr_trim_left(s)); }
+    View trim_right() const { return View(mystr_trim_right(s)); }
 
-        return s != NULL ? View(mystr_trim_left(s)) : View();
-    }
-    View trim_right() const {
-
-        return s != NULL ? View(mystr_trim_right(s)) : View();
-    }
-
-    // Strings made from this one, each in `arena` (invalid() if it does not
-    // fit: check before size() or c_str()).
+    // Making a string in `arena`. A null arena or a null text is a caller
+    // bug: it asserts in a test build and, in a release build, gives the
+    // empty Str (ok() false) instead of the fault the C call would take.
+    // A full arena is the same: empty, ok() false, mymem_last_error() set.
     Str substr(MyArena* arena, Pos start, uint32_t len) const {
 
+        if (!need_arena(arena)) {
+            return Str();
+        }
         return mystr_substr(arena, s, start, len);
     }
     Str replace_all(MyArena* arena, const char* from, const char* to) const {
 
+        if (!need_arena(arena) || !need_text(from) || !need_text(to)) {
+            return Str();
+        }
         return mystr_replace_all(arena, s, from, to);
     }
 
-    // Making a string in `arena`, from a C string, a length, a number, or a
-    // printf format.
     static Str make(MyArena* arena, const char* text) {
 
+        if (!need_arena(arena) || !need_text(text)) {
+            return Str();
+        }
         return mystr_new(arena, text);
     }
     static Str make_n(MyArena* arena, const char* text, std::size_t n) {
 
+        if (!need_arena(arena) || (n != 0 && !need_text(text))) {
+            return Str();
+        }
         return mystr_new_n(arena, text, n);
     }
     static Str make_exact(MyArena* arena, const char* text, std::size_t n) {
 
+        if (!need_arena(arena) || (n != 0 && !need_text(text))) {
+            return Str();
+        }
         return mystr_new_exact(arena, text, n);
     }
     static Str from_i64(MyArena* arena, int64_t v) {
 
+        if (!need_arena(arena)) {
+            return Str();
+        }
         return mystr_from_i64(arena, v);
     }
     static Str from_u64(MyArena* arena, uint64_t v) {
 
+        if (!need_arena(arena)) {
+            return Str();
+        }
         return mystr_from_u64(arena, v);
     }
     template <typename... Args>
     static Str format(MyArena* arena, const char* fmt, Args... args) {
 
+        if (!need_arena(arena) || !need_text(fmt)) {
+            return Str();
+        }
         return mystr_fmt(arena, fmt, args...);
     }
 
+  private:
+    // A caller's pointers, checked once at the edge of the class: assert in
+    // a test build, false in a release build so the make returns the empty
+    // Str instead of faulting.
+    static bool need_arena(const MyArena* arena) {
+
+        assert(arena != NULL && "mystr::Str: null arena (make needs one)");
+        return arena != NULL;
+    }
+    static bool need_text(const char* text) {
+
+        assert(text != NULL && "mystr::Str: null text pointer");
+        return text != NULL;
+    }
+
+  public:
     // Reading it back as a number: 1 if the whole string is one, else 0.
     bool to_i64(int64_t* out) const { return mystr_to_i64(s, out) != 0; }
     bool to_u64(uint64_t* out) const { return mystr_to_u64(s, out) != 0; }
     bool to_double(double* out) const { return mystr_to_double(s, out) != 0; }
 
   private:
+    // A real 12-byte header of zeros (len, hash, arena): c_str() reads the
+    // NUL that the next byte, the end of the object, holds. In-class and
+    // static, so it costs no storage in a Str and needs no out-of-line
+    // definition (C++11, no inline variables).
+    alignas(uint32_t) static const unsigned char empty_string_storage_[16];
     const MyStr* s;
 };
+
+// 12 header bytes and 4 of NUL, so c_str() reads a terminator too.
+const unsigned char Str::empty_string_storage_[16] = {};
 
 inline Str View::make_copy(MyArena* arena) const {
 
