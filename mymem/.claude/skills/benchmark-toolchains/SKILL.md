@@ -35,6 +35,10 @@ description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstrin
 - `mystr_bench_test --only TEXT` times just the rows whose label contains
   TEXT: use it for A/B work on one function (alternate old and new binaries,
   several runs each, and compare medians).
+- `scripts/bench.py <exe> <runs-dir> [runs]` runs N timed passes one at a
+  time and prints a flushed line per run (`run 3/5: ok, 39 s, 198 lines`).
+  Use it, never a bare exe in a loop, so the user sees progress; `run5.py`
+  calls it for its five runs.
 - A full run prints, per piece size (8 B, then 64 B), one line per row:
   `label  mystr-ns  std-ns  speedup`.
 

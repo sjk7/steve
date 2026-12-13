@@ -112,19 +112,12 @@ def main():
     for name in os.listdir(d):
         if name.startswith('run') or name in ('runs.tsv', 'progress.txt'):
             os.remove(os.path.join(d, name))
-    r = subprocess.run([exe, '--checks'], capture_output=True, text=True,
-                       timeout=300)
-    if r.returncode != 0 or r.stdout or r.stderr:
-        progress(d, 'checks failed')
-        sys.exit(f'--checks exit {r.returncode}:\n{r.stdout}{r.stderr}')
-    for i in range(1, 6):
-        r = subprocess.run([exe], capture_output=True, timeout=300)
-        if r.returncode != 0:
-            progress(d, f'run {i} failed')
-            sys.exit(f'run {i} exit {r.returncode}')
-        with open(os.path.join(d, f'run{i}.txt'), 'wb') as f:
-            f.write(r.stdout)
-        progress(d, f'run {i}/5 ok')
+    # bench.py runs the five passes one at a time and prints a line per run,
+    # so progress shows while the command is still going.
+    if subprocess.run([sys.executable, os.path.join(HERE, 'bench.py'), exe, d],
+                      text=True).returncode != 0:
+        progress(d, 'a timed run failed')
+        sys.exit(1)
     make_page(d, page, title, env_lines)
     progress(d, 'done')
 
