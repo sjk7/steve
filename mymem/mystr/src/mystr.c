@@ -4800,8 +4800,14 @@ uint32_t mystr_glob(const MyStr* s, const char* pattern) {
     const uint32_t len = s != NULL ? s->head.len : 0;
     const uchar* q = (const uchar*)pattern;
     const size_t qn = small_len(pattern);
-    const uchar* star = (const uchar*)memchr(q, '*', qn);
-    if (star == NULL) {
+    // The pattern is short: plain loops find its '*'s, where memchr is a
+    // call each time (an out-of-line CRT call on MSVC, which made an 8-byte
+    // match lose to an inline matcher, 0.81x).
+    const uchar* star = q;
+    while (star != q + qn && *star != '*') {
+        ++star;
+    }
+    if (star == q + qn) {
         return qn == len && segment_matches(p, q, len);
     }
     // The first segment, at the start.
@@ -4824,14 +4830,20 @@ uint32_t mystr_glob(const MyStr* s, const char* pattern) {
     const uint32_t end = len - tail;
     const uchar* seg = star + 1;
     while (seg < last_star) {
-        const uchar* next = (const uchar*)memchr(
-            seg, '*', (size_t)(last_star - seg) + 1);
+        // The segment up to the next '*' (last_star at the latest), noting
+        // any '?' on the way.
+        const uchar* next = seg;
+        int any = 0;
+        while (*next != '*') {
+            any |= *next == '?';
+            ++next;
+        }
         const uint32_t sn = (uint32_t)(next - seg);
         if (sn != 0) {
             if (sn > end - at) {
                 return 0;
             }
-            if (memchr(seg, '?', sn) == NULL) {
+            if (!any) {
                 const uint32_t f = find_in(
                     (const char*)p, end, at, (const char*)seg, sn);
                 if (f == MYSTR_NPOS) {
