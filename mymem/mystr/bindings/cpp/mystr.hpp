@@ -22,6 +22,7 @@
 #include "mystr.h"
 #include <cstddef>
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #include <string_view>
@@ -189,17 +190,29 @@ class Str {
     const MyStr* get() const { return s; }
     bool valid() const { return s != NULL; }
 
-    // Length and bytes: the C in-place reads, no call, and no NULL test:
-    // size() must be one load, as std::string_view::size is (a branch here
-    // costs 2x in the len row). Null is not valid for size(), as it is not
-    // for mystr_len; ask valid() first.
-    uint32_t size() const { return mystr_len(s); }
+    // The pointer size() and c_str() read. A release build is the pointer and
+    // nothing else; a test build asserts with the method that was called, so
+    // a null Str shows up at its first use, not as a fault at address 0.
+    const MyStr* need_string(const char* what) const {
+
+#if defined(NDEBUG)
+        (void)what;
+#endif
+        assert(s != NULL && what != NULL);
+        return s;
+    }
+
+    // Length and bytes: the C in-place reads, no call, and no NULL test in a
+    // release build: size() must be one load, as std::string_view::size is
+    // (a branch here costs 2x in the len row). A test build asserts instead,
+    // so a null Str used as a string says so by line.
+    uint32_t size() const { return mystr_len(need_string("size()")); }
     // std::string's name for the same read; one load, no branch.
-    uint32_t length() const { return size(); }
+    uint32_t length() const { return mystr_len(need_string("length()")); }
     // The one that does accept null: "no string" is empty, as the searches
     // read it as "".
     bool empty() const { return s == NULL || mystr_len(s) == 0; }
-    const char* c_str() const { return mystr_cstr(s); }
+    const char* c_str() const { return mystr_cstr(need_string("c_str()")); }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
     // first, as std::string's == does.
