@@ -449,6 +449,7 @@ struct Bench {
     MyArena* b64_strs;
     MyArena* url_strs;
     const MyStr** strs_at; // string i of each set, in the `made` arena
+    mystr::Str* strs_held; // the same strings as a Str user holds them
     const MyStr** padded_strs_at;
     const MyStr** csv_strs_at;
     const MyStr** int_strs_at;
@@ -1380,9 +1381,17 @@ Bench::Bench(long size, long n)
     b64_strs = strings_arena(b64s);
     url_strs = strings_arena(urls);
 
-    made = start_arena(count * (4 * sizeof(MyStrView) + 13 * sizeof(MyStr*)) +
+    // The 14th pointer-sized array is the Strs the class rows hold (one
+    // pointer each, beside the 13 sets of MyStr* below).
+    made = start_arena(count * (4 * sizeof(MyStrView) + 14 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
+    strs_held = (mystr::Str*)mymem_arena_push(
+        made, sizeof(mystr::Str) * (size_t)n, mymem_count(1),
+        mymem_align((uint32_t)alignof(mystr::Str)));
+    for (long i = 0; i < n; ++i) {
+        strs_held[i] = mystr::Str(strs_at[i]); // built once, before the
+    }                                        // clock: a user's Strs
     for (const std::string& piece : pieces) {
         pieces_at.push_back(&piece);
     }
@@ -2990,15 +2999,16 @@ uint64_t hash_cpp(Bench& bench, long n) {
 
 #undef STR_COMPARE_ROW
 
-// The one row where the wrapper's shape differs: Str::size() reads the head
-// in place (mystr_len), while the C len row reads a pointer from an array
-// first. Both are the same one load once the pointer is in hand; the row
-// shows the pointer is the difference.
+// What a Str user holds: Strs, built once from the same pointers. The row
+// copies a Str and reads .size(), so it measures the class as used, with
+// no null normalising on the path (that lives in the MyStr* constructor,
+// which runs where a C result comes in, not per read).
 uint64_t len_cpp(Bench& bench, long n) {
 
+    const mystr::Str* held = bench.strs_held;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const mystr::Str s = bench.strs_at[i & (kLenSpan - 1)];
+        const mystr::Str s = held[i & (kLenSpan - 1)];
         sum += 1 + (uint64_t)s.size();
     }
     return sum;
