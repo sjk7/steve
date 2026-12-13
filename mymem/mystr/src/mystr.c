@@ -3482,20 +3482,39 @@ MYSTR_HOT_HELPER uint32_t fields_into(MyStrView* views, const char* p,
         // word for the first byte.
         const uint64_t prev_sp = (sp << 8) | (in_field ? 0u : 0x80u);
         const uint64_t prev_word = (word << 8) | (in_field ? 0x80u : 0u);
-        uint64_t edges = (word & prev_sp) | (sp & prev_word);
-        while (edges != 0) {
-            const uint32_t at = i + (low_bit(edges) >> 3);
-            if (!in_field) {
-                start = at;
-            } else {
-                if (views != NULL) {
-                    views[k].data = (const uchar*)p + start;
-                    views[k].len = at - start;
-                }
-                ++k;
+        // Starts and ends as two masks, paired in order: a field open from
+        // the word before takes the first end, then each start the end
+        // after it, and a start with none is left open. One step per field,
+        // not one per edge with a flag to flip.
+        uint64_t starts = word & prev_sp;
+        uint64_t ends = sp & prev_word;
+        if (in_field) {
+            if (ends == 0) {
+                continue; // the whole word is inside the open field
             }
-            in_field = !in_field;
-            edges &= edges - 1;
+            const uint32_t at = i + (low_bit(ends) >> 3);
+            if (views != NULL) {
+                views[k].data = (const uchar*)p + start;
+                views[k].len = at - start;
+            }
+            ++k;
+            ends &= ends - 1;
+            in_field = 0;
+        }
+        while (starts != 0) {
+            start = i + (low_bit(starts) >> 3);
+            starts &= starts - 1;
+            if (ends == 0) {
+                in_field = 1;
+                break;
+            }
+            const uint32_t at = i + (low_bit(ends) >> 3);
+            ends &= ends - 1;
+            if (views != NULL) {
+                views[k].data = (const uchar*)p + start;
+                views[k].len = at - start;
+            }
+            ++k;
         }
     }
 #endif
