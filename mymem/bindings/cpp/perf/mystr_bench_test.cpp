@@ -1486,7 +1486,10 @@ bool lt_folded(char x, char y) {
 // objects of its vector, mystr's in each string's header, next to its bytes,
 // so at 64 bytes every mystr string is a new cache line (about 4 MB against
 // 1.2 MB for 50,000 strings) whichever function reads it.
-const long kLenSpan = 1024; // a power of two: i & (kLenSpan - 1)
+// 1024 was too many: 1024 strings of 64 bytes are 80 KB for mystr (each length
+// sits beside its bytes) but 32 KB for std, so only std stayed in the 32 KB L1
+// and the row timed that gap, not the length read. 256 is 20 KB against 8 KB.
+const long kLenSpan = 256; // a power of two: i & (kLenSpan - 1)
 
 uint64_t len_mystr(Bench& bench, long n) {
 

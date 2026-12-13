@@ -14,7 +14,8 @@ permanently, not only here. Check items off as they are done and built.
 ## B. mystr_len / mystr_cstr safety
 - [x] B1. Assert non-NULL in `mystr_len` and `mystr_cstr` when NDEBUG is not
       defined (debug and test builds). Release (NDEBUG) stays one load.
-- [ ] B2. Measure whether a release check would cost anything; decide on data.
+- [x] B2. Measured: a release NULL check doubles an 8-byte len read (0.4 -> 0.8 ns on
+      clang-cl), so none; the assert is debug-only, documented in the header.
 - [x] B3. Header states: not NULL-safe, unlike the searches.
 
 ## C. Views and slices
@@ -29,8 +30,9 @@ permanently, not only here. Check items off as they are done and built.
       lifetime, NULL handling, ordering, 4 GB length limit, `*_exact`.
 
 ## E. len question
-- [ ] E1. clang-cl 64-byte `len` row is 0.80x (0.8 vs 0.6 ns): one load each
-      side. Find out whether it is the library or the harness; fix or explain.
+- [x] E1. clang-cl 64-byte `len` was 0.80x. Cause: harness cache footprint
+      (1024 strings = 80 KB for mystr, 32 KB for std, L1 is 32 KB). With 256
+      strings both sit in L1: 64 B is 1.0x (0.4 ns each side). Library unchanged.
 
 ## F. Finish
 - [x] F1. Clean build (0 warnings) on MSVC and clang-cl; `--checks` passes. (done for this step)
