@@ -34,7 +34,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Items 2 to 7: not started. Item 2 needs `MyPos` as the `start` parameter.
+- Item 2 DONE (see below). Items 3 to 7: not started.
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -59,7 +59,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   end" length argument of `mystr_sub` (see 2).
 
 ### 2. `mystr_sub(s, start, len)`, `mystr_substr`, `mystr_find_from`
-- [ ] `start` and `len` are adjacent `uint32_t`: `mystr_sub(s, 3, 10)` vs
+- [x] DONE: `start`/`from` are `MyPos`, `len` stays `uint32_t`; `MYSTR_TO_END` added (same value as MYSTR_NPOS) and used for the "to the end" length. A/B of find_from rows: no change. `start` and `len` are adjacent `uint32_t`: `mystr_sub(s, 3, 10)` vs
   `mystr_sub(s, 10, 3)` is silent. Same for `mystr_find_from(s, from, needle)`
   taking a bare position.
 - Fix: `start` is a `MyPos` (from 1); `len` stays `uint32_t`, so the two differ
