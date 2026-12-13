@@ -45,8 +45,9 @@ MyArena* mymem_arena_create(size_t size);
 
 // Failing, everywhere in mymem and mystr: a function that does something
 // returns 1 if it worked and 0 if not; one that returns a pointer returns
-// NULL; one that returns an offset returns an invalid MyOffset (mymem_offset_valid). Either way this
-// says why the most recent failure on this thread happened:
+// NULL; one that returns an offset returns an invalid MyOffset
+// (mymem_offset_valid). Either way this says why the most recent failure on
+// this thread happened:
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, n);
 //   if (xs == NULL) {
 //       puts(mymem_last_error());

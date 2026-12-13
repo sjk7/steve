@@ -549,7 +549,8 @@ static void api_sizes(MyArena* a) {
             }
             const int over_either = over;
             const int ok = model_range(USED, off, v);
-            const uchar* p = mymem_arena_read(a, mymem_offset((uint32_t)off), n);
+            const uchar* p = mymem_arena_read(
+                a, mymem_offset((uint32_t)off), n);
             if (ok) {
                 ++case_count;
                 if (p != mymem_arena_get_data(a) + off) {

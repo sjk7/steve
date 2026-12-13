@@ -1649,9 +1649,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, fixed[k]);
         assert(mystr_to_double(s, &got));
         assert(mystr_slice_to_double(
-            &(MyStrView){mystr_slice(s).data,
-                                         mystr_slice(s).len},
-            &got_slice));
+            &(MyStrView){mystr_slice(s).data, mystr_slice(s).len}, &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
         assert(memcmp(&got_slice, &want, sizeof got) == 0);
     }
@@ -1675,9 +1673,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, text);
         assert(mystr_to_double(s, &got));
         assert(mystr_slice_to_double(
-            &(MyStrView){mystr_slice(s).data,
-                                         mystr_slice(s).len},
-            &got_slice));
+            &(MyStrView){mystr_slice(s).data, mystr_slice(s).len}, &got_slice));
         assert(memcmp(&got, &want, sizeof got) == 0);
         assert(memcmp(&got_slice, &want, sizeof got) == 0);
     }
@@ -1701,9 +1697,7 @@ static void doubles_match_strtod(void) {
         MyStr* s = mystr_new(a, bad[k]);
         assert(!mystr_to_double(s, &v) && v == 42.0);
         assert(!mystr_slice_to_double(
-                   &(MyStrView){mystr_slice(s).data,
-                                                mystr_slice(s).len},
-                   &v) &&
+                   &(MyStrView){mystr_slice(s).data, mystr_slice(s).len}, &v) &&
                v == 42.0);
     }
     mymem_arena_destroy(a);

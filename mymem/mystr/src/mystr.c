@@ -3058,8 +3058,8 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     // negated wraps to INT64_MIN.
     if (n - 2 < 19 && p[0] == '-' && (unsigned)((uchar)p[1] - '0') <= 9) {
         uint64_t v = 0;
-        const int r =
-            parse_digits19(p + 1, n - 1, (uint64_t)INT64_MAX + 1u, &v);
+        const int r = parse_digits19(
+            p + 1, n - 1, (uint64_t)INT64_MAX + 1u, &v);
         if (r == 0) {
             return not_a_number(what, p, n);
         }
@@ -3320,7 +3320,8 @@ static MyStr* finish_shorter(MyArena* arena, MyStr* s, uint32_t n) {
     return s;
 }
 
-// strlen for the short strings the API takes (a separator, a replacement): one compare a byte, no call, and strlen only past eight.
+// strlen for the short strings the API takes (a separator, a replacement): one
+// compare a byte, no call, and strlen only past eight.
 static inline size_t small_len(const char* p) {
 
     for (size_t n = 0; n < 8; ++n) {
@@ -3347,11 +3348,12 @@ static inline uint32_t find_in(const char* bytes, uint32_t len, uint32_t from,
 // as it did.
 static MYSTR_NOINLINE MyStr* replace_short(MyArena* arena, const char* src,
                                            uint32_t len, const char* from,
-                                           size_t fn, const char* to,
-                                           size_t tn, uint32_t most) {
+                                           size_t fn, const char* to, size_t tn,
+                                           uint32_t most) {
 
-    const uint32_t room =
-        tn > fn ? len + (len / (uint32_t)fn) * (uint32_t)(tn - fn) : len;
+    const uint32_t room = tn > fn
+                              ? len + (len / (uint32_t)fn) * (uint32_t)(tn - fn)
+                              : len;
     MyStr* out = alloc(arena, room);
     if (out == NULL) {
         return NULL;

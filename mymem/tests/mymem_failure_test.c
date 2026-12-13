@@ -156,7 +156,8 @@ int mymem_failure_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("read and get\n");
-    expect_null("read past the used bytes", mymem_arena_read(a, mymem_offset(8), 5));
+    expect_null("read past the used bytes",
+                mymem_arena_read(a, mymem_offset(8), 5));
     expect_null("read with offset + size wrapping",
                 mymem_arena_read(a, mymem_offset(0xFFFFFFFFu), 2));
     uint32_t value = UNTOUCHED;
@@ -507,11 +508,12 @@ int mymem_overflow_test_main(void) {
                    NULL);
     if (wide) {
         /* A size_t size of 2^32 + 4 must not be cut to a uint32_t 4. */
-        expect_failure("get 2^32 + 4 bytes (uint32_t would be 4)",
-                       mymem_arena_get(a, mymem_offset(0), &value, (size_t)max + 5),
-                       "4294967300 bytes",
-                       NULL,
-                       NULL);
+        expect_failure(
+            "get 2^32 + 4 bytes (uint32_t would be 4)",
+            mymem_arena_get(a, mymem_offset(0), &value, (size_t)max + 5),
+            "4294967300 bytes",
+            NULL,
+            NULL);
     }
     assert(value == UNTOUCHED);
     expect_unchanged(a, &snap);
@@ -640,11 +642,13 @@ int mymem_overflow_test_main(void) {
         assert(mymem_arena_get_used(big) == max);
         assert(mymem_arena_get_committed(big) == max);
         data[max - 1] = 7; /* the last byte is real memory */
-        assert(mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 1) != NULL);
+        assert(mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 1) !=
+               NULL);
         expect_null("read 1 byte at 2^32 - 1 (past the end)",
                     mymem_arena_read(big, mymem_offset(max), 1));
-        expect_null("read 2 bytes at 2^32 - 2",
-                    mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 2));
+        expect_null(
+            "read 2 bytes at 2^32 - 2",
+            mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 2));
         expect_failure("write 1 byte into a full 4 GiB arena",
                        mymem_arena_write(big, "x", 1),
                        "cannot write 1 byte,",
