@@ -898,23 +898,25 @@ static void batch_a_matches_naive(void) {
 
         /* cut / rcut */
         {
-            MyStrView b, af;
+            MyCut cut;
             const uint32_t at = fn == 0 ? 0 : naive_find(h, hn, 0, f, fn);
-            const uint32_t got = mystr_cut(s, f, &b, &af);
+            const uint32_t got = mystr_cut(s, f, &cut);
             if (at == MYSTR_NPOS) {
-                assert(got == 0 && view_is(b, h, hn) && af.len == 0);
+                assert(got == 0 && view_is(cut.before, h, hn) &&
+                       cut.after.len == 0);
             } else {
-                assert(got == 1 && view_is(b, h, at) &&
-                       view_is(af, h + at + fn, hn - at - fn));
+                assert(got == 1 && view_is(cut.before, h, at) &&
+                       view_is(cut.after, h + at + fn, hn - at - fn));
             }
             const uint32_t rat = fn == 0 ? (uint32_t)hn
                                          : naive_rfind(h, hn, f, fn);
-            const uint32_t rgot = mystr_rcut(s, f, &b, &af);
+            const uint32_t rgot = mystr_rcut(s, f, &cut);
             if (rat == MYSTR_NPOS) {
-                assert(rgot == 0 && view_is(b, h, hn) && af.len == 0);
+                assert(rgot == 0 && view_is(cut.before, h, hn) &&
+                       cut.after.len == 0);
             } else {
-                assert(rgot == 1 && view_is(b, h, rat) &&
-                       view_is(af, h + rat + fn, hn - rat - fn));
+                assert(rgot == 1 && view_is(cut.before, h, rat) &&
+                       view_is(cut.after, h + rat + fn, hn - rat - fn));
             }
         }
 

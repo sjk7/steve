@@ -2087,10 +2087,9 @@ inline uint64_t std_cut_sum(std::string_view s, std::size_t at, std::size_t n) {
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            MyStrView b;                                                       \
-            MyStrView a;                                                       \
-            const uint32_t f = fn(bench.strs_at[i], sep, &b, &a);              \
-            sum += cut_sum(f, b, a);                                           \
+            MyCut c;                                                           \
+            const uint32_t f = fn(bench.strs_at[i], sep, &c);                  \
+            sum += cut_sum(f, c.before, c.after);                              \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
@@ -2932,14 +2931,13 @@ int run_checks() {
                              std_replace_char(t, 'x', 'y'));
                 const char* seps[] = {":", "#", "x", "xx"};
                 for (const char* sep : seps) {
-                    MyStrView bf;
-                    MyStrView af;
+                    MyCut cc;
                     const std::string_view tv2 = t;
-                    const uint32_t f = mystr_cut(s, sep, &bf, &af);
-                    bad += cut_sum(f, bf, af) !=
+                    const uint32_t f = mystr_cut(s, sep, &cc);
+                    bad += cut_sum(f, cc.before, cc.after) !=
                            std_cut_sum(tv2, tv2.find(sep), std::strlen(sep));
-                    const uint32_t rf = mystr_rcut(s, sep, &bf, &af);
-                    bad += cut_sum(rf, bf, af) !=
+                    const uint32_t rf = mystr_rcut(s, sep, &cc);
+                    bad += cut_sum(rf, cc.before, cc.after) !=
                            std_cut_sum(tv2, tv2.rfind(sep), std::strlen(sep));
                     bad += sv(mystr_trim_prefix(s, sep)) !=
                            std_trim_prefix(t, sep);
