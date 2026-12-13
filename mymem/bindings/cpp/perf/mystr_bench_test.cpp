@@ -2971,15 +2971,15 @@ uint64_t cmp_cpp(Bench& bench, long n) {
     return sum;
 }
 
-// cmp is the compare() below zero; the ordering operators are the other
-// calls std::string has, so the class row times them too.
+// The ordering operator, one call per iteration as std's compare one:
+// whether a sorts before its neighbour, with < and with <=.
 uint64_t cmp_op_cpp(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
         const mystr::Str a = bench.strs_at[i - 1];
         const mystr::Str b = bench.strs_at[i];
-        sum += (uint64_t)(a < b) + (uint64_t)((a <= b) && !(b <= a));
+        sum += (uint64_t)(a < b);
     }
     return sum;
 }
