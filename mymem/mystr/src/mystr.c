@@ -299,7 +299,10 @@ static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
 #endif
     } else {
         out = (MyStr*)mymem_arena_push(
-            arena, need, 1, (uint32_t)MYMEM_ALIGNOF(MyStr));
+            arena,
+            need,
+            mymem_count(1),
+            mymem_align((uint32_t)MYMEM_ALIGNOF(MyStr)));
         if (out == NULL) {
             return NULL; // the push set the message
         }
@@ -1177,8 +1180,8 @@ static MyInternState* intern_state(MyArena* arena) {
         state = (MyInternState*)mymem_arena_push_zero(
             arena,
             sizeof(MyInternState),
-            1,
-            (uint32_t)MYMEM_ALIGNOF(MyInternState));
+            mymem_count(1),
+            mymem_align((uint32_t)MYMEM_ALIGNOF(MyInternState)));
         if (state == NULL) {
             arena->intern_high = 0; // nothing to trust: start over next time
             return NULL;
@@ -1208,8 +1211,8 @@ static MyStrTable* new_str_table(MyArena* arena, uint32_t slots) {
     MyStrTable* t = (MyStrTable*)mymem_arena_push_zero(
         arena,
         sizeof(MyStrTable) + (size_t)slots * sizeof(MyStrSlot),
-        1,
-        (uint32_t)MYMEM_ALIGNOF(MyStrTable));
+        mymem_count(1),
+        mymem_align((uint32_t)MYMEM_ALIGNOF(MyStrTable)));
     if (t != NULL) {
         t->magic = MYSTR_TABLE_MAGIC;
         t->slots = slots;
@@ -1387,12 +1390,16 @@ static uint32_t move_to_top(MyStrBuilder* b, size_t want, size_t need) {
 
     const size_t have = (size_t)(b->cur - b->str->bytes);
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
-    uchar* p = (uchar*)mymem_arena_push(
-        b->arena, sizeof(MyStr) + have + want, 1, align);
+    uchar* p = (uchar*)mymem_arena_push(b->arena,
+                                        sizeof(MyStr) + have + want,
+                                        mymem_count(1),
+                                        mymem_align(align));
     if (p == NULL && want > need) {
         want = need;
-        p = (uchar*)mymem_arena_push(
-            b->arena, sizeof(MyStr) + have + want, 1, align);
+        p = (uchar*)mymem_arena_push(b->arena,
+                                     sizeof(MyStr) + have + want,
+                                     mymem_count(1),
+                                     mymem_align(align));
     }
     if (p == NULL) {
         return builder_fail(b); // the push set the message
@@ -1444,12 +1451,16 @@ static uint32_t spill(MyStrBuilder* b, size_t need) {
         want = need;
     }
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStr);
-    uchar* p = (uchar*)mymem_arena_push(
-        b->arena, sizeof(MyStr) + have + want, 1, align);
+    uchar* p = (uchar*)mymem_arena_push(b->arena,
+                                        sizeof(MyStr) + have + want,
+                                        mymem_count(1),
+                                        mymem_align(align));
     if (p == NULL && want > need) {
         want = need; // the first room did not fit; the request alone may
-        p = (uchar*)mymem_arena_push(
-            b->arena, sizeof(MyStr) + have + want, 1, align);
+        p = (uchar*)mymem_arena_push(b->arena,
+                                     sizeof(MyStr) + have + want,
+                                     mymem_count(1),
+                                     mymem_align(align));
     }
     if (p == NULL) {
         return builder_fail(b); // the push set the message
@@ -1532,13 +1543,16 @@ MyStrBuilder* mystr_builder_begin(MyArena* arena) {
         p = arena->data + at + pad;
         arena->used_bytes = at + pad + (uint32_t)want;
     } else {
-        p = (uchar*)mymem_arena_push(arena, want, 1, align);
+        p = (uchar*)mymem_arena_push(
+            arena, want, mymem_count(1), mymem_align(align));
     }
     if (p == NULL) {
         // Not even the first room: try with none, so a nearly full arena
         // can still build a short string through the slow path.
-        p = (uchar*)mymem_arena_push(
-            arena, head, 1, MYMEM_ALIGNOF(MyStrBuilder));
+        p = (uchar*)mymem_arena_push(arena,
+                                     head,
+                                     mymem_count(1),
+                                     mymem_align(MYMEM_ALIGNOF(MyStrBuilder)));
         if (p == NULL) {
             return NULL;
         }
@@ -2757,7 +2771,8 @@ MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
         const size_t each = sizeof(MyStrView);
         views = (uint64_t)pieces * each <= MYMEM_MAX_SIZE
                     ? (MyStrView*)push(arena, each * pieces, align)
-                    : (MyStrView*)mymem_arena_push(arena, each, pieces, align);
+                    : (MyStrView*)mymem_arena_push(
+                          arena, each, mymem_count(pieces), mymem_align(align));
         if (views == NULL) {
             return NULL;
         }
@@ -3704,8 +3719,8 @@ static MYSTR_NOINLINE MyStrView* fields_counted(MyArena* arena, const char* p,
     MyStrView* views = (MyStrView*)mymem_arena_push(
         arena,
         sizeof(MyStrView),
-        k != 0 ? k : 1,
-        (uint32_t)MYMEM_ALIGNOF(MyStrView));
+        mymem_count(k != 0 ? k : 1),
+        mymem_align((uint32_t)MYMEM_ALIGNOF(MyStrView)));
     if (views == NULL) {
         return NULL;
     }
@@ -3812,7 +3827,7 @@ MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
     } else {
         const uint32_t room = count_byte(p, len, '\n') + 1;
         views = (MyStrView*)mymem_arena_push(
-            arena, sizeof(MyStrView), room, align);
+            arena, sizeof(MyStrView), mymem_count(room), mymem_align(align));
         if (views == NULL) {
             return NULL;
         }
@@ -4359,7 +4374,10 @@ MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
     }
 #endif
     MyStr** out = (MyStr**)mymem_arena_push(
-        arena, sizeof(MyStr*), pieces, (uint32_t)MYMEM_ALIGNOF(MyStr*));
+        arena,
+        sizeof(MyStr*),
+        mymem_count(pieces),
+        mymem_align((uint32_t)MYMEM_ALIGNOF(MyStr*)));
     if (out == NULL) {
         return NULL;
     }
@@ -5433,7 +5451,10 @@ static uint32_t edit_rows(MyArena* arena, const uchar* a, uint32_t m,
 
     const uint32_t mark = arena->used_bytes;
     uint32_t* row = (uint32_t*)mymem_arena_push(
-        arena, sizeof(uint32_t), (size_t)m + 1, (uint32_t)sizeof(uint32_t));
+        arena,
+        sizeof(uint32_t),
+        mymem_count((size_t)m + 1),
+        mymem_align((uint32_t)sizeof(uint32_t)));
     if (row == NULL) {
         return MYSTR_NPOS;
     }

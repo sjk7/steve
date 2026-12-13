@@ -522,7 +522,8 @@ int mymem_push_test_main(void) {
     /* Too big, or size * count overflowing: NULL, nothing changes. */
     uint32_t used = mymem_arena_get_used(a);
     assert(MYMEM_PUSH_ARRAY(a, double, 1000) == NULL);
-    assert(mymem_arena_push(a, 0x10000, 0x10000, 1) == NULL);
+    assert(mymem_arena_push(a, 0x10000, mymem_count(0x10000), mymem_align(1)) ==
+           NULL);
     /* A negative count, or one too big for a uint32_t, is refused, not cut
      * short: (uint32_t)0x100000002 would have been 2. */
     assert(MYMEM_PUSH_ARRAY(a, char, -1) == NULL);
@@ -546,10 +547,11 @@ int mymem_push_test_main(void) {
 
     /* Large alignments are honoured by address, not just by offset. */
     assert(mymem_arena_write(big, "x", 1));
-    p = (uchar*)mymem_arena_push(big, 16, 1, 4096);
+    p = (uchar*)mymem_arena_push(big, 16, mymem_count(1), mymem_align(4096));
     assert(p != NULL);
     assert((uintptr_t)p % 4096 == 0);
-    assert(mymem_arena_push(big, 1, 4096 * 3, 1) == NULL); /* no room left */
+    assert(mymem_arena_push(big, 1, mymem_count(4096 * 3), mymem_align(1)) ==
+           NULL); /* no room left */
 
     mymem_arena_destroy(a);
     mymem_arena_destroy(b);

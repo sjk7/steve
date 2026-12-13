@@ -34,7 +34,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Items 1, 2, 3, 7 DONE. Item 4: (a) done, (b) open. Item 5: split_next done, `mystr_cut`/`mystr_rcut` (`MyCut` out struct) open. Item 6 (MyInterned) open.
+- Items 1, 2, 3, 7 DONE. Item 4: done (a and b). Item 5: split_next done, `mystr_cut`/`mystr_rcut` (`MyCut` out struct) open. Item 6 (MyInterned) open.
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -89,7 +89,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   c. A `MyLayout {size, count, align}` struct: 24 bytes, by pointer on Win64
      and in memory on System V. Probably a real cost on `mystr.c`'s fast
      path. Reject unless measured free.
-- (a) DONE: `mymem_arena_push` carries a header warning pointing at the macros. (b) NOT done: try `MyCount`/`MyAlign` behind the asm check.
+- (a) DONE: `mymem_arena_push` carries a header warning pointing at the macros. (b) DONE: `MyCount`/`MyAlign` (hold a size_t) for push, push_zero, push_copy; `mymem_count()`, `mymem_align()`; the C++ wrapper updated. A/B of the `new` row on MSVC: no change.
 
 ### 5. Multi-output calls
 - [x] DONE (split_next): `MySplit` iterator (`mystr_split_begin()`), `MyPos* start`; A/B of split_next rows shows no regression. `mystr_split_next(s, sep, &pos, &start, &len)`: three `uint32_t*` in a

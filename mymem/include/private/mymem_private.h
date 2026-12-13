@@ -323,7 +323,7 @@ static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
         *fast = 1;
         return p;
     }
-    return mymem_arena_push(arena, size, 1, align);
+    return mymem_arena_push(arena, size, mymem_count(1), mymem_align(align));
 }
 
 // As mymem_arena_push_fast, for a caller that has already made the request a
@@ -348,7 +348,7 @@ static inline void* mymem_arena_push_fast_aligned(MyArena* arena, size_t size,
         *fast = 1;
         return p;
     }
-    return mymem_arena_push(arena, size, 1, 4);
+    return mymem_arena_push(arena, size, mymem_count(1), mymem_align(4));
 }
 
 #define MYMEM_ARENA_VERSION 2

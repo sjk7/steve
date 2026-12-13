@@ -631,11 +631,11 @@ static uchar* reserve(MyArena* arena, size_t size, size_t count, size_t align,
 // Not inlined into callers: its failure path formats messages, and LTO
 // would otherwise pull that (and its stack frame) into hot functions that
 // only use the fast path. mymem_arena_push_fast covers the common case.
-MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
-                                      size_t align) {
+MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size,
+                                      MyCount count, MyAlign align) {
 
     uint32_t bytes = 0;
-    uchar* p = reserve(arena, size, count, align, &bytes);
+    uchar* p = reserve(arena, size, count.v, align.v, &bytes);
 #ifdef MYMEM_FILL_FRESH
     if (p != NULL) {
         memset(p, MYMEM_FRESH_BYTE, bytes);
@@ -644,11 +644,11 @@ MYMEM_NOINLINE void* mymem_arena_push(MyArena* arena, size_t size, size_t count,
     return p;
 }
 
-void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
-                            size_t align) {
+void* mymem_arena_push_zero(MyArena* arena, size_t size, MyCount count,
+                            MyAlign align) {
 
     uint32_t bytes = 0;
-    uchar* p = reserve(arena, size, count, align, &bytes);
+    uchar* p = reserve(arena, size, count.v, align.v, &bytes);
     if (p != NULL) {
         memset(p, 0, bytes);
     }
@@ -656,11 +656,11 @@ void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
 }
 
 void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
-                            size_t count, size_t align) {
+                            MyCount count, MyAlign align) {
 
-    assert(src != NULL || size == 0 || count == 0);
+    assert(src != NULL || size == 0 || count.v == 0);
     uint32_t bytes = 0;
-    uchar* p = reserve(arena, size, count, align, &bytes);
+    uchar* p = reserve(arena, size, count.v, align.v, &bytes);
     if (p != NULL && bytes != 0) {
         memcpy(p, src, bytes);
     }
@@ -734,7 +734,10 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
 static MySlice* new_slice(MyArena* arena, const uchar* data, uint32_t len) {
 
     MySlice* slice = (MySlice*)mymem_arena_push(
-        arena, sizeof(MySlice), 1, (uint32_t)MYMEM_ALIGNOF(void*));
+        arena,
+        sizeof(MySlice),
+        mymem_count(1),
+        mymem_align((uint32_t)MYMEM_ALIGNOF(void*)));
     if (slice != NULL) {
         slice->data = data;
         slice->len = len;

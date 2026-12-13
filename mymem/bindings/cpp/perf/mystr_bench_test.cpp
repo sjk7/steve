@@ -932,7 +932,10 @@ uint64_t sort_mystr(Bench& bench, long n) {
     MyArena* a = bench.scratch(bench.bytes_for(n) +
                                (std::size_t)n * sizeof(MyStr*));
     MyStr** strs = (MyStr**)mymem_arena_push(
-        a, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
     for (long i = 0; i < n; ++i) {
         const std::string& text = bench.pieces[(std::size_t)i];
         strs[i] = mystr_new_exact(a, text.data(), text.size());
@@ -952,7 +955,10 @@ uint64_t sort_inline_mystr(Bench& bench, long n) {
     MyArena* a = bench.scratch(bench.bytes_for(n) +
                                (std::size_t)n * sizeof(MyStr*));
     const MyStr** strs = (const MyStr**)mymem_arena_push(
-        a, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
     for (long i = 0; i < n; ++i) {
         const std::string& text = bench.pieces[(std::size_t)i];
         strs[i] = mystr_new_exact(a, text.data(), text.size());
@@ -1172,7 +1178,10 @@ MyArena* strings_arena(const std::vector<std::string>& texts) {
 const MyStr** array_of(MyArena* made, const MyArena* set, long n) {
 
     const MyStr** at = (const MyStr**)mymem_arena_push(
-        made, sizeof(MyStr*), (std::size_t)n, MYMEM_ALIGNOF(MyStr*));
+        made,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
     const MyStr* s = mystr_first(set);
     for (long i = 0; i < n; ++i, s = mystr_next(set, s)) {
         at[i] = s;
@@ -1184,7 +1193,10 @@ const MyStr** array_of(MyArena* made, const MyArena* set, long n) {
 MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
 
     MyStrView* v = (MyStrView*)mymem_arena_push(
-        made, sizeof(MyStrView), (std::size_t)n, MYMEM_ALIGNOF(MyStrView));
+        made,
+        sizeof(MyStrView),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStrView)));
     for (long i = 0; i < n; ++i) {
         v[i] = mystr_slice(at[i]);
     }
@@ -1293,8 +1305,10 @@ Bench::Bench(long size, long n)
     make_blocks(int_blocks, ints, n);
     make_blocks(uint_blocks, uints, n);
     double_views = views_of(made, double_strs_at, n);
-    join_parts = (MyStr**)mymem_arena_push(
-        made, sizeof(MyStr*), count, MYMEM_ALIGNOF(MyStr*));
+    join_parts = (MyStr**)mymem_arena_push(made,
+                                           sizeof(MyStr*),
+                                           mymem_count(count),
+                                           mymem_align(MYMEM_ALIGNOF(MyStr*)));
     for (long i = 0; i < n; ++i) {
         join_parts[i] = const_cast<MyStr*>(strs_at[i]);
     }
