@@ -3749,12 +3749,19 @@ MYSTR_HOT_HELPER MyStrByteSet byte_set_n(const char* chars, uint32_t n) {
 
 MYSTR_HOT_HELPER uint32_t in_byte_set(MyStrByteSet set, uchar c) {
 
+#ifdef _MSC_VER
+    // MSVC does not turn the select chain below into branchless code, so
+    // index the four words (adjacent in the struct) instead.
+    const uint64_t* const words = &set.w0;
+    return (uint32_t)(words[c >> 6] >> (c & 63u)) & 1u;
+#else
     const unsigned q = c >> 6;
     const uint64_t w = q == 0   ? set.w0
                        : q == 1 ? set.w1
                        : q == 2 ? set.w2
                                 : set.w3;
     return (uint32_t)(w >> (c & 63u)) & 1u;
+#endif
 }
 
 #ifdef MYSTR_SWAR
@@ -3818,6 +3825,28 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
         return m != 0 ? len - 8 + (low_bit(m) >> 3) : MYSTR_NPOS;
     }
 #endif
+#ifdef _MSC_VER
+    // One byte per value, 1 for a byte that ends the search: MSVC builds and
+    // tests this faster than the bitmap, and four bytes share one branch.
+    uchar table[256];
+    memset(table, want ? 0 : 1, sizeof table);
+    for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
+        table[*c] = (uchar)want;
+    }
+    uint32_t i = 0;
+    for (; i + 4 <= len; i += 4) {
+        if ((table[(uchar)p[i]] | table[(uchar)p[i + 1]] |
+             table[(uchar)p[i + 2]] | table[(uchar)p[i + 3]]) != 0) {
+            break;
+        }
+    }
+    for (; i < len; ++i) {
+        if (table[(uchar)p[i]] != 0) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+#else
     const MyStrByteSet in = byte_set(set);
     for (uint32_t i = 0; i < len; ++i) {
         if (in_byte_set(in, (uchar)p[i]) == want) {
@@ -3825,6 +3854,7 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
         }
     }
     return MYSTR_NPOS;
+#endif
 }
 
 MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
@@ -3844,6 +3874,28 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
         return m != 0 ? high_bit(m) >> 3 : MYSTR_NPOS;
     }
 #endif
+#ifdef _MSC_VER
+    // One byte per value, 1 for a byte that ends the search: MSVC builds and
+    // tests this faster than the bitmap, and four bytes share one branch.
+    uchar table[256];
+    memset(table, want ? 0 : 1, sizeof table);
+    for (const uchar* c = (const uchar*)set; *c != '\0'; ++c) {
+        table[*c] = (uchar)want;
+    }
+    uint32_t i = len;
+    for (; i >= 4; i -= 4) {
+        if ((table[(uchar)p[i - 1]] | table[(uchar)p[i - 2]] |
+             table[(uchar)p[i - 3]] | table[(uchar)p[i - 4]]) != 0) {
+            break;
+        }
+    }
+    while (i-- > 0) {
+        if (table[(uchar)p[i]] != 0) {
+            return i;
+        }
+    }
+    return MYSTR_NPOS;
+#else
     const MyStrByteSet in = byte_set(set);
     for (uint32_t i = len; i-- > 0;) {
         if (in_byte_set(in, (uchar)p[i]) == want) {
@@ -3851,6 +3903,7 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
         }
     }
     return MYSTR_NPOS;
+#endif
 }
 
 MYSTR_HOT uint32_t mystr_find_not_any(const MyStr* s, const char* set) {

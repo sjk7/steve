@@ -53,5 +53,14 @@ description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstrin
 5. Open each page as a markdown preview tab (`code -r <file>`; the workspace
    maps perf/*.md to the preview editor).
 
+6. To show what a change did, keep the earlier `runs.tsv` and run
+   `scripts/compare_runs.py before.tsv after.tsv [size...]`: every row with
+   its speedup before and after, worst first, FIXED / WORSE marked.
+
+7. To judge one change on one row, copy the old binary aside, rebuild, then
+   `scripts/ab_rows.py old.exe new.exe <row text> [rounds]`: the runs
+   alternate old, new, old, new, and the table gives median and range of
+   ns and speedup for each.
+
 `scripts/gen_tables.py` is the older all-toolchains format (clang, MSVC and
 MinGW at 17 and 23 side by side); `scripts/md_to_html.py` renders a page.
