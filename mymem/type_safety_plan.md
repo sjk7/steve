@@ -25,10 +25,25 @@ A one-member (or small) struct is worth it when ALL of these hold:
 Not hot-path rule: the type may appear in the public signature, but code in
 `mystr.c` that is timed keeps plain integers inside (convert at the edge).
 
+## Status for whoever continues (update as you go)
+
+- Item 1 (`MyPos`) DONE: ten search functions return `MyPos`; `mystr_pos_found`,
+  `mystr_pos`, `mystr_pos_none` in `mystr.h`. Public functions are thin
+  MYSTR_HOT wrappers over static `pos_*` raw functions in `mystr.c`. Every
+  caller got `.v` (same behaviour as before); the old `== MYSTR_NPOS`
+  comparisons still work on `.v`. Built clean on MSVC and clang-cl,
+  `--checks` pass, A/B of the find rows: no regression beyond noise.
+  Not built on Mac/Linux.
+- Items 2 to 7: not started. Item 2 needs `MyPos` as the `start` parameter.
+- Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
+  build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
+  in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
+  A/B with `scripts/ab_rows.py` using absolute Windows paths; do not run ctest.
+
 ## Candidates, best first
 
 ### 1. Search results: `MyPos` (position or "not found")
-- [ ] `mystr_find`, `_find_from`, `_rfind`, `_find_char`, `_rfind_char`,
+- [x] DONE (commit after 0f2e2d7; see log). `mystr_find`, `_find_from`, `_rfind`, `_find_char`, `_rfind_char`,
   `_find_any`, `_find_not_any`, `_rfind_any`, `_rfind_not_any`,
   `_find_nocase`, and `mystr_split_next`'s position.
 - Problem: they return `uint32_t` with `MYSTR_NPOS`, the same type as the

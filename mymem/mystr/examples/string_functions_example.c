@@ -78,38 +78,38 @@ static void searching(MyArena* arena) {
     MyStr* path = mystr_new(arena, "/usr/local/lib/libmystr.a");
 
     printf("  searching \"%s\"\n", mystr_cstr(path));
-    printf("    find(\"lib\")            %u\n", mystr_find(path, "lib"));
+    printf("    find(\"lib\")            %u\n", mystr_find(path, "lib").v);
     printf("    find_from(12, \"lib\")   %u\n",
-           mystr_find_from(path, 12, "lib"));
-    printf("    rfind(\"lib\")           %u\n", mystr_rfind(path, "lib"));
-    printf("    find_char('/')         %u\n", mystr_find_char(path, '/'));
-    printf("    rfind_char('/')        %u\n", mystr_rfind_char(path, '/'));
-    printf("    find_any(\"._\")         %u\n", mystr_find_any(path, "._"));
+           mystr_find_from(path, 12, "lib").v);
+    printf("    rfind(\"lib\")           %u\n", mystr_rfind(path, "lib").v);
+    printf("    find_char('/')         %u\n", mystr_find_char(path, '/').v);
+    printf("    rfind_char('/')        %u\n", mystr_rfind_char(path, '/').v);
+    printf("    find_any(\"._\")         %u\n", mystr_find_any(path, "._").v);
     printf("    contains(\"local\")      %d\n", mystr_contains(path, "local"));
     printf("    starts_with(\"/usr\")    %d\n",
            mystr_starts_with(path, "/usr"));
     printf("    ends_with(\".a\")        %d\n", mystr_ends_with(path, ".a"));
     printf("    count(\"l\")             %u\n", mystr_count(path, "l"));
     printf("    find(\"bin\") == NPOS    %d\n",
-           mystr_find(path, "bin") == MYSTR_NPOS);
-    CHECK(mystr_find(path, "lib") == 11);
-    CHECK(mystr_find_from(path, 12, "lib") == 15);
-    CHECK(mystr_rfind(path, "lib") == 15);
-    CHECK(mystr_find_char(path, '/') == 0);
-    CHECK(mystr_rfind_char(path, '/') == 14);
-    CHECK(mystr_find_any(path, "._") == 23);
+           mystr_find(path, "bin").v == MYSTR_NPOS);
+    CHECK(mystr_find(path, "lib").v == 11);
+    CHECK(mystr_find_from(path, 12, "lib").v == 15);
+    CHECK(mystr_rfind(path, "lib").v == 15);
+    CHECK(mystr_find_char(path, '/').v == 0);
+    CHECK(mystr_rfind_char(path, '/').v == 14);
+    CHECK(mystr_find_any(path, "._").v == 23);
     CHECK(mystr_contains(path, "local"));
     CHECK(mystr_starts_with(path, "/usr"));
     CHECK(mystr_ends_with(path, ".a"));
     CHECK(mystr_count(path, "l") == 4);
-    CHECK(mystr_find(path, "bin") == MYSTR_NPOS);
+    CHECK(mystr_find(path, "bin").v == MYSTR_NPOS);
 }
 
 /* --- 3. Pieces: substrings, trimming, splitting --------------------------- */
 static void pieces(MyArena* arena) {
 
     MyStr* file = mystr_new(arena, "report.final.pdf");
-    const uint32_t dot = mystr_rfind_char(file, '.');
+    const uint32_t dot = mystr_rfind_char(file, '.').v;
 
     printf("  pieces\n");
     /* A view to the end (MYSTR_NPOS), and a copy that is a string. */

@@ -240,8 +240,14 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 
 // --- Searching ---------------------------------------------------------------
 //
-// Positions are byte offsets into the string. A search that finds nothing
-// returns MYSTR_NPOS, as std::string::find returns npos. Nothing here
+// A search returns a MyPos: a byte offset into the string, or "not found"
+// (std::string::npos). It is a struct of its own, not a bare uint32_t, so a
+// search cannot be mistaken for a predicate: `if (mystr_find(s, "x"))` does
+// not compile, where with a plain integer it compiled and was wrong both ways
+// (not found is non-zero, and a match at byte 0 is zero). Ask the result:
+//   MyPos at = mystr_find(path, "/");
+//   if (mystr_pos_found(at)) { use(at.v); }
+// Nothing here
 // allocates or fails. `needle`, `prefix`, `suffix`, `sep` and `set` are
 // NUL-terminated C strings; pass mystr_cstr(x) to search for a MyStr.
 //
@@ -253,27 +259,44 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 
 #define MYSTR_NPOS 0xFFFFFFFFu
 
-// Where `needle` first occurs, or MYSTR_NPOS. An empty needle is found at 0.
-//   uint32_t at = mystr_find(path, "/");
-uint32_t mystr_find(const MyStr* s, const char* needle);
+typedef struct MyPos {
+    uint32_t v; // the byte offset; MYSTR_NPOS when not found
+} MyPos;
+
+// 1 if the search found something, else 0 (uint32_t, as every predicate here).
+static inline uint32_t mystr_pos_found(MyPos p) { return p.v != MYSTR_NPOS; }
+
+// A MyPos from a byte offset, and the "not found" value.
+static inline MyPos mystr_pos(uint32_t v) {
+
+    MyPos p;
+    p.v = v;
+    return p;
+}
+
+static inline MyPos mystr_pos_none(void) { return mystr_pos(MYSTR_NPOS); }
+
+// Where `needle` first occurs, or not found. An empty needle is found at 0.
+//   MyPos at = mystr_find(path, "/");
+MyPos mystr_find(const MyStr* s, const char* needle);
 
 // mystr_find starting at byte `from`, to find the next occurrence: pass the
 // last position plus 1 (or plus the needle's length, to skip overlaps).
-// MYSTR_NPOS if `from` is past the end.
-uint32_t mystr_find_from(const MyStr* s, uint32_t from, const char* needle);
+// not found if `from` is past the end.
+MyPos mystr_find_from(const MyStr* s, uint32_t from, const char* needle);
 
-// Where `needle` last occurs, or MYSTR_NPOS. An empty needle is found at the
+// Where `needle` last occurs, or not found. An empty needle is found at the
 // end, mystr_len(s).
-uint32_t mystr_rfind(const MyStr* s, const char* needle);
+MyPos mystr_rfind(const MyStr* s, const char* needle);
 
-// The first and the last `c`, or MYSTR_NPOS.
-uint32_t mystr_find_char(const MyStr* s, char c);
-uint32_t mystr_rfind_char(const MyStr* s, char c);
+// The first and the last `c`, or not found.
+MyPos mystr_find_char(const MyStr* s, char c);
+MyPos mystr_rfind_char(const MyStr* s, char c);
 
-// The first byte that is any of the bytes of `set`, or MYSTR_NPOS: strpbrk,
+// The first byte that is any of the bytes of `set`, or not found: strpbrk,
 // or std::string::find_first_of.
-//   uint32_t at = mystr_find_any(line, " \t,;");
-uint32_t mystr_find_any(const MyStr* s, const char* set);
+//   MyPos at = mystr_find_any(line, " \t,;");
+MyPos mystr_find_any(const MyStr* s, const char* set);
 
 // 1 if `needle` occurs in `s` / `s` begins with `prefix` / `s` ends with
 // `suffix`, else 0. The empty string is in, and begins and ends, every string
@@ -533,14 +556,14 @@ MyStrView mystr_trim_chars(const MyStr* s, const char* set);
 
 // The index of the first byte of `s` not in `set`, of the last byte in
 // `set`, and of the last byte not in `set`; MYSTR_NPOS if there is none.
-uint32_t mystr_find_not_any(const MyStr* s, const char* set);
-uint32_t mystr_rfind_any(const MyStr* s, const char* set);
-uint32_t mystr_rfind_not_any(const MyStr* s, const char* set);
+MyPos mystr_find_not_any(const MyStr* s, const char* set);
+MyPos mystr_rfind_any(const MyStr* s, const char* set);
+MyPos mystr_rfind_not_any(const MyStr* s, const char* set);
 
 // Searches with ASCII letters folded, so "Content-Type" matches
 // "content-type". Bytes above 127 must match exactly. An empty needle is
 // found at 0, and an empty prefix or suffix always matches.
-uint32_t mystr_find_nocase(const MyStr* s, const char* needle);
+MyPos mystr_find_nocase(const MyStr* s, const char* needle);
 uint32_t mystr_starts_with_nocase(const MyStr* s, const char* prefix);
 uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 

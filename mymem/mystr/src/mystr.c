@@ -234,12 +234,12 @@ typedef struct MyStrHotFunctions {
     MyStrBuilder* (*builder_init)(MyStrBuilderStorage*, MyArena*);
     MyStr* (*builder_end)(MyStrBuilder*);
     MyStr* (*concat)(MyArena*, const MyStrPiece*, size_t);
-    uint32_t (*find)(const MyStr*, const char*);
-    uint32_t (*find_from)(const MyStr*, uint32_t, const char*);
+    MyPos (*find)(const MyStr*, const char*);
+    MyPos (*find_from)(const MyStr*, uint32_t, const char*);
     uint32_t (*contains)(const MyStr*, const char*);
-    uint32_t (*rfind)(const MyStr*, const char*);
-    uint32_t (*find_char)(const MyStr*, char);
-    uint32_t (*find_any)(const MyStr*, const char*);
+    MyPos (*rfind)(const MyStr*, const char*);
+    MyPos (*find_char)(const MyStr*, char);
+    MyPos (*find_any)(const MyStr*, const char*);
     const MyStr* (*first)(const MyArena*);
     const MyStr* (*next)(const MyArena*, const MyStr*);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
@@ -249,10 +249,10 @@ typedef struct MyStrHotFunctions {
     MyStrView (*trim_prefix)(const MyStr*, const char*);
     MyStrView (*trim_suffix)(const MyStr*, const char*);
     MyStrView (*trim_chars)(const MyStr*, const char*);
-    uint32_t (*find_not_any)(const MyStr*, const char*);
-    uint32_t (*rfind_any)(const MyStr*, const char*);
-    uint32_t (*rfind_not_any)(const MyStr*, const char*);
-    uint32_t (*find_nocase)(const MyStr*, const char*);
+    MyPos (*find_not_any)(const MyStr*, const char*);
+    MyPos (*rfind_any)(const MyStr*, const char*);
+    MyPos (*rfind_not_any)(const MyStr*, const char*);
+    MyPos (*find_nocase)(const MyStr*, const char*);
     int (*cmp_natural)(const MyStr*, const MyStr*);
 } MyStrHotFunctions;
 #endif
@@ -2243,7 +2243,7 @@ MYSTR_HOT_HELPER uint32_t find_bytes(const char* hay, uint32_t hay_len,
     return find_bytes_long(hay, hay_len, from, needle, n);
 }
 
-MYSTR_HOT uint32_t mystr_find(const MyStr* s, const char* needle) {
+static MYSTR_HOT uint32_t pos_find(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
     if (s == NULL) {
@@ -2252,14 +2252,25 @@ MYSTR_HOT uint32_t mystr_find(const MyStr* s, const char* needle) {
     return find_bytes(s->bytes, s->head.len, 0, needle, n);
 }
 
-MYSTR_HOT uint32_t mystr_find_from(const MyStr* s, uint32_t from,
-                                   const char* needle) {
+MYSTR_HOT MyPos mystr_find(const MyStr* s, const char* needle) {
+
+    return mystr_pos(pos_find(s, needle));
+}
+
+static MYSTR_HOT uint32_t pos_find_from(const MyStr* s, uint32_t from,
+                                        const char* needle) {
 
     const size_t n = strlen(needle);
     if (s == NULL) {
         return from == 0 && n == 0 ? 0 : MYSTR_NPOS;
     }
     return find_bytes(s->bytes, s->head.len, from, needle, n);
+}
+
+MYSTR_HOT MyPos mystr_find_from(const MyStr* s, uint32_t from,
+                                const char* needle) {
+
+    return mystr_pos(pos_find_from(s, from, needle));
 }
 
 // mystr_rfind for every string the one-word step below does not cover.
@@ -2309,7 +2320,7 @@ static MYSTR_NOINLINE uint32_t rfind_bytes_long(const char* hay,
 // every start are the string's first word, their last bytes the word that
 // ends it, shifted into line, and the highest start where both agree (and
 // the middle matches) is the answer. A one-byte needle is the same step.
-MYSTR_HOT uint32_t mystr_rfind(const MyStr* s, const char* needle) {
+static MYSTR_HOT uint32_t pos_rfind(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
     if (s == NULL) {
@@ -2339,14 +2350,29 @@ MYSTR_HOT uint32_t mystr_rfind(const MyStr* s, const char* needle) {
     return rfind_bytes_long(s->bytes, s->head.len, needle, n);
 }
 
-MYSTR_HOT uint32_t mystr_find_char(const MyStr* s, char c) {
+MYSTR_HOT MyPos mystr_rfind(const MyStr* s, const char* needle) {
+
+    return mystr_pos(pos_rfind(s, needle));
+}
+
+static MYSTR_HOT uint32_t pos_find_char(const MyStr* s, char c) {
 
     return s == NULL ? MYSTR_NPOS : find_byte(s->bytes, s->head.len, 0, c);
 }
 
-uint32_t mystr_rfind_char(const MyStr* s, char c) {
+MYSTR_HOT MyPos mystr_find_char(const MyStr* s, char c) {
+
+    return mystr_pos(pos_find_char(s, c));
+}
+
+static uint32_t pos_rfind_char(const MyStr* s, char c) {
 
     return s == NULL ? MYSTR_NPOS : rfind_byte(s->bytes, s->head.len, c);
+}
+
+MyPos mystr_rfind_char(const MyStr* s, char c) {
+
+    return mystr_pos(pos_rfind_char(s, c));
 }
 
 #ifdef MYSTR_SWAR
@@ -2405,7 +2431,7 @@ static MYSTR_NOINLINE uint32_t find_any_table(const char* bytes, uint32_t len,
     return MYSTR_NPOS;
 }
 
-MYSTR_HOT uint32_t mystr_find_any(const MyStr* s, const char* set) {
+static MYSTR_HOT uint32_t pos_find_any(const MyStr* s, const char* set) {
 
     if (s == NULL || set[0] == '\0') {
         return MYSTR_NPOS;
@@ -2421,9 +2447,14 @@ MYSTR_HOT uint32_t mystr_find_any(const MyStr* s, const char* set) {
     return find_any_table(s->bytes, s->head.len, set);
 }
 
+MYSTR_HOT MyPos mystr_find_any(const MyStr* s, const char* set) {
+
+    return mystr_pos(pos_find_any(s, set));
+}
+
 MYSTR_HOT uint32_t mystr_contains(const MyStr* s, const char* needle) {
 
-    return mystr_find(s, needle) != MYSTR_NPOS;
+    return mystr_find(s, needle).v != MYSTR_NPOS;
 }
 
 MYSTR_HOT uint32_t mystr_starts_with(const MyStr* s, const char* prefix) {
@@ -3557,7 +3588,7 @@ MYSTR_HOT uint32_t mystr_rcut(const MyStr* s, const char* sep,
     } else if (n == 1) {
         at = rfind_byte(b, len, sep[0]);
     } else if (s != NULL) {
-        at = mystr_rfind(s, sep);
+        at = mystr_rfind(s, sep).v;
     }
     return cut_at(b, len, at, n, before, after);
 }
@@ -4008,21 +4039,36 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
 #endif
 }
 
-MYSTR_HOT uint32_t mystr_find_not_any(const MyStr* s, const char* set) {
+static MYSTR_HOT uint32_t pos_find_not_any(const MyStr* s, const char* set) {
 
     return s == NULL ? MYSTR_NPOS : find_set(s->bytes, s->head.len, set, 0);
 }
 
-MYSTR_HOT uint32_t mystr_rfind_any(const MyStr* s, const char* set) {
+MYSTR_HOT MyPos mystr_find_not_any(const MyStr* s, const char* set) {
+
+    return mystr_pos(pos_find_not_any(s, set));
+}
+
+static MYSTR_HOT uint32_t pos_rfind_any(const MyStr* s, const char* set) {
 
     return s == NULL || set[0] == '\0'
                ? MYSTR_NPOS
                : rfind_set(s->bytes, s->head.len, set, 1);
 }
 
-MYSTR_HOT uint32_t mystr_rfind_not_any(const MyStr* s, const char* set) {
+MYSTR_HOT MyPos mystr_rfind_any(const MyStr* s, const char* set) {
+
+    return mystr_pos(pos_rfind_any(s, set));
+}
+
+static MYSTR_HOT uint32_t pos_rfind_not_any(const MyStr* s, const char* set) {
 
     return s == NULL ? MYSTR_NPOS : rfind_set(s->bytes, s->head.len, set, 0);
+}
+
+MYSTR_HOT MyPos mystr_rfind_not_any(const MyStr* s, const char* set) {
+
+    return mystr_pos(pos_rfind_not_any(s, set));
 }
 
 // --- Without case ------------------------------------------------------------
@@ -4169,7 +4215,7 @@ MYSTR_HOT uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
 
 // Candidates are the bytes equal to the needle's first byte in either case,
 // eight at a time; each is checked with equal_nocase.
-MYSTR_HOT uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
+static MYSTR_HOT uint32_t pos_find_nocase(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -4216,6 +4262,11 @@ MYSTR_HOT uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
         }
     }
     return MYSTR_NPOS;
+}
+
+MYSTR_HOT MyPos mystr_find_nocase(const MyStr* s, const char* needle) {
+
+    return mystr_pos(pos_find_nocase(s, needle));
 }
 
 // --- Splitting into strings --------------------------------------------------
