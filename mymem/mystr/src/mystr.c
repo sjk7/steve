@@ -4034,6 +4034,69 @@ MYSTR_HOT uint32_t mystr_find_nocase(const MyStr* s, const char* needle) {
 
 // --- Splitting into strings --------------------------------------------------
 
+// One piece written as a string at `d` (room enough, 4-aligned): header,
+// bytes, NUL. Returns where the next string goes, rounded up to 4 as alloc
+// rounds every string.
+MYSTR_HOT_HELPER uchar* piece_at(uchar* d, uint32_t id, const char* src,
+                                 uint32_t n) {
+
+    MyStr* m = (MyStr*)(void*)d;
+    m->head.len = n;
+    m->hash = 0;
+    m->arena = id;
+    copy_run(m->bytes, src, n);
+    m->bytes[n] = '\0';
+    return d + ((sizeof(MyStr) + n + 4u) & ~(size_t)3);
+}
+
+#ifdef MYSTR_SWAR
+// split_strs for a one-byte separator, nearly every call: the pieces' strings
+// are written back to back into one push of the most they can need (16 bytes
+// a piece beyond their bytes), every separator in a word found by one
+// compare as split_into finds them, and the room not used given back.
+// Returns NULL, changing nothing, if that room is not already committed
+// (the caller then makes the pieces one at a time).
+static MyStr** split_strs_one(MyArena* arena, const char* p, uint32_t len,
+                              uchar c, uint32_t pieces) {
+
+    const uint64_t room = (uint64_t)pieces * (sizeof(MyStr*) + 16u) + len + 16u;
+    if (room >= (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
+        return NULL;
+    }
+    MyStr** out = (MyStr**)push(arena,
+                                (size_t)pieces * sizeof(MyStr*),
+                                (uint32_t)MYMEM_ALIGNOF(MyStr*));
+    uchar* d = (uchar*)push(
+        arena, (size_t)pieces * 16u + len, (uint32_t)MYMEM_ALIGNOF(MyStr));
+    const uint32_t id = arena->id;
+    uint32_t k = 0;
+    uint32_t pos = 0;
+    uint32_t i = 0;
+    const uint64_t c8 = BYTES_01 * c;
+    for (; len - i >= 8; i += 8) {
+        uint64_t m = byte_matches(p + i, c8);
+        while (m != 0) {
+            const uint32_t at = i + (low_bit(m) >> 3);
+            out[k++] = (MyStr*)(void*)d;
+            d = piece_at(d, id, p + pos, at - pos);
+            pos = at + 1;
+            m &= m - 1;
+        }
+    }
+    for (; i < len; ++i) {
+        if ((uchar)p[i] == c) {
+            out[k++] = (MyStr*)(void*)d;
+            d = piece_at(d, id, p + pos, i - pos);
+            pos = i + 1;
+        }
+    }
+    out[k] = (MyStr*)(void*)d; // the last piece, after the last separator
+    d = piece_at(d, id, p + pos, len - pos);
+    mymem_arena_discard_to(arena, (uint32_t)(d - arena->data));
+    return out;
+}
+#endif
+
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags) {
 
@@ -4047,6 +4110,15 @@ MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
     const uint32_t pieces = (n == 1 ? count_byte(p, len, sep[0])
                                     : (s != NULL ? mystr_count(s, sep) : 0)) +
                             1;
+#ifdef MYSTR_SWAR
+    if (n == 1 && (flags & MYSTR_SPLIT_INTERN) == 0) {
+        MyStr** fast = split_strs_one(arena, p, len, (uchar)sep[0], pieces);
+        if (fast != NULL) {
+            *count = pieces;
+            return fast;
+        }
+    }
+#endif
     MyStr** out = (MyStr**)mymem_arena_push(
         arena, sizeof(MyStr*), pieces, (uint32_t)MYMEM_ALIGNOF(MyStr*));
     if (out == NULL) {
