@@ -20,6 +20,26 @@ else()
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
+# mystr::Str by example: one function per task, printed and checked as it
+# runs, so it is both the tutorial and a test of what the tutorial claims.
+add_executable(mystr_examples mystr_examples.cpp)
+target_include_directories(mystr_examples PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mystr_examples PRIVATE mystr::mystr mymem::cpp)
+set_target_properties(mystr_examples PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(mystr_examples PRIVATE
+        /W4 /EHsc -Wconversion -Wsign-conversion -Wno-format-security)
+elseif(MSVC)
+    target_compile_options(mystr_examples PRIVATE
+        /W4 /EHsc /w44244 /w44267 /w44245)
+else()
+    target_compile_options(mystr_examples PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+
 # mystr::Str's members and rules, each against the C function and against
 # std::string. A test, so it exits non-zero on a failure; it prints how many
 # checks ran and how many failed.
@@ -44,6 +64,7 @@ endif()
 
 if(MYMEM_BUILD_TESTS)
     add_test(NAME example_cpp_mystr COMMAND mystr_cpp_example)
+    add_test(NAME examples_cpp_mystr COMMAND mystr_examples)
     add_test(NAME test_cpp_mystr COMMAND mystr_cpp_test)
     if(CMAKE_CROSSCOMPILING_EMULATOR AND MYMEM_WINE AND MYMEM_WINE_ENSURE_SERVER)
         set_tests_properties(example_cpp_mystr test_cpp_mystr

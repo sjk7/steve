@@ -194,6 +194,8 @@ class Str {
     // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
     operator const MyStr*() const { return s; }
 
+    // The string the C API takes. const, as a Str is immutable; a C call
+    // that writes (none does) would need a cast, which is the point.
     const MyStr* get() const { return s; }
     // False only when the make that built this did not fit (a null MyStr
     // became the empty string).
