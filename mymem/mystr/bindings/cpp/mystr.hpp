@@ -18,6 +18,7 @@
 // Every value converts to its C type (operator const MyStr* and the like),
 // so a Str goes straight into any mystr_ function, and a C result comes back
 // as one: null stays null, and the header's NULL rules are unchanged.
+#include "mymem.hpp"
 #include "mystr.h"
 #include <cstddef>
 
@@ -28,7 +29,8 @@ namespace mystr {
 class Pos {
   public:
     Pos() : p(mystr_pos_none()) {}
-    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
+    // design
     Pos(MyPos p) : p(p) {}
 
     bool found() const { return mystr_pos_found(p) != 0; }
@@ -51,7 +53,8 @@ class Pos {
 class View {
   public:
     View() : v{NULL, 0} {}
-    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
+    // design
     View(MyStrView v) : v(v) {}
 
     const uchar* data() const { return v.data; }
@@ -73,7 +76,8 @@ class View {
 class Str {
   public:
     Str() : s(NULL) {}
-    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
+    // design
     Str(const MyStr* s) : s(s) {}
     // NOLINTNEXTLINE(google-explicit-constructor): the C interned form
     Str(MyInterned in) : s(in.s) {}
