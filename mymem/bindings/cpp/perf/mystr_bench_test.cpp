@@ -1360,25 +1360,27 @@ inline uint64_t std_pos_sum(std::size_t at) {
 // near the start, and "xxy", 'q', 'z' and '#' are in none (a miss scans the
 // whole string). rfind's hit, 'k', is the first byte, so its backward scan
 // reads the whole string too.
-SEARCH_ROW(find_hit, pos_sum(mystr_find(s, ":x")), std_pos_sum(s.find(":x")))
-SEARCH_ROW(find_miss, pos_sum(mystr_find(s, "xxy")), std_pos_sum(s.find("xxy")))
-SEARCH_ROW(find_from_hit, pos_sum(mystr_find_from(s, 2, ":x")),
+SEARCH_ROW(find_hit, pos_sum(mystr_find(s, ":x").v), std_pos_sum(s.find(":x")))
+SEARCH_ROW(find_miss, pos_sum(mystr_find(s, "xxy").v),
+           std_pos_sum(s.find("xxy")))
+SEARCH_ROW(find_from_hit, pos_sum(mystr_find_from(s, 2, ":x").v),
            std_pos_sum(s.find(":x", 2)))
-SEARCH_ROW(find_from_miss, pos_sum(mystr_find_from(s, 2, "xxy")),
+SEARCH_ROW(find_from_miss, pos_sum(mystr_find_from(s, 2, "xxy").v),
            std_pos_sum(s.find("xxy", 2)))
-SEARCH_ROW(rfind_hit, pos_sum(mystr_rfind(s, "k")), std_pos_sum(s.rfind("k")))
-SEARCH_ROW(rfind_miss, pos_sum(mystr_rfind(s, "q")), std_pos_sum(s.rfind("q")))
-SEARCH_ROW(find_char_hit, pos_sum(mystr_find_char(s, ':')),
+SEARCH_ROW(rfind_hit, pos_sum(mystr_rfind(s, "k").v), std_pos_sum(s.rfind("k")))
+SEARCH_ROW(rfind_miss, pos_sum(mystr_rfind(s, "q").v),
+           std_pos_sum(s.rfind("q")))
+SEARCH_ROW(find_char_hit, pos_sum(mystr_find_char(s, ':').v),
            std_pos_sum(s.find(':')))
-SEARCH_ROW(find_char_miss, pos_sum(mystr_find_char(s, 'z')),
+SEARCH_ROW(find_char_miss, pos_sum(mystr_find_char(s, 'z').v),
            std_pos_sum(s.find('z')))
-SEARCH_ROW(rfind_char_hit, pos_sum(mystr_rfind_char(s, ':')),
+SEARCH_ROW(rfind_char_hit, pos_sum(mystr_rfind_char(s, ':').v),
            std_pos_sum(s.rfind(':')))
-SEARCH_ROW(rfind_char_miss, pos_sum(mystr_rfind_char(s, 'z')),
+SEARCH_ROW(rfind_char_miss, pos_sum(mystr_rfind_char(s, 'z').v),
            std_pos_sum(s.rfind('z')))
-SEARCH_ROW(find_any_hit, pos_sum(mystr_find_any(s, ":;")),
+SEARCH_ROW(find_any_hit, pos_sum(mystr_find_any(s, ":;").v),
            std_pos_sum(s.find_first_of(":;")))
-SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;")),
+SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;").v),
            std_pos_sum(s.find_first_of("#;")))
 #if defined(__cpp_lib_string_contains)
 SEARCH_ROW(contains_hit, 1 + (uint64_t)mystr_contains(s, ":x"),
@@ -2227,17 +2229,18 @@ VIEW_ROW(trim_chars, padded_strs, bench.padded, mystr_trim_chars(s, " \n"),
 
 // Any-set searches: "k" or "x" stop at the first byte or two; the long set
 // holds every byte a piece has, so a miss reads it all.
-SEARCH_ROW(find_not_any_hit, pos_sum(mystr_find_not_any(s, "k")),
+SEARCH_ROW(find_not_any_hit, pos_sum(mystr_find_not_any(s, "k").v),
            std_pos_sum(s.find_first_not_of("k")))
-SEARCH_ROW(find_not_any_miss, pos_sum(mystr_find_not_any(s, "k:x0123456789")),
+SEARCH_ROW(find_not_any_miss, pos_sum(mystr_find_not_any(s, "k:x0123456789").v),
            std_pos_sum(s.find_first_not_of("k:x0123456789")))
-SEARCH_ROW(rfind_any_hit, pos_sum(mystr_rfind_any(s, ":;")),
+SEARCH_ROW(rfind_any_hit, pos_sum(mystr_rfind_any(s, ":;").v),
            std_pos_sum(s.find_last_of(":;")))
-SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;")),
+SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;").v),
            std_pos_sum(s.find_last_of("#;")))
-SEARCH_ROW(rfind_not_any_hit, pos_sum(mystr_rfind_not_any(s, "x")),
+SEARCH_ROW(rfind_not_any_hit, pos_sum(mystr_rfind_not_any(s, "x").v),
            std_pos_sum(s.find_last_not_of("x")))
-SEARCH_ROW(rfind_not_any_miss, pos_sum(mystr_rfind_not_any(s, "k:x0123456789")),
+SEARCH_ROW(rfind_not_any_miss,
+           pos_sum(mystr_rfind_not_any(s, "k:x0123456789").v),
            std_pos_sum(s.find_last_not_of("k:x0123456789")))
 
 // Without case: std::search, std::equal with the same ASCII fold.
@@ -2262,9 +2265,9 @@ bool std_ends_with_nocase(const std::string& s, const char* p) {
            std::equal(p, p + n, s.end() - (std::ptrdiff_t)n, eq_folded);
 }
 
-SEARCH_ROW(find_nocase_hit, pos_sum(mystr_find_nocase(s, ":X")),
+SEARCH_ROW(find_nocase_hit, pos_sum(mystr_find_nocase(s, ":X").v),
            std_pos_sum(std_find_nocase(s, ":X")))
-SEARCH_ROW(find_nocase_miss, pos_sum(mystr_find_nocase(s, "XXY")),
+SEARCH_ROW(find_nocase_miss, pos_sum(mystr_find_nocase(s, "XXY").v),
            std_pos_sum(std_find_nocase(s, "XXY")))
 SEARCH_ROW(starts_with_nocase_hit,
            1 + (uint64_t)mystr_starts_with_nocase(s, "K"),
@@ -2831,18 +2834,18 @@ int run_checks() {
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
                     const std::size_t r = t.rfind(nd);
-                    bad += mystr_find(s, nd) !=
+                    bad += mystr_find(s, nd).v !=
                            (f == std::string::npos ? MYSTR_NPOS : (uint32_t)f);
-                    bad += mystr_rfind(s, nd) !=
+                    bad += mystr_rfind(s, nd).v !=
                            (r == std::string::npos ? MYSTR_NPOS : (uint32_t)r);
                     bad += mystr_contains(s, nd) != (f != std::string::npos);
                     bad += *nd != '\0' &&
                            mystr_count(s, nd) != (uint32_t)std_count(t, nd);
                     bad += mystr_starts_with(s, nd) != (t.rfind(nd, 0) == 0);
                 }
-                bad += mystr_find_any(s, ":;") !=
+                bad += mystr_find_any(s, ":;").v !=
                        (uint32_t)t.find_first_of(":;");
-                bad += mystr_rfind_char(s, ':') != (uint32_t)t.rfind(':');
+                bad += mystr_rfind_char(s, ':').v != (uint32_t)t.rfind(':');
                 if (i > 0) {
                     const std::string& u = bench.pieces[i - 1];
                     bad += (mystr_cmp(p, s) < 0) != (u.compare(t) < 0);
@@ -2928,18 +2931,18 @@ int run_checks() {
                            std_trim_prefix(t, sep);
                     bad += sv(mystr_trim_suffix(s, sep)) !=
                            std_trim_suffix(t, sep);
-                    bad += mystr_find_not_any(s, sep) !=
+                    bad += mystr_find_not_any(s, sep).v !=
                            (uint32_t)t.find_first_not_of(sep);
-                    bad += mystr_rfind_any(s, sep) !=
+                    bad += mystr_rfind_any(s, sep).v !=
                            (uint32_t)t.find_last_of(sep);
-                    bad += mystr_rfind_not_any(s, sep) !=
+                    bad += mystr_rfind_not_any(s, sep).v !=
                            (uint32_t)t.find_last_not_of(sep);
                 }
                 bad += sv(mystr_trim_chars(ps, " \n")) !=
                        std_trim_set(bench.padded[i], " \n");
                 const char* folded[] = {":X", "XXY", "K", "Q", "XX", "XY"};
                 for (const char* nd : folded) {
-                    bad += mystr_find_nocase(s, nd) !=
+                    bad += mystr_find_nocase(s, nd).v !=
                            (uint32_t)std_find_nocase(t, nd);
                     bad += mystr_starts_with_nocase(s, nd) !=
                            (uint32_t)std_starts_with_nocase(t, nd);
@@ -2953,7 +2956,7 @@ int run_checks() {
                     bad += mystr_ends_with_nocase(s, tail) !=
                            (uint32_t)std_ends_with_nocase(t, tail);
                 }
-                bad += mystr_rfind_any(s, ":;") !=
+                bad += mystr_rfind_any(s, ":;").v !=
                        (uint32_t)t.find_last_of(":;");
                 {
                     uint32_t wn = 0;

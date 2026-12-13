@@ -698,15 +698,15 @@ static void search_matches_naive(void) {
         nd[nn] = '\0';
         MyStr* s = mystr_new(a, h);
         assert(s != NULL);
-        assert(mystr_find(s, nd) == naive_find(h, hn, 0, nd, nn));
-        assert(mystr_rfind(s, nd) == naive_rfind(h, hn, nd, nn));
+        assert(mystr_find(s, nd).v == naive_find(h, hn, 0, nd, nn));
+        assert(mystr_rfind(s, nd).v == naive_rfind(h, hn, nd, nn));
         for (size_t from = 0; from <= hn + 1; ++from) {
-            assert(mystr_find_from(s, (uint32_t)from, nd) ==
+            assert(mystr_find_from(s, (uint32_t)from, nd).v ==
                    naive_find(h, hn, from, nd, nn));
         }
-        assert(mystr_find_char(s, nd[0]) ==
+        assert(mystr_find_char(s, nd[0]).v ==
                (uint32_t)naive_find(h, hn, 0, nd, 1));
-        assert(mystr_rfind_char(s, nd[0]) == naive_rfind(h, hn, nd, 1));
+        assert(mystr_rfind_char(s, nd[0]).v == naive_rfind(h, hn, nd, 1));
         assert((mystr_contains(s, nd) != 0) ==
                (naive_find(h, hn, 0, nd, nn) != MYSTR_NPOS));
 
@@ -726,7 +726,7 @@ static void search_matches_naive(void) {
                 any = (uint32_t)i;
             }
         }
-        assert(mystr_find_any(s, set) == any);
+        assert(mystr_find_any(s, set).v == any);
 
         /* eq_cstr against strlen + memcmp: the needle, the string itself,
          * and the string with its last byte changed. */
@@ -996,10 +996,10 @@ static void batch_a_matches_naive(void) {
                     }
                 }
             }
-            assert(mystr_find_any(s, f) == fa);
-            assert(mystr_find_not_any(s, f) == fna);
-            assert(mystr_rfind_any(s, f) == ra);
-            assert(mystr_rfind_not_any(s, f) == rna);
+            assert(mystr_find_any(s, f).v == fa);
+            assert(mystr_find_not_any(s, f).v == fna);
+            assert(mystr_rfind_any(s, f).v == ra);
+            assert(mystr_rfind_not_any(s, f).v == rna);
             const MyStrView tc = mystr_trim_chars(s, f);
             if (fna == MYSTR_NPOS) {
                 assert(tc.len == 0);
@@ -1017,7 +1017,7 @@ static void batch_a_matches_naive(void) {
                     break;
                 }
             }
-            assert(mystr_find_nocase(s, f) == at);
+            assert(mystr_find_nocase(s, f).v == at);
             assert(mystr_starts_with_nocase(s, f) ==
                    (uint32_t)(fn <= hn && eq_fold(h, f, fn)));
             assert(mystr_ends_with_nocase(s, f) ==
@@ -1748,27 +1748,27 @@ static void string_functions(void) {
     }
 
     /* Searching. */
-    assert(mystr_find(s, "o") == 4);
-    assert(mystr_find(s, "World") == 7);
-    assert(mystr_find(s, "world") == MYSTR_NPOS);
-    assert(mystr_find(s, "") == 0);
-    assert(mystr_find(e, "") == 0);
-    assert(mystr_find(e, "x") == MYSTR_NPOS);
-    assert(mystr_find_from(s, 5, "o") == 8);
-    assert(mystr_find_from(s, 12, "") == 12);
-    assert(mystr_find_from(s, 13, "") == MYSTR_NPOS);
-    assert(mystr_rfind(s, "o") == 8);
-    assert(mystr_rfind(s, "") == 12);
-    assert(mystr_rfind(s, "Hello, World!") == MYSTR_NPOS);
-    assert(mystr_find_char(s, 'l') == 2);
-    assert(mystr_rfind_char(s, 'l') == 10);
-    assert(mystr_find_char(s, 'z') == MYSTR_NPOS);
-    assert(mystr_rfind_char(e, 'z') == MYSTR_NPOS);
-    assert(mystr_find_any(s, " ,") == 5);
-    assert(mystr_find_any(s, "W") == 7);
-    assert(mystr_find_any(s, "xyz") == MYSTR_NPOS);
-    assert(mystr_find_any(s, "") == MYSTR_NPOS);
-    assert(mystr_find_any(mystr_new(a, "a\xe9z"), "\xe9") == 1);
+    assert(mystr_find(s, "o").v == 4);
+    assert(mystr_find(s, "World").v == 7);
+    assert(mystr_find(s, "world").v == MYSTR_NPOS);
+    assert(mystr_find(s, "").v == 0);
+    assert(mystr_find(e, "").v == 0);
+    assert(mystr_find(e, "x").v == MYSTR_NPOS);
+    assert(mystr_find_from(s, 5, "o").v == 8);
+    assert(mystr_find_from(s, 12, "").v == 12);
+    assert(mystr_find_from(s, 13, "").v == MYSTR_NPOS);
+    assert(mystr_rfind(s, "o").v == 8);
+    assert(mystr_rfind(s, "").v == 12);
+    assert(mystr_rfind(s, "Hello, World!").v == MYSTR_NPOS);
+    assert(mystr_find_char(s, 'l').v == 2);
+    assert(mystr_rfind_char(s, 'l').v == 10);
+    assert(mystr_find_char(s, 'z').v == MYSTR_NPOS);
+    assert(mystr_rfind_char(e, 'z').v == MYSTR_NPOS);
+    assert(mystr_find_any(s, " ,").v == 5);
+    assert(mystr_find_any(s, "W").v == 7);
+    assert(mystr_find_any(s, "xyz").v == MYSTR_NPOS);
+    assert(mystr_find_any(s, "").v == MYSTR_NPOS);
+    assert(mystr_find_any(mystr_new(a, "a\xe9z"), "\xe9").v == 1);
     assert(mystr_contains(s, ", W"));
     assert(mystr_contains(s, ""));
     assert(!mystr_contains(s, "xyz"));
@@ -1791,21 +1791,21 @@ static void string_functions(void) {
     assert(mystr_ends_with(NULL, "") == 1);
     assert(mystr_contains(NULL, "") == 1);
     assert(mystr_contains(NULL, "x") == 0);
-    assert(mystr_find(NULL, "") == 0);
-    assert(mystr_find(NULL, "x") == MYSTR_NPOS);
-    assert(mystr_find_from(NULL, 1, "") == MYSTR_NPOS);
-    assert(mystr_rfind(NULL, "") == 0);
-    assert(mystr_rfind(NULL, "x") == MYSTR_NPOS);
-    assert(mystr_find_char(NULL, 'x') == MYSTR_NPOS);
-    assert(mystr_rfind_char(NULL, 'x') == MYSTR_NPOS);
-    assert(mystr_find_any(NULL, "x") == MYSTR_NPOS);
+    assert(mystr_find(NULL, "").v == 0);
+    assert(mystr_find(NULL, "x").v == MYSTR_NPOS);
+    assert(mystr_find_from(NULL, 1, "").v == MYSTR_NPOS);
+    assert(mystr_rfind(NULL, "").v == 0);
+    assert(mystr_rfind(NULL, "x").v == MYSTR_NPOS);
+    assert(mystr_find_char(NULL, 'x').v == MYSTR_NPOS);
+    assert(mystr_rfind_char(NULL, 'x').v == MYSTR_NPOS);
+    assert(mystr_find_any(NULL, "x").v == MYSTR_NPOS);
     assert(mystr_count(mystr_new(a, "aaaa"), "aa") == 2);
     assert(mystr_count(s, "l") == 3);
     assert(mystr_count(s, "") == 0);
     /* A NUL inside a string is data: the search sees past it. */
     MyStr* nul = mystr_new_exact(a, "ab\0cd", 5);
-    assert(mystr_find(nul, "cd") == 3);
-    assert(mystr_find_char(nul, '\0') == 2);
+    assert(mystr_find(nul, "cd").v == 3);
+    assert(mystr_find_char(nul, '\0').v == 2);
 
     /* Pieces. */
     MyStrView w = mystr_sub(s, 7, 5);

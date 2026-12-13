@@ -668,7 +668,7 @@ static uint64_t cmp_lex_rs(long n) {
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            const uint32_t at = mystr_find(my_pieces[i], needle);              \
+            const uint32_t at = mystr_find(my_pieces[i], needle).v;            \
             sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);                  \
         }                                                                      \
         return sum;                                                            \
@@ -691,7 +691,7 @@ FIND_ROWS(find_miss, "xxy")
                                                                                \
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
-            const uint32_t at = mystr_find_char(my_pieces[i], c);              \
+            const uint32_t at = mystr_find_char(my_pieces[i], c).v;            \
             sum += 1 + (at == MYSTR_NPOS ? 0 : (uint64_t)at);                  \
         }                                                                      \
         return sum;                                                            \
@@ -923,7 +923,7 @@ static int run_checks(void) {
             }
             const char* d = rs_data_c(&rs_pieces[i]);
             const char* hit = strstr(d, "x");
-            bad += mystr_find(my_pieces[i], "x") !=
+            bad += mystr_find(my_pieces[i], "x").v !=
                    (hit == NULL ? MYSTR_NPOS : (uint32_t)(hit - d));
             int64_t mv = 0;
             int64_t rv = 0;
