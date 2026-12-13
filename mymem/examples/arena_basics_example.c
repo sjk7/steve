@@ -85,7 +85,7 @@ static void strings(MyArena* arena) {
  * after the mark goes in one call. */
 static int sum_of_squares(MyArena* arena, int n) {
 
-    const uint32_t mark = mymem_arena_get_used(arena);
+    const MyMark mark = mymem_arena_mark(arena);
     int* squares = MYMEM_PUSH_ARRAY(arena, int, n);
     int sum = 0;
     for (int i = 0; i < n; ++i) {

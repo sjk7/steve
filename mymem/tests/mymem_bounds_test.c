@@ -495,15 +495,17 @@ static void api_sizes(MyArena* a) {
         } else {
             expect_failure("pop", r, over, a, &before);
         }
-        r = mymem_arena_pop_to(a, n);
-        if (v <= USED) {
-            ++case_count;
-            if (!r || mymem_arena_get_used(a) != v) {
-                MISMATCH("pop_to %llu failed", (unsigned long long)v);
+        if (v <= MAX32) { /* a MyMark is a uint32_t: no larger mark exists */
+            r = mymem_arena_pop_to(a, mymem_mark((uint32_t)v));
+            if (v <= USED) {
+                ++case_count;
+                if (!r || mymem_arena_get_used(a) != v) {
+                    MISMATCH("pop_to %llu failed", (unsigned long long)v);
+                }
+                reset(a);
+            } else {
+                expect_failure("pop_to", r, over, a, &before);
             }
-            reset(a);
-        } else {
-            expect_failure("pop_to", r, over, a, &before);
         }
 
         /* load and append_file, with a header claiming v bytes */

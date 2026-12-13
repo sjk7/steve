@@ -144,12 +144,32 @@ const void* mymem_arena_at(const MyArena* arena, MyOffset offset);
 // padding included), prefer a mark or a temp scope.
 int mymem_arena_pop(MyArena* arena, size_t size);
 
-// Roll back to `mark`, a value mymem_arena_get_used returned earlier.
-//   uint32_t mark = mymem_arena_get_used(arena);
+// A point in an arena's used bytes, to roll back to. A struct of its own, so
+// "pop to this point" and "pop this many bytes" cannot be mixed up: both used
+// to take a size_t, and `pop_to(arena, 100)` and `pop(arena, 100)` differ by
+// one word. The same 4 bytes as the integer, in a register.
+typedef struct MyMark {
+    uint32_t v;
+} MyMark;
+
+// A mark from its number (for a mark computed rather than taken).
+static inline MyMark mymem_mark(uint32_t v) {
+
+    MyMark m;
+    m.v = v;
+    return m;
+}
+
+// The arena's current end, to pass to mymem_arena_pop_to later.
+MyMark mymem_arena_mark(const MyArena* arena);
+
+// Roll back to `mark`, a value mymem_arena_mark returned earlier.
+//   MyMark mark = mymem_arena_mark(arena);
 //   ... pushes ...
 //   mymem_arena_pop_to(arena, mark);
-// Both fail, changing nothing, if the size or mark is past the used bytes.
-int mymem_arena_pop_to(MyArena* arena, size_t mark);
+// Both pops fail, changing nothing, if the size or mark is past the used
+// bytes.
+int mymem_arena_pop_to(MyArena* arena, MyMark mark);
 
 // A scope of temporary memory: everything pushed between begin and end is
 // dropped at end. Scopes nest; end them in reverse order of beginning.

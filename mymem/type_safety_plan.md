@@ -34,7 +34,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Item 2 DONE (see below). Items 3 to 7: not started.
+- Items 1, 2, 3 DONE. Items 4 to 7: not started.
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -68,7 +68,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
 - Cost: none expected (two registers either way). Check asm.
 
 ### 3. Arena marks: `MyMark`
-- [ ] `mymem_arena_pop(arena, size)` and `mymem_arena_pop_to(arena, mark)` both
+- [x] DONE: `MyMark`, `mymem_mark(v)`, `mymem_arena_mark(arena)`; `mymem_arena_pop_to` takes a `MyMark`. The bounds test skips pop_to cases above 32 bits (the type cannot hold them). `mymem_arena_pop(arena, size)` and `mymem_arena_pop_to(arena, mark)` both
   take `size_t`: popping "to 100 bytes" and "100 bytes" differ by one word and
   the compiler cannot tell.
 - Fix: `MyMark { uint32_t v; }` from `mymem_arena_mark(arena)` (and the used

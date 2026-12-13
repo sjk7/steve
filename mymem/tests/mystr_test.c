@@ -122,7 +122,7 @@ static void intern_survives_pops(void) {
 
     /* Popped to below an interned string: that string is gone, so it is
      * made again, and found again after that. */
-    const uint32_t mark = mymem_arena_get_used(ia);
+    const MyMark mark = mymem_arena_mark(ia);
     MyStr* g1 = mystr_intern(ia, "gamma");
     assert(g1 != NULL);
     assert(mymem_arena_pop_to(ia, mark));
@@ -310,9 +310,9 @@ static void stack_builder_shares_arena(void) {
         if (mode == 1) { /* a string made in the middle stays whole */
             other = mystr_new(a, "middle-string-xyz");
         } else if (mode == 2) { /* pushed and given back to the same mark */
-            const uint32_t mark = mymem_arena_get_used(a);
+            const MyMark mark = mymem_arena_mark(a);
             assert(mymem_arena_push(a, 40, 1, 1) != NULL);
-            memset(mymem_arena_get_data(a) + mark, '#', 40);
+            memset(mymem_arena_get_data(a) + mark.v, '#', 40);
             mymem_arena_pop_to(a, mark);
         } else if (mode == 3) { /* a nested builder, ended */
             MyStrBuilderStorage inner_storage;
