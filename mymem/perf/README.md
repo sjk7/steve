@@ -1,24 +1,28 @@
 # mystr benchmarks
 
-Reports, each from its own program:
+Reports, each from its own program. File names are short on purpose:
+`c_` is the C API (`mystr_*`) against `std::string`, `str_` is the C++
+class (`mystr::Str`), and the suffix is the machine or toolchain.
 
-- [mystr_vs_std_string_mac_macros.md](mystr_vs_std_string_mac_macros.md) —
-  mystr against `std::string`, from `bindings/cpp/perf/mystr_bench_test.cpp`
-  (target `mystr_bench_test`). Mac clang, C++23, median of five runs.
-- [mystr_vs_std_string_msvc_wine_64.md](mystr_vs_std_string_msvc_wine_64.md)
-  and
-  [mystr_vs_std_string_msvc_wine_8.md](mystr_vs_std_string_msvc_wine_8.md)
-  — the same rows against **MSVC's** `std::string` (real cl 19.52 under
-  Wine, no clang-cl), C++23, median of five runs, one page per piece size
-  because MSVC's SSO is 15 bytes. Build tree `build/msvc-wine-release`.
-- [mystr_vs_rapidstring_mac_macros.md](mystr_vs_rapidstring_mac_macros.md) —
-  mystr against the rapidstring C library, from the separate, opt-in program
-  `perf/rapidstring/rapidstring_bench.c` (target `rapidstring_bench`).
-  Median of three runs.
+- [c_mac.md](c_mac.md) — the C API against `std::string`, from
+  `bindings/cpp/perf/mystr_bench_test.cpp` (target `mystr_bench_test`).
+  Mac clang, C++23, median of five runs.
+- [c_wine64.md](c_wine64.md) and [c_wine8.md](c_wine8.md) — the same rows
+  against **MSVC's** `std::string` (real cl 19.52 under Wine, no clang-cl),
+  C++23, median of five runs, one page per piece size because MSVC's SSO is
+  15 bytes. Build tree `build/msvc-wine-release`.
+- [c_msvc.md](c_msvc.md) and [c_clangcli.md](c_clangcli.md) — the full table
+  on native Windows, MSVC and clang-cl, C++23, median of five runs.
+- [str_msvc.md](str_msvc.md) — the `[Str]` rows only: `mystr::Str` against
+  `std::string`, native Windows MSVC, C++23, median of five runs, written by
+  `str_page.py` from a runs directory.
+- [rapid_mac.md](rapid_mac.md) — mystr against the rapidstring C library,
+  from the separate, opt-in program `perf/rapidstring/rapidstring_bench.c`
+  (target `rapidstring_bench`). Median of three runs.
 
 Each page has a 64-byte table first, then an 8-byte one, each sorted worst
 first, and lists the rows that are not yet a clear win and why. The two MSVC
-pages split that: 64-byte pieces on one, 8-byte on the other. The harness
+Wine pages split that: 64-byte pieces on one, 8-byte on the other. The harness
 header in each program spells out the five rules that keep each row
 like-for-like.
 

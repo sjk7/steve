@@ -19,7 +19,7 @@ small-string buffer, so 8 bytes stay in the object and 64 bytes go to the
 heap. Losses (under 1x) are in bold. A **†** after a loss means some of
 the five runs won, so that loss is within noise. Each page opens with its
 losses, largest loss first, then the full table; the other piece size is
-its own page, `mystr_vs_std_string_msvc_wine_64.md`.
+its own page, `c_wine64.md`.
 
 ## Losses, largest first
 

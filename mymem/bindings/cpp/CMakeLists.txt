@@ -14,10 +14,16 @@ set_target_properties(mymem_cpp_scratch_example PROPERTIES
     CXX_STANDARD 11
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF)
-if(MSVC)
-    target_compile_options(mymem_cpp_scratch_example PRIVATE /W4 /EHsc)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(mymem_cpp_scratch_example PRIVATE
+        /W4 /EHsc -Wconversion -Wsign-conversion)
+elseif(MSVC)
+    # The conversion warnings clang-cl gets from -Wconversion (-WX errors).
+    target_compile_options(mymem_cpp_scratch_example PRIVATE
+        /W4 /EHsc /w44244 /w44267 /w44245)
 else()
-    target_compile_options(mymem_cpp_scratch_example PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(mymem_cpp_scratch_example PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 if(MYMEM_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem_cpp_scratch_example PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)

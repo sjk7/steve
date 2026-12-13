@@ -2918,28 +2918,12 @@ inline uint64_t pos_sum(mystr::Pos at) { return pos_sum(at.offset()); }
         return sum;                                                            \
     }
 
+// Only the calls the table has a [Str] row for: an unused row function is a
+// warning, and a warning is a failed build.
 STR_SEARCH_ROW(find_hit, pos_sum(s.find(":x")))
 STR_SEARCH_ROW(find_miss, pos_sum(s.find("xxy")))
-STR_SEARCH_ROW(find_from_hit,
-               pos_sum(s.find_from(mystr::Pos(mystr_pos(2)), ":x")))
-STR_SEARCH_ROW(find_from_miss,
-               pos_sum(s.find_from(mystr::Pos(mystr_pos(2)), "xxy")))
-STR_SEARCH_ROW(rfind_hit, pos_sum(s.rfind("k")))
-STR_SEARCH_ROW(rfind_miss, pos_sum(s.rfind("q")))
-STR_SEARCH_ROW(find_char_hit, pos_sum(s.find_char(':')))
-STR_SEARCH_ROW(find_char_miss, pos_sum(s.find_char('z')))
-STR_SEARCH_ROW(rfind_char_hit, pos_sum(s.rfind_char(':')))
-STR_SEARCH_ROW(rfind_char_miss, pos_sum(s.rfind_char('z')))
-STR_SEARCH_ROW(find_any_hit, pos_sum(s.find_any(":;")))
-STR_SEARCH_ROW(find_any_miss, pos_sum(s.find_any("#;")))
 STR_SEARCH_ROW(rfind_any_hit, pos_sum(s.rfind_any(":;")))
 STR_SEARCH_ROW(rfind_any_miss, pos_sum(s.rfind_any("#;")))
-STR_SEARCH_ROW(contains_hit, 1 + (uint64_t)s.contains(":x"))
-STR_SEARCH_ROW(contains_miss, 1 + (uint64_t)s.contains("xxy"))
-STR_SEARCH_ROW(starts_with_hit, 1 + (uint64_t)s.starts_with("k"))
-STR_SEARCH_ROW(starts_with_miss, 1 + (uint64_t)s.starts_with("q"))
-STR_SEARCH_ROW(ends_with_hit, 1 + (uint64_t)s.ends_with("xx"))
-STR_SEARCH_ROW(ends_with_miss, 1 + (uint64_t)s.ends_with("xy"))
 
 #undef STR_SEARCH_ROW
 
@@ -3101,7 +3085,7 @@ uint64_t trim_cpp(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 + (uint64_t)bench.padded_strs_at[i].trim().size();
+        sum += 1 + (uint64_t)mystr::Str(bench.padded_strs_at[i]).trim().size();
     }
     return sum;
 }
@@ -3110,7 +3094,8 @@ uint64_t trim_left_cpp(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 + (uint64_t)bench.padded_strs_at[i].trim_left().size();
+        sum += 1 +
+               (uint64_t)mystr::Str(bench.padded_strs_at[i]).trim_left().size();
     }
     return sum;
 }
@@ -3119,7 +3104,9 @@ uint64_t trim_right_cpp(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 + (uint64_t)bench.padded_strs_at[i].trim_right().size();
+        sum += 1 + (uint64_t)mystr::Str(bench.padded_strs_at[i])
+                       .trim_right()
+                       .size();
     }
     return sum;
 }
@@ -3259,74 +3246,6 @@ int run_checks() {
                        dv != std::stod(bench.doubles[i]);
                 bad += !mystr_slice_to_double(&bench.double_views[i], &dv) ||
                        dv != std::stod(bench.doubles[i]);
-                // The C++ wrapper, on each set, against the same std code.
-                {
-                    const mystr::Str cs = bench.strs_at[i];
-                    const mystr::Str cis = bench.int_strs_at[i];
-                    const mystr::Str cus = bench.uint_strs_at[i];
-                    const mystr::Str cds = bench.double_strs_at[i];
-                    int64_t cv = 0;
-                    uint64_t cuv = 0;
-                    double cdv = 0;
-                    bad += !cis.to_i64(&cv) || cv != std::stoll(bench.ints[i]);
-                    bad += !cus.to_u64(&cuv) ||
-                           cuv != std::stoull(bench.uints[i]);
-#ifdef HAVE_STRING_VIEW
-                    bad += !cis.to_i64(&cv) || cv != std::stoll(bench.ints[i]);
-#endif
-                    bad += !cds.to_double(&cdv) ||
-                           cdv != std::stod(bench.doubles[i]);
-                    for (const char* nd : needles) {
-                        const std::size_t f = t.find(nd);
-                        const std::size_t r = t.rfind(nd);
-                        bad += cs.find(nd).offset() != (f == std::string::npos
-                                                            ? MYSTR_NPOS
-                                                            : (uint32_t)f);
-                        bad += cs.find(nd).found() != (f != std::string::npos);
-                        bad += cs.rfind(nd).offset() != (r == std::string::npos
-                                                             ? MYSTR_NPOS
-                                                             : (uint32_t)r);
-                        bad += cs.find_char(nd[0]).found() !=
-                               (t.find(nd[0]) != std::string::npos);
-                        bad += cs.find_from(mystr::Pos(mystr_pos(1)), nd)
-                                   .found() !=
-                               (t.find(nd, 1) != std::string::npos);
-                        bad += cs.contains(nd) !=
-                               (t.find(nd) != std::string::npos);
-                    }
-                    bad += cs.find_any(":;").offset() !=
-                           (uint32_t)t.find_first_of(":;");
-                    bad += cs.rfind_any(":;").offset() !=
-                           (uint32_t)t.find_last_of(":;");
-                    bad += (mystr::Str(p).compare(cs) < 0) !=
-                           (bench.pieces[i - 1].compare(t) < 0);
-                    if (i > 0) {
-                        const std::string& u = bench.pieces[i - 1];
-                        const mystr::Str cp = bench.strs_at[i - 1];
-                        bad += (cp < cs) != (u < t);
-                        bad += (cp <= cs) != (u <= t);
-                        bad += (cp > cs) != (u > t);
-                        bad += (cp >= cs) != (u >= t);
-                        bad += (cp == cs) != (u == t);
-                        bad += (cp != cs) != (u != t);
-                    }
-                    const mystr::View cvw = cs.view();
-                    bad += sv(cvw) != std::string_view(t);
-                    const mystr::View ctv = bench.padded_strs_at[i].trim();
-                    bad += sv(ctv) != std_trim(bench.padded[i], true, true);
-                    bad += sv(bench.padded_strs_at[i].trim_left()) !=
-                           std_trim(bench.padded[i], true, false);
-                    bad += sv(bench.padded_strs_at[i].trim_right()) !=
-                           std_trim(bench.padded[i], false, true);
-                    const MyStr* csub = mystr::Str::substr(
-                        a,
-                        cs,
-                        mystr::Pos(mystr_pos(2)),
-                        (uint32_t)bench.piece_size / 2);
-                    bad += !same(
-                        csub, t.substr(2, (std::size_t)bench.piece_size / 2));
-                }
-#ifdef HAVE_STRING_VIEW
                 const MyStrView tr = mystr_trim(ps);
                 const std::string_view tv = std_trim(
                     bench.padded[i], true, true);
@@ -3364,6 +3283,77 @@ int run_checks() {
                 const auto sv = [](MyStrView v) {
                     return std::string_view((const char*)v.data, v.len);
                 };
+#ifdef HAVE_STRING_VIEW
+                // The C++ wrapper, on each set, against the same std code.
+                {
+                    // MyArena is opaque here: the wrapper makes one.
+                    mymem::Arena sub_arena(1u << 12);
+                    MyArena* sa = sub_arena.get();
+                    const mystr::Str cs = bench.strs_at[i];
+                    const mystr::Str cis = bench.int_strs_at[i];
+                    const mystr::Str cus = bench.uint_strs_at[i];
+                    const mystr::Str cds = bench.double_strs_at[i];
+                    int64_t cv = 0;
+                    uint64_t cuv = 0;
+                    double cdv = 0;
+                    bad += !cis.to_i64(&cv) || cv != std::stoll(bench.ints[i]);
+                    bad += !cus.to_u64(&cuv) ||
+                           cuv != std::stoull(bench.uints[i]);
+                    bad += !cds.to_double(&cdv) ||
+                           cdv != std::stod(bench.doubles[i]);
+                    for (const char* nd : needles) {
+                        const std::size_t f = t.find(nd);
+                        const std::size_t r = t.rfind(nd);
+                        bad += cs.find(nd).offset() != (f == std::string::npos
+                                                            ? MYSTR_NPOS
+                                                            : (uint32_t)f);
+                        bad += cs.find(nd).found() != (f != std::string::npos);
+                        bad += cs.rfind(nd).offset() != (r == std::string::npos
+                                                             ? MYSTR_NPOS
+                                                             : (uint32_t)r);
+                        bad += cs.find_char(nd[0]).found() !=
+                               (t.find(nd[0]) != std::string::npos);
+                        bad += cs.find_from(mystr::Pos(mystr_pos(1)), nd)
+                                   .found() !=
+                               (t.find(nd, 1) != std::string::npos);
+                        bad += cs.contains(nd) !=
+                               (t.find(nd) != std::string::npos);
+                    }
+                    bad += cs.find_any(":;").offset() !=
+                           (uint32_t)t.find_first_of(":;");
+                    bad += cs.rfind_any(":;").offset() !=
+                           (uint32_t)t.find_last_of(":;");
+                    if (i > 0) {
+                        // p is the previous string: compare it as such.
+                        bad += (mystr::Str(p).compare(cs) < 0) !=
+                               (bench.pieces[i - 1].compare(t) < 0);
+                        const std::string& u = bench.pieces[i - 1];
+                        const mystr::Str cp = bench.strs_at[i - 1];
+                        bad += (cp < cs) != (u < t);
+                        bad += (cp <= cs) != (u <= t);
+                        bad += (cp > cs) != (u > t);
+                        bad += (cp >= cs) != (u >= t);
+                        bad += (cp == cs) != (u == t);
+                        bad += (cp != cs) != (u != t);
+                    }
+                    const mystr::View cvw = cs.view();
+                    bad += sv(cvw) != std::string_view(t);
+                    // padded_strs is a MyStr set, not a Str set: the class
+                    // is made over each pointer.
+                    const mystr::Str cps = bench.padded_strs_at[i];
+                    bad += sv(cps.trim()) !=
+                           std_trim(bench.padded[i], true, true);
+                    bad += sv(cps.trim_left()) !=
+                           std_trim(bench.padded[i], true, false);
+                    bad += sv(cps.trim_right()) !=
+                           std_trim(bench.padded[i], false, true);
+                    const mystr::Str csub = cs.substr(
+                        sa,
+                        mystr::Pos(mystr_pos(2)),
+                        (uint32_t)bench.piece_size / 2);
+                    bad += !same(
+                        csub, t.substr(2, (std::size_t)bench.piece_size / 2));
+                }
                 bad += !same(mystr_replace_all(a, s, "xx", "y"),
                              std_replace_all(t, "xx", "y"));
                 bad += !same(mystr_replace_all(a, s, "k", "key"),
