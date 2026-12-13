@@ -3300,6 +3300,21 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     if (at == MYSTR_NPOS) {
         return new_exact(arena, src, len); // nothing to replace: a copy
     }
+    if (tn == fn) {
+        // The same length: a copy of `s`, with `to` written over each
+        // match, which is what the result is. No runs to stitch.
+        MyStr* out = new_exact(arena, src, len);
+        if (out == NULL) {
+            return NULL;
+        }
+        uint32_t done = 0;
+        while (at != MYSTR_NPOS) {
+            copy_run(out->bytes + at, to, tn);
+            at = ++done < most ? find_in(src, len, at + (uint32_t)fn, from, fn)
+                               : MYSTR_NPOS;
+        }
+        return out;
+    }
     uint64_t out_len = len;
     if (tn > fn) {
         uint64_t k = 0;
