@@ -11,15 +11,15 @@
 #include <cstring>
 #include <string>
 
-namespace {
+namespace examples {
 
-int failures = 0;
-
-// One line per fact: a label and its text. The text is a C string or a
-// std::string (the temporary of a to_string lives to the end of the call).
 inline const char* text(const char* s) { return s; }
 inline const char* text(const std::string& s) { return s.c_str(); }
 
+int failures = 0;
+
+// One line per fact: a label and its text. The text is a C string, or a
+// std::string through text() (the temporary lives to the end of the call).
 #define SHOW(label, expr)                                                      \
     do {                                                                       \
         std::printf("  %-26s %s\n", label, text(expr));                        \
@@ -247,9 +247,11 @@ void expect(bool cond, const char* what) {
     }
 }
 
-} // namespace
+} // namespace examples
 
 int main() {
+
+    using namespace examples;
 
     MyArena* a = mymem_arena_create(kArenaBytes);
     if (a == NULL) {
