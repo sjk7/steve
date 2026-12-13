@@ -57,7 +57,8 @@ static void split_fields(MyArena* arena) {
     const uint32_t len = mymem_slice_len(whole);
     for (uint32_t i = 0; i <= len && n < 4; ++i) {
         if (i == len || mymem_slice_data(whole)[i] == ',') {
-            fields[n++] = mymem_slice_sub(arena, whole, start, i - start);
+            fields[n++] = mymem_slice_sub(
+                arena, whole, mymem_offset(start), i - start);
             start = i + 1;
         }
     }

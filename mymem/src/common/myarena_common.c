@@ -787,10 +787,11 @@ MySlice* mymem_slice_str(MyArena* arena, const char* s) {
     return mymem_slice_view(arena, s, strlen(s));
 }
 
-MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice, size_t start,
-                         size_t len) {
+MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice,
+                         MyOffset start_at, size_t len) {
 
     ASSERT_ARENA(arena);
+    const size_t start = start_at.v;
     assert(slice != NULL);
     if (!mymem_range_ok(slice->len, start, len)) {
         char want[TEXT_MAX];

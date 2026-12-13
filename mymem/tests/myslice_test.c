@@ -29,8 +29,8 @@ int mymem_slice_test_main(void) {
     MySlice* empty = mymem_slice_at(a, mymem_offset(12), 0);
     MySlice* str = mymem_slice_str(a, "hello");
     MySlice* all2 = mymem_slice_str(a, "hello, world");
-    MySlice* sub = mymem_slice_sub(a, all, 0, 5);
-    MySlice* orl = mymem_slice_sub(a, world, 1, 3);
+    MySlice* sub = mymem_slice_sub(a, all, mymem_offset(0), 5);
+    MySlice* orl = mymem_slice_sub(a, world, mymem_offset(1), 3);
     assert(all != NULL && world != NULL && empty != NULL && str != NULL);
     assert(all2 != NULL && sub != NULL && orl != NULL);
 
@@ -75,8 +75,9 @@ int mymem_slice_test_main(void) {
                           5) == NULL);
     assert(strstr(mymem_last_error(), "uses only") != NULL);
     assert(mymem_slice_at(a, mymem_offset(0xFFFFFFFFu), 2) ==
-           NULL);                                    /* offset + len wraps */
-    assert(mymem_slice_sub(a, world, 4, 2) == NULL); /* past the slice */
+           NULL); /* offset + len wraps */
+    assert(mymem_slice_sub(a, world, mymem_offset(4), 2) ==
+           NULL); /* past the slice */
     assert(mymem_slice_view(a, "x", (size_t)0xFFFFFFFFu + 1) == NULL);
     assert(strstr(mymem_last_error(), "uint32 max") != NULL);
     assert(mymem_arena_get_used(a) == before);
