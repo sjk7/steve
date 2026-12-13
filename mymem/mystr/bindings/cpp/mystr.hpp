@@ -21,8 +21,16 @@
 #include "mymem.hpp"
 #include "mystr.h"
 #include <cstddef>
+#include <algorithm>
+#include <cstring>
+#if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
+#include <string_view>
+#define MYSTR_CPP_HAS_STRING_VIEW 1
+#endif
 
 namespace mystr {
+
+class Str; // View::make_copy makes one
 
 // A search result: the byte offset, or none. The C type is a register; this
 // is the same register with the question asked for you.
@@ -50,6 +58,11 @@ class Pos {
 // A view of bytes in a string: a pointer and a length, two registers. It
 // owns nothing; valid while the string it came from is, as a std::string_view
 // is. Range-for works: for (uchar c : v) ...
+//
+// Like std::string_view it has no c_str(): the bytes are not known to end in
+// a NUL. make_copy(arena) gives the terminated Str; for a C call that takes
+// a length, pass data() and size() ("%.*s"). Comparisons are memcmp over the
+// bytes: the order mystr_cmp gives, with no NUL involved.
 class View {
   public:
     View() : v{NULL, 0} {}
@@ -58,10 +71,97 @@ class View {
     View(MyStrView v) : v(v) {}
 
     const uchar* data() const { return v.data; }
+    // size() is the length, as std::string_view: one load. length() is the
+    // std::string_view alias of it.
     uint32_t size() const { return v.len; }
+    uint32_t length() const { return size(); }
     bool empty() const { return v.len == 0; }
     const uchar* begin() const { return v.data; }
     const uchar* end() const { return v.data + v.len; }
+
+#ifdef MYSTR_CPP_HAS_STRING_VIEW
+    // The bytes as a std::string_view (C++17): the same pointer and length,
+    // no scan for a NUL.
+    std::string_view sv() const {
+
+        return std::string_view((const char*)(const void*)v.data, v.len);
+    }
+#endif
+
+    // A view of this view, as std::string_view::substr: the empty view for a
+    // start past the end, and MYSTR_TO_END for the rest (string_view's npos).
+    View substr(uint32_t start, uint32_t len = MYSTR_TO_END) const {
+
+        MyStrView out;
+        if (start > v.len) {
+            start = v.len;
+        }
+        const uint32_t room = v.len - start;
+        out.data = v.data + start;
+        out.len = len < room ? len : room;
+        return View(out);
+    }
+
+    // Equality and order by bytes, as mystr_eq and mystr_cmp, so a View and a
+    // Str compare alike.
+    bool operator==(View o) const {
+
+        return v.len == o.v.len &&
+               (v.len == 0 ||
+                std::memcmp(v.data, o.v.data, (std::size_t)v.len) == 0);
+    }
+    bool operator!=(View o) const { return !(*this == o); }
+    int compare(View o) const {
+
+        const uint32_t n = v.len < o.v.len ? v.len : o.v.len;
+        const int r = n == 0 ? 0
+                             : std::memcmp(v.data, o.v.data, (std::size_t)n);
+        if (r != 0) {
+            return r;
+        }
+        return (v.len > o.v.len) - (v.len < o.v.len);
+    }
+    bool operator<(View o) const { return compare(o) < 0; }
+    bool operator<=(View o) const { return compare(o) <= 0; }
+    bool operator>(View o) const { return compare(o) > 0; }
+    bool operator>=(View o) const { return compare(o) >= 0; }
+
+    // Prefix, suffix and containment, as a std::string_view's (C++20) and as
+    // the C predicates read a MyStr.
+    bool starts_with(View prefix) const {
+
+        return prefix.v.len <= v.len &&
+               (prefix.v.len == 0 ||
+                std::memcmp(v.data, prefix.v.data, (std::size_t)prefix.v.len) ==
+                    0);
+    }
+    bool ends_with(View suffix) const {
+
+        return suffix.v.len <= v.len &&
+               (suffix.v.len == 0 ||
+                std::memcmp(v.data + (v.len - suffix.v.len),
+                            suffix.v.data,
+                            (std::size_t)suffix.v.len) == 0);
+    }
+    bool contains(View needle) const {
+
+        if (needle.v.len == 0) {
+            return true;
+        }
+        if (needle.v.len > v.len) {
+            return false;
+        }
+        const char* hit = std::search((const char*)(const void*)v.data,
+                                      (const char*)(const void*)v.data + v.len,
+                                      (const char*)(const void*)needle.v.data,
+                                      (const char*)(const void*)needle.v.data +
+                                          needle.v.len);
+        return hit != (const char*)(const void*)v.data + v.len;
+    }
+
+    // The view's bytes copied into an arena. Nothing here gives a c_str():
+    // this copy is how a terminated string is made.
+    Str make_copy(MyArena* arena) const;
 
     // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
     operator MyStrView() const { return v; }
@@ -71,8 +171,9 @@ class View {
 };
 
 // A string: one pointer to a MyStr somebody's arena owns. Null is the empty
-// string for the predicates and searches, as in the C API, and an invalid()
-// Str for size() and c_str(), which assert on it as the C macros do.
+// string for empty(), the compares, the predicates, the searches and the
+// views, as in the C API. It is not valid for size() or c_str(), which read
+// the header in place as mystr_len and mystr_cstr do: ask valid() first.
 class Str {
   public:
     Str() : s(NULL) {}
@@ -88,11 +189,16 @@ class Str {
     const MyStr* get() const { return s; }
     bool valid() const { return s != NULL; }
 
-    // Length and bytes: the C in-place reads, no call. Null reads as 0, as
-    // the C searches and compares read it as "": the C macros assert on NULL
-    // in a test build, and a default Str is a common value to measure.
-    uint32_t size() const { return s != NULL ? mystr_len(s) : 0u; }
-    bool empty() const { return size() == 0; }
+    // Length and bytes: the C in-place reads, no call, and no NULL test:
+    // size() must be one load, as std::string_view::size is (a branch here
+    // costs 2x in the len row). Null is not valid for size(), as it is not
+    // for mystr_len; ask valid() first.
+    uint32_t size() const { return mystr_len(s); }
+    // std::string's name for the same read; one load, no branch.
+    uint32_t length() const { return size(); }
+    // The one that does accept null: "no string" is empty, as the searches
+    // read it as "".
+    bool empty() const { return s == NULL || mystr_len(s) == 0; }
     const char* c_str() const { return mystr_cstr(s); }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
@@ -206,6 +312,12 @@ class Str {
   private:
     const MyStr* s;
 };
+
+inline Str View::make_copy(MyArena* arena) const {
+
+    return Str::make_exact(
+        arena, (const char*)(const void*)v.data, (std::size_t)v.len);
+}
 
 // Two Strs concatenated in `arena`, as std::string's +: one push, sized
 // once. The arena is given, because a string lives in one.
