@@ -244,8 +244,8 @@ typedef struct MyStrHotFunctions {
     const MyStr* (*next)(const MyArena*, const MyStr*);
     MyStr* (*to_upper)(MyArena*, const MyStr*);
     MyStr* (*to_lower)(MyArena*, const MyStr*);
-    uint32_t (*cut)(const MyStr*, const char*, MyStrView*, MyStrView*);
-    uint32_t (*rcut)(const MyStr*, const char*, MyStrView*, MyStrView*);
+    uint32_t (*cut)(const MyStr*, const char*, MyCut*);
+    uint32_t (*rcut)(const MyStr*, const char*, MyCut*);
     MyStrView (*trim_prefix)(const MyStr*, const char*);
     MyStrView (*trim_suffix)(const MyStr*, const char*);
     MyStrView (*trim_chars)(const MyStr*, const char*);
@@ -3576,9 +3576,10 @@ MYSTR_HOT_HELPER uint32_t cut_at(const char* b, uint32_t len, uint32_t at,
     return 1;
 }
 
-MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
-                             MyStrView* after) {
+MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyCut* out) {
 
+    MyStrView* const before = &out->before;
+    MyStrView* const after = &out->after;
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
     // A one-byte separator is the common case, and find_in's dispatch for it
@@ -3593,9 +3594,10 @@ MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
     return cut_at(b, len, at, n, before, after);
 }
 
-MYSTR_HOT uint32_t mystr_rcut(const MyStr* s, const char* sep,
-                              MyStrView* before, MyStrView* after) {
+MYSTR_HOT uint32_t mystr_rcut(const MyStr* s, const char* sep, MyCut* out) {
 
+    MyStrView* const before = &out->before;
+    MyStrView* const after = &out->after;
     const char* b = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
     const size_t n = strlen(sep);

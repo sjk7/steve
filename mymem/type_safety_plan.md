@@ -34,7 +34,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   comparisons still work on `.v`. Built clean on MSVC and clang-cl,
   `--checks` pass, A/B of the find rows: no regression beyond noise.
   Not built on Mac/Linux.
-- Items 1, 2, 3, 7 DONE. Item 4: done (a and b). Item 5: split_next done, `mystr_cut`/`mystr_rcut` (`MyCut` out struct) open. Item 6 (MyInterned) open.
+- Items 1, 2, 3, 7 DONE. Item 4: done (a and b). Item 5 done (split_next and cut/rcut). Only item 6 (MyInterned) is open.
 - Tools: `C:\Program Files\LLVM\bin\clang-format.exe` (not on PATH);
   build with `.claude/skills/benchmark-toolchains/scripts/windows/build_*.bat`
   in the `C:\code\steve` clone (copy changed files from `e:\code\steve`);
@@ -97,7 +97,7 @@ Not hot-path rule: the type may appear in the public signature, but code in
   `MySplitIter` (holds `pos`) and one `MyStrView*` out: `mystr_split_next(s,
   sep, &it, &piece)`. Also removes the "set *pos to 0 before the first call"
   rule (`mystr_split_begin`).
-- [ ] `mystr_cut(s, sep, &before, &after)` / `mystr_rcut`: two `MyStrView*`;
+- [x] DONE: `MyCut {before, after}`; `mystr_cut(s, sep, &cut)`, `mystr_rcut` likewise; A/B of the cut/rcut rows on both compilers shows no change. `mystr_cut(s, sep, &before, &after)` / `mystr_rcut`: two `MyStrView*`;
   swapping them silently inverts the result. Fix: one `MyCut { before, after }`
   out struct (16 + 16 bytes, written through a pointer, not returned).
 - [ ] `mystr_to_i64(s, &out)` and friends: `int64_t*` vs `uint64_t*` vs

@@ -547,14 +547,19 @@ MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to);
 // Cuts `s` around its first `sep`: `*before` is the text before it, `*after`
 // the text after it, and it returns 1. With no `sep` it returns 0, `*before`
 // is all of `s` and `*after` is empty. An empty `sep` cuts at the start.
-//   MyStrView key, value;
-//   if (mystr_cut(line, "=", &key, &value)) { ... }
-uint32_t mystr_cut(const MyStr* s, const char* sep, MyStrView* before,
-                   MyStrView* after);
+//   MyCut kv;
+//   if (mystr_cut(line, "=", &kv)) { use(kv.before, kv.after); }
+// The two halves are fields of one struct, not two same-typed out-parameters
+// that could be passed the wrong way round.
+typedef struct MyCut {
+    MyStrView before;
+    MyStrView after;
+} MyCut;
+
+uint32_t mystr_cut(const MyStr* s, const char* sep, MyCut* out);
 
 // The same around the last `sep`. An empty `sep` cuts at the end.
-uint32_t mystr_rcut(const MyStr* s, const char* sep, MyStrView* before,
-                    MyStrView* after);
+uint32_t mystr_rcut(const MyStr* s, const char* sep, MyCut* out);
 
 // The words of `s`: the runs between ASCII whitespace (space, \t, \n, \v,
 // \f, \r), with none empty. All whitespace gives no words: `*count` is 0
