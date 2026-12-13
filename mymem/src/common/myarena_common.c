@@ -349,22 +349,24 @@ int mymem_arena_pop(MyArena* arena, size_t size) {
     return 1;
 }
 
-int mymem_arena_pop_to(MyArena* arena, size_t mark) {
+MyMark mymem_arena_mark(const MyArena* arena) {
+
+    ASSERT_ARENA(arena);
+    return mymem_mark(arena->used_bytes);
+}
+
+int mymem_arena_pop_to(MyArena* arena, MyMark mark) {
 
     ASSERT_ARENA(arena);
     char text[TEXT_MAX];
     char have[TEXT_MAX];
-    if ((uint64_t)mark > MYMEM_MAX_SIZE) {
-        return fail(
-            0, "cannot pop to mark %s" TOO_LARGE, number_text(mark, text));
-    }
-    if (mark > arena->used_bytes) {
+    if (mark.v > arena->used_bytes) {
         return fail(0,
                     "cannot pop to mark %s: the arena uses only %s",
-                    number_text(mark, text),
+                    number_text(mark.v, text),
                     bytes_text(arena->used_bytes, have));
     }
-    discard(arena, (uint32_t)mark);
+    discard(arena, mark.v);
     return 1;
 }
 
@@ -382,7 +384,7 @@ void mymem_arena_temp_end(MyArenaTemp temp) {
     assert(temp.arena == NULL || temp.id == temp.arena->id);
     // The mark came from temp_begin, so this fails only if scopes were
     // ended out of order (or the arena cleared in between): a bug.
-    const int popped = mymem_arena_pop_to(temp.arena, temp.mark);
+    const int popped = mymem_arena_pop_to(temp.arena, mymem_mark(temp.mark));
     assert(popped);
     (void)popped;
 }

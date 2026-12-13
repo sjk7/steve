@@ -677,7 +677,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         const uint32_t keep = (uint32_t)((sizeof(MyStr) + (size_t)short_len +
                                           1 + 3) &
                                          ~(size_t)3);
-        mymem_arena_pop_to(arena, (size_t)start + keep);
+        mymem_arena_pop_to(arena, mymem_mark((uint32_t)((size_t)start + keep)));
         (void)mark;
         finish(arena, quick, (uint32_t)short_len);
         va_end(args);

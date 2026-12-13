@@ -616,11 +616,12 @@ int mymem_pop_test_main(void) {
     keep[0] = 42;
 
     /* pop_to a mark drops exactly what came after it, padding included. */
-    uint32_t mark = mymem_arena_get_used(a);
+    const MyMark point = mymem_arena_mark(a);
+    const uint32_t mark = point.v;
     assert(mymem_arena_write(a, "x", 1));
     int* tmp = MYMEM_PUSH_ARRAY(a, int, 100);
     assert(tmp != NULL);
-    mymem_arena_pop_to(a, mark);
+    mymem_arena_pop_to(a, point);
     assert(mymem_arena_get_used(a) == mark);
     expect_discarded(base + mark, 1 + 3 + 100 * sizeof(int));
     expect_unused(base + mark);
@@ -648,7 +649,7 @@ int mymem_pop_test_main(void) {
 
     /* Committed memory is kept for reuse. */
     assert(mymem_arena_get_committed(a) == 4096);
-    mymem_arena_pop_to(a, 0);
+    mymem_arena_pop_to(a, mymem_mark(0));
     assert(mymem_arena_get_used(a) == 0);
     assert(mymem_arena_get_committed(a) == 4096);
 

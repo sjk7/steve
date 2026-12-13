@@ -423,7 +423,7 @@ int mymem_failure_test_main(void) {
 #ifndef MYMEM_TEST_EXPECT_FILL
     printf("pop out of range (release: no change)\n");
     mymem_arena_pop(a, 11);
-    mymem_arena_pop_to(a, 11);
+    mymem_arena_pop_to(a, mymem_mark(11));
     expect_unchanged(a, &snap);
 #endif
 
@@ -656,7 +656,7 @@ int mymem_overflow_test_main(void) {
                        NULL);
         expect_null("push 1 byte into a full 4 GiB arena",
                     mymem_arena_push(big, 1, 1, 1));
-        mymem_arena_pop_to(big, 1);
+        mymem_arena_pop_to(big, mymem_mark(1));
         assert(mymem_arena_get_used(big) == 1);
         assert(mymem_arena_get_committed(big) == max); /* kept for reuse */
         printf("  filled to 2^32 - 1, checked the top end, rolled back\n");
