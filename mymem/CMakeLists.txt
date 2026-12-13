@@ -283,9 +283,10 @@ endif()
 
 # --- C++ bindings ------------------------------------------------------------
 # Each library's wrapper lives in its own tree: bindings/cpp for mymem
-# (mymem.hpp) and mystr/bindings/cpp for mystr (mystr.hpp, whose example
-# includes ../../../bindings/cpp/mymem.hpp for the arena). C++ is enabled for
-# those folders only; the libraries are C.
+# (mymem.hpp, exported as mymem::cpp) and mystr/bindings/cpp for mystr
+# (mystr.hpp). The mystr example links mymem::cpp, so it includes
+# "mymem.hpp" by name, with no relative path. C++ is enabled for those
+# folders only; the libraries are C.
 # --- mystr vs rapidstring ------------------------------------------------------
 # A separate comparison program, off by default: it fetches the third-party
 # rapidstring header at configure time (see perf/rapidstring/CMakeLists.txt).

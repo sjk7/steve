@@ -2,7 +2,8 @@
 # members and static_asserts that the class adds no size. Run as a test too.
 add_executable(mystr_cpp_example mystr_example.cpp)
 target_include_directories(mystr_cpp_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mystr_cpp_example PRIVATE mystr::mystr)
+# The arena wrapper, by its include folder: #include "mymem.hpp".
+target_link_libraries(mystr_cpp_example PRIVATE mystr::mystr mymem::cpp)
 set_target_properties(mystr_cpp_example PROPERTIES
     CXX_STANDARD 11
     CXX_STANDARD_REQUIRED ON
