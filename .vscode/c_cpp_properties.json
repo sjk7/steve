@@ -12,7 +12,12 @@
             "cppStandard": "c++17",
             "cStandard": "c11",
             "intelliSenseMode": "windows-msvc-x64",
-            "compileCommands": ""
+            "compileCommands": "",
+            // mytypes.h defines `uchar` and the headers declare their functions
+            // with `_MSC_VER`, so IntelliSense must parse them as C. A C
+            // compilerArgs line makes it use MSVC's C mode; without it it
+            // drops ms_extensions and reports the headers as broken.
+            "compilerArgs": ["/TC"]
         }
     ],
     "version": 4
