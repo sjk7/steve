@@ -3086,6 +3086,21 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
 static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
 
     static const char what[] = "an unsigned 64-bit integer";
+#if defined(_MSC_VER) && defined(__clang__)
+    // A number that starts with a digit takes a branch, as in to_i64.
+    if (n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
+        uint64_t v = 0;
+        const int r = parse_digits19(p, n, UINT64_MAX, &v);
+        if (r == 0) {
+            return not_a_number(what, p, n);
+        }
+        if (r < 0) {
+            return out_of_range(what, p, n);
+        }
+        *out = v;
+        return 1;
+    }
+#endif
     const size_t skip = n != 0 && p[0] == '+' ? 1 : 0;
     uint64_t v = 0;
     const int r = n - skip <= 19
@@ -3318,6 +3333,48 @@ static inline uint32_t find_in(const char* bytes, uint32_t len, uint32_t from,
                   : find_bytes(bytes, len, from, needle, n);
 }
 
+#if defined(_MSC_VER) && defined(__clang__)
+// A short string and a replacement of another length (clang-cl): one pass,
+// each match found by comparing in place and the result written as it goes,
+// with no search call per match and no counting pass. The string is made at
+// its largest (every match replaced) and the room it did not need given
+// back. Its own function, so replace_in's body for longer strings compiles
+// as it did.
+static MYSTR_NOINLINE MyStr* replace_short(MyArena* arena, const char* src,
+                                           uint32_t len, const char* from,
+                                           size_t fn, const char* to,
+                                           size_t tn, uint32_t most) {
+
+    const uint32_t room =
+        tn > fn ? len + (len / (uint32_t)fn) * (uint32_t)(tn - fn) : len;
+    MyStr* out = alloc(arena, room);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* d = out->bytes;
+    uint32_t i = 0;
+    uint32_t done = 0;
+    while (i < len) {
+        if (done < most && len - i >= fn && src[i] == from[0]) {
+            size_t k = 1;
+            while (k < fn && src[i + k] == from[k]) {
+                ++k;
+            }
+            if (k == fn) {
+                for (size_t j = 0; j < tn; ++j) {
+                    *d++ = to[j];
+                }
+                i += (uint32_t)fn;
+                ++done;
+                continue;
+            }
+        }
+        *d++ = src[i++];
+    }
+    return finish(arena, out, (uint32_t)(d - out->bytes));
+}
+#endif
+
 // One pass when the result is no longer than `s` (`to` no longer than
 // `from`): the string is made at its largest and the room it did not need
 // given back. A longer `to` counts the occurrences first, to push exactly.
@@ -3329,35 +3386,8 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     const size_t fn = small_len(from);
     const size_t tn = small_len(to);
 #if defined(_MSC_VER) && defined(__clang__)
-    // A short string and a shorter replacement (clang-cl): one pass, each
-    // match found by comparing in place and the result written as it goes,
-    // with no search call per match and no second look at the bytes.
-    if (len <= 32 && fn >= 2 && fn <= 8 && tn < fn) {
-        MyStr* out = alloc(arena, len);
-        if (out == NULL) {
-            return NULL;
-        }
-        char* d = out->bytes;
-        uint32_t i = 0;
-        uint32_t done = 0;
-        while (i < len) {
-            if (done < most && len - i >= fn && src[i] == from[0]) {
-                size_t k = 1;
-                while (k < fn && src[i + k] == from[k]) {
-                    ++k;
-                }
-                if (k == fn) {
-                    for (size_t j = 0; j < tn; ++j) {
-                        *d++ = to[j];
-                    }
-                    i += (uint32_t)fn;
-                    ++done;
-                    continue;
-                }
-            }
-            *d++ = src[i++];
-        }
-        return finish(arena, out, (uint32_t)(d - out->bytes));
+    if (len <= 32 && fn >= 1 && fn <= 8 && tn <= 8 && tn != fn) {
+        return replace_short(arena, src, len, from, fn, to, tn, most);
     }
 #endif
     uint32_t at = fn == 0 || fn > len ? MYSTR_NPOS
