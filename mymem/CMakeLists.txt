@@ -240,7 +240,8 @@ file(GLOB_RECURSE MYMEM_FORMAT_FILES CONFIGURE_DEPENDS
      include/*.h src/*.c src/*.h mystr/include/*.h mystr/include/private/*.h
      mystr/src/*.c tests/*.c tests/*.h examples/*.c examples/*.h
      bindings/*.cpp bindings/*.hpp perf/*.c
-     mystr/bindings/cpp/*.cpp mystr/bindings/cpp/*.hpp)
+     mystr/bindings/cpp/*.cpp mystr/bindings/cpp/*.hpp
+     bindings/cpp/perf/*.cpp)
 set(MYMEM_CAN_FORMAT OFF)
 if(MYMEM_CLANG_FORMAT_EXE AND Python3_Interpreter_FOUND AND NOT WIN32)
     set(MYMEM_CAN_FORMAT ON)

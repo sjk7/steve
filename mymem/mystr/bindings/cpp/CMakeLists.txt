@@ -14,10 +14,28 @@ else()
     target_compile_options(mystr_cpp_example PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# mystr::Str's members and rules, each against the C function and against
+# std::string. A test, so it exits non-zero on a failure; it prints how many
+# checks ran and how many failed.
+add_executable(mystr_cpp_test mystr_test.cpp)
+target_include_directories(mystr_cpp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mystr_cpp_test PRIVATE mystr::mystr mymem::cpp)
+set_target_properties(mystr_cpp_test PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(mystr_cpp_test PRIVATE /W4 /EHsc)
+else()
+    target_compile_options(mystr_cpp_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 if(MYMEM_BUILD_TESTS)
     add_test(NAME example_cpp_mystr COMMAND mystr_cpp_example)
+    add_test(NAME test_cpp_mystr COMMAND mystr_cpp_test)
     if(CMAKE_CROSSCOMPILING_EMULATOR AND MYMEM_WINE AND MYMEM_WINE_ENSURE_SERVER)
-        set_tests_properties(example_cpp_mystr PROPERTIES FIXTURES_REQUIRED wine_server)
+        set_tests_properties(example_cpp_mystr test_cpp_mystr
+            PROPERTIES FIXTURES_REQUIRED wine_server)
     endif()
 endif()
 
