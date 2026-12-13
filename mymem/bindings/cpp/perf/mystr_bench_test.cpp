@@ -984,6 +984,57 @@ uint64_t sort_desc_std(Bench& bench, long n) {
     return (uint64_t)strs.front().size() + (uint64_t)n;
 }
 
+// ASCII case fold, as the mystr compares do it (defined with the other std
+// helpers, below).
+inline unsigned char fold_ascii(unsigned char c);
+
+// The same custom order on both sides: ASCII case folded, then by bytes (a
+// caller's "by name, ignoring case"). mystr_sort_by calls it through a
+// pointer per compare, as std::sort calls its lambda, so the two do the same
+// work; the no-predicate rows keep the inlined mystr_sort fast path apart.
+static int by_nocase(const MyStr* a, const MyStr* b) {
+
+    return mystr_cmp_nocase(a, b);
+}
+
+uint64_t sort_by_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * sizeof(MyStr*));
+    MyStr** strs = (MyStr**)mymem_arena_push(
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = bench.pieces[(std::size_t)i];
+        strs[i] = mystr_new_exact(a, text.data(), text.size());
+    }
+    mystr_sort_by(strs, (std::size_t)n, by_nocase);
+    return mystr_len(strs[0]) + (uint64_t)n;
+}
+
+uint64_t sort_by_std(Bench& bench, long n) {
+
+    std::vector<std::string>& strs = bench.strings;
+    strs.clear();
+    strs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        strs.push_back(bench.pieces[(std::size_t)i]);
+    }
+    std::sort(
+        strs.begin(),
+        strs.end(),
+        [](const std::string& x, const std::string& y) {
+            return std::lexicographical_compare(
+                x.begin(), x.end(), y.begin(), y.end(), [](char p, char q) {
+                    return (unsigned char)fold_ascii((unsigned char)p) <
+                           (unsigned char)fold_ascii((unsigned char)q);
+                });
+        });
+    return (uint64_t)strs.front().size() + (uint64_t)n;
+}
+
 // mystr_cmp_natural against a digit-run comparator written in C++ (defined
 // with the other std helpers, below).
 int std_cmp_natural(const std::string& a, const std::string& b);
@@ -3262,6 +3313,10 @@ int main(int argc, char** argv) {
         {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
         {"sort (qsort) vs std::sort", sort_qsort_mystr, sort_std, 0},
         {"sort_desc vs std::sort greater", sort_desc_mystr, sort_desc_std, 0},
+        {"sort_by (custom cmp) vs std::sort(cmp)",
+         sort_by_mystr,
+         sort_by_std,
+         0},
         {"intern vs std::unordered_set",
          intern_multi_mystr,
          intern_multi_std,
