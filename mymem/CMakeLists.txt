@@ -282,10 +282,10 @@ if(MYMEM_BUILD_EXAMPLES)
 endif()
 
 # --- C++ bindings ------------------------------------------------------------
-# The mymem and mystr wrappers live in their own library's tree:
-# mystr/bindings/cpp (mymem.hpp next to mystr.hpp, which uses it). They let
-# C++ use the C library with destructors doing the cleanup, and mystr::Str
-# with no cost. C++ is enabled for that folder only; the library is C.
+# Each library's wrapper lives in its own tree: bindings/cpp for mymem
+# (mymem.hpp) and mystr/bindings/cpp for mystr (mystr.hpp, whose example
+# includes ../../../bindings/cpp/mymem.hpp for the arena). C++ is enabled for
+# those folders only; the libraries are C.
 # --- mystr vs rapidstring ------------------------------------------------------
 # A separate comparison program, off by default: it fetches the third-party
 # rapidstring header at configure time (see perf/rapidstring/CMakeLists.txt).
@@ -295,8 +295,9 @@ if(MYMEM_BENCH_RAPIDSTRING)
     add_subdirectory(perf/rapidstring)
 endif()
 
-option(MYMEM_BUILD_CPP_BINDINGS "Build the C++ wrapper examples in mystr/bindings/cpp" ON)
+option(MYMEM_BUILD_CPP_BINDINGS "Build the C++ wrapper examples in bindings/cpp and mystr/bindings/cpp" ON)
 if(MYMEM_BUILD_CPP_BINDINGS)
     enable_language(CXX)
-    add_subdirectory(mystr/bindings/cpp)
+    add_subdirectory(bindings/cpp)      # mymem: Arena, Scratch, Temp
+    add_subdirectory(mystr/bindings/cpp) # mystr: Str, Pos, View
 endif()
