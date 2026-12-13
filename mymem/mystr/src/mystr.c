@@ -2514,8 +2514,30 @@ MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
     if (s == NULL) {
         return n == 0; // a failed allocation is the empty string
     }
-    return n <= s->head.len &&
-           memcmp(s->bytes + (s->head.len - n), suffix, n) == 0;
+    if (n > s->head.len) {
+        return 0;
+    }
+    if (n == 0) {
+        return 1; // every string ends with the empty string
+    }
+    const char* tail = s->bytes + (s->head.len - n);
+    // memcmp is a call for a 2-byte compare. When 8 bytes are inside the
+    // string from the suffix's first byte on, both sides read one 8-byte
+    // word there - the string's, and the suffix's n bytes - and shift the
+    // spare bytes below the suffix out, so the n bytes that count line up at
+    // the top. Every byte read is inside its own text: the string's read is
+    // within its length, the suffix's within its 8 bytes (the empty suffix,
+    // which has none, is answered above). A suffix closer to the end than
+    // that keeps the memcmp call.
+    if (n <= 8 && s->head.len - (uint32_t)n >= 8) {
+        const unsigned spare = (8u - (unsigned)n) * 8u;
+        uint64_t a = 0;
+        uint64_t b = 0;
+        memcpy(&a, tail, 8);
+        memcpy(&b, suffix, 8);
+        return (a << spare) == (b << spare);
+    }
+    return memcmp(tail, suffix, n) == 0;
 }
 
 // How many times `c` occurs in the `len` bytes at `p`.
