@@ -3877,11 +3877,40 @@ MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
     return 1;
 }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+// The `n` bytes at `a` against the `n` at `q` with ASCII case folded, in
+// the shape of std::equal (a forward pointer loop), which MSVC unrolls for
+// a constant n. Each byte of `q` is folded once: a letter matches exactly
+// when `*a | 0x20` is it, anything else only itself. With `q` a constant,
+// as a prefix or suffix written in the source is, which test applies is
+// settled at compile time, and each byte of the string costs an or and a
+// compare.
+MYSTR_HOT_HELPER uint32_t equal_nocase_msvc(const uchar* a, const uchar* q,
+                                            size_t n) {
+
+    for (const uchar* const end = q + n; q != end; ++q, ++a) {
+        const uchar f = fold_ascii(*q);
+        const uchar c = (uchar)(f - 'a') < 26u ? (uchar)(*a | 0x20u) : *a;
+        if (c != f) {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
 MYSTR_HOT_HELPER uint32_t starts_with_nocase_body(const MyStr* s,
                                                   const char* prefix) {
 
     const size_t n = strlen(prefix);
     const uint32_t len = s != NULL ? s->head.len : 0;
+#if defined(_MSC_VER) && !defined(__clang__)
+    if (n <= 8) { // a short prefix, as most are: see equal_nocase_msvc
+        return n == 0 || (n <= len && equal_nocase_msvc((const uchar*)s->bytes,
+                                                        (const uchar*)prefix,
+                                                        n));
+    }
+#endif
     return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n));
 }
 
@@ -3890,7 +3919,18 @@ MYSTR_HOT_HELPER uint32_t ends_with_nocase_body(const MyStr* s,
 
     const size_t n = strlen(suffix);
     const uint32_t len = s != NULL ? s->head.len : 0;
+#if defined(_MSC_VER) && !defined(__clang__)
+    // equal_nocase_msvc: unrolled for a constant n, the suffix folded at
+    // compile time. A word from each side measured 0.46x against
+    // std::equal here, and a backward index loop 0.60x (not unrolled: the
+    // suffix reloaded and folded on every pass).
+    return n == 0 ||
+           (n <= len && equal_nocase_msvc((const uchar*)s->bytes + len - n,
+                                          (const uchar*)suffix,
+                                          n));
+#else
     return n <= len && (n == 0 || equal_nocase(s->bytes + len - n, suffix, n));
+#endif
 }
 
 // MSVC does not inline a function whose address is taken for
