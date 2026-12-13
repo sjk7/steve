@@ -464,6 +464,11 @@ struct Bench {
     // from a string_view), and the pieces as the array mystr_join takes.
     MyArena* made;
     MyStrView* padded_views;
+    // The slice rows' views, each in a 32-byte block with its own digits just
+    // after it (view, then up to 16 bytes), as a short std::string holds its
+    // bytes inside itself: one place to read for each number on both sides.
+    std::vector<unsigned char> int_blocks;
+    std::vector<unsigned char> uint_blocks;
     MyStrView* int_views;
     MyStrView* uint_views;
     MyStrView* double_views;
@@ -1215,6 +1220,21 @@ MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
     return v;
 }
 
+// One 32-byte block per text: a view (data, len) at the start and a copy of
+// the text's bytes at offset 16, which the view points at.
+void make_blocks(std::vector<unsigned char>& blocks,
+                 const std::vector<std::string>& texts, long n) {
+
+    blocks.assign((std::size_t)n * 32, 0);
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = texts[(std::size_t)i];
+        unsigned char* block = &blocks[(std::size_t)i * 32];
+        memcpy(block + 16, text.data(), text.size()); // at most 16 bytes
+        const MyStrView view = {block + 16, (uint32_t)text.size()};
+        memcpy(block, &view, sizeof view);
+    }
+}
+
 Bench::Bench(long size, long n)
     : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
       int_strs(NULL), uint_strs(NULL), double_strs(NULL), word_strs(NULL),
@@ -1299,6 +1319,8 @@ Bench::Bench(long size, long n)
     padded_views = views_of(made, padded_strs_at, n);
     int_views = views_of(made, int_strs_at, n);
     uint_views = views_of(made, uint_strs_at, n);
+    make_blocks(int_blocks, ints, n);
+    make_blocks(uint_blocks, uints, n);
     double_views = views_of(made, double_strs_at, n);
     join_parts = (MyStr**)mymem_arena_push(
         made, sizeof(MyStr*), count, MYMEM_ALIGNOF(MyStr*));
@@ -1705,11 +1727,13 @@ PARSE_ROW(to_u64_from_chars, uint64_t, uint_strs, mystr_to_u64(s, &v),
           std_parse(bench.uints[(std::size_t)i], &v))
 PARSE_VIEW_ROW(
     slice_to_i64, int64_t,
-    mystr_slice_to_i64((const MySlice*)&bench.int_views[(std::size_t)i], &v),
+    mystr_slice_to_i64((const MySlice*)&bench.int_blocks[(std::size_t)i * 32],
+                       &v),
     std_parse(bench.ints[(std::size_t)i], &v))
 PARSE_VIEW_ROW(
     slice_to_u64, uint64_t,
-    mystr_slice_to_u64((const MySlice*)&bench.uint_views[(std::size_t)i], &v),
+    mystr_slice_to_u64((const MySlice*)&bench.uint_blocks[(std::size_t)i * 32],
+                       &v),
     std_parse(bench.uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
 PARSE_ROW(to_double_from_chars, double, double_strs, mystr_to_double(s, &v),
