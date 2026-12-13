@@ -509,9 +509,21 @@ static void sort_matches_qsort(void) {
             for (size_t i = 1; i < n; ++i) {
                 assert(mystr_cmp(got[i - 1], got[i]) <= 0);
             }
+            /* Descending: the same array read backwards. Equal strings may
+             * stand in any order, so only their groups have to line up. */
+            mystr_sort_desc(got, n);
+            for (size_t i = 0; i < n; ++i) {
+                assert(mystr_cmp(want[n - 1 - i], got[i]) == 0 ||
+                       (i > 0 && mystr_cmp(got[i - 1], got[i]) == 0));
+            }
+            for (size_t i = 1; i < n; ++i) {
+                assert(mystr_cmp(got[i - 1], got[i]) >= 0);
+                assert(mystr_cmp_desc(got[i - 1], got[i]) <= 0);
+            }
         }
     }
     mystr_sort(NULL, 0);
+    mystr_sort_desc(NULL, 0);
     mymem_arena_destroy(sa);
 }
 
