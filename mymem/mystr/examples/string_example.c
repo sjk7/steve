@@ -99,7 +99,7 @@ static void intern(MyArena* arena) {
 static void save_and_load(MyArena* arena) {
 
     MyStr* s = mystr_new(arena, "persisted");
-    const uint32_t offset = mystr_offset_of(arena, s);
+    const MyOffset offset = mystr_offset_of(arena, s);
 
     mymem_arena_save(arena, FILE_NAME);
 
@@ -108,7 +108,7 @@ static void save_and_load(MyArena* arena) {
     const MyStr* back = mystr_at(loaded, offset);
 
     printf("    saved at offset %u; after load \"%s\" (%s)\n",
-           offset,
+           offset.v,
            mystr_cstr(back),
            back == s ? "same address (unlikely)" : "a new address, same text");
     remove(FILE_NAME);

@@ -210,15 +210,16 @@ void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp);
 // load.
 uint64_t mystr_hash(const MyStr* s);
 
-// Where `s` starts in `arena`: the uint32_t to save if a position is needed
-// later. MYMEM_NO_OFFSET (see mymem_last_error) if `s` is not in `arena` (a
-// pointer from another arena, or one that has been popped).
-uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s);
+// Where `s` starts in `arena`: the offset to save if a position is needed
+// later. An invalid MyOffset (mymem_offset_valid; see mymem_last_error) if
+// `s` is not in `arena` (a pointer from another arena, or one that has been
+// popped).
+MyOffset mystr_offset_of(const MyArena* arena, const MyStr* s);
 
 // The string at `offset` in `arena`, or NULL (see mymem_last_error) if no
 // string starts there. Use this after mymem_arena_load, where the address
 // has changed but the offsets have not.
-const MyStr* mystr_at(const MyArena* arena, uint32_t offset);
+const MyStr* mystr_at(const MyArena* arena, MyOffset offset);
 
 // --- Comparing, more ways ----------------------------------------------------
 //

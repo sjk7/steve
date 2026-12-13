@@ -198,7 +198,7 @@ static void save_and_load(void) {
     const char* file = "intern_example.bin";
     MyArena* saved = mymem_arena_create(1u << 16);
     MyStr* before = mystr_intern(saved, "content-type");
-    const uint32_t offset = mystr_offset_of(saved, before);
+    const MyOffset offset = mystr_offset_of(saved, before);
     check(mymem_arena_save(saved, file) != 0, "save");
 
     MyArena* loaded = mymem_arena_create(1u << 16);

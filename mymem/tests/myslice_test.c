@@ -21,12 +21,12 @@ int mymem_slice_test_main(void) {
 
     /* A view of nothing is not a failure: used bytes are zero and in
      * range. */
-    assert(mymem_slice_at(a, 0, 0) != NULL);
+    assert(mymem_slice_at(a, mymem_offset(0), 0) != NULL);
     const uint32_t used = mymem_arena_get_used(a);
 
-    MySlice* all = mymem_slice_at(a, 0, 12);
-    MySlice* world = mymem_slice_at(a, 7, 5);
-    MySlice* empty = mymem_slice_at(a, 12, 0);
+    MySlice* all = mymem_slice_at(a, mymem_offset(0), 12);
+    MySlice* world = mymem_slice_at(a, mymem_offset(7), 5);
+    MySlice* empty = mymem_slice_at(a, mymem_offset(12), 0);
     MySlice* str = mymem_slice_str(a, "hello");
     MySlice* all2 = mymem_slice_str(a, "hello, world");
     MySlice* sub = mymem_slice_sub(a, all, 0, 5);
@@ -70,9 +70,9 @@ int mymem_slice_test_main(void) {
 
     /* Out of range, wrapping, or over the size limit: NULL, nothing used. */
     uint32_t before = mymem_arena_get_used(a);
-    assert(mymem_slice_at(a, mymem_arena_get_used(a), 5) == NULL);
+    assert(mymem_slice_at(a, mymem_offset((uint32_t)(mymem_arena_get_used(a))), 5) == NULL);
     assert(strstr(mymem_last_error(), "uses only") != NULL);
-    assert(mymem_slice_at(a, 0xFFFFFFFFu, 2) == NULL); /* offset + len wraps */
+    assert(mymem_slice_at(a, mymem_offset(0xFFFFFFFFu), 2) == NULL); /* offset + len wraps */
     assert(mymem_slice_sub(a, world, 4, 2) == NULL);   /* past the slice */
     assert(mymem_slice_view(a, "x", (size_t)0xFFFFFFFFu + 1) == NULL);
     assert(strstr(mymem_last_error(), "uint32 max") != NULL);

@@ -969,7 +969,7 @@ uint64_t mystr_hash_compute(const MyStr* s) {
     return m->hash;
 }
 
-uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s) {
+MyOffset mystr_offset_of(const MyArena* arena, const MyStr* s) {
 
     if (!in_arena(arena, s)) {
         // Pass a pointer that cannot be in the arena: the message says so.
@@ -978,7 +978,7 @@ uint32_t mystr_offset_of(const MyArena* arena, const MyStr* s) {
     return mymem_arena_offset_of(arena, s);
 }
 
-const MyStr* mystr_at(const MyArena* arena, uint32_t offset) {
+const MyStr* mystr_at(const MyArena* arena, MyOffset offset) {
 
     const void* p = mymem_arena_at(arena, offset);
     if (p == NULL) {

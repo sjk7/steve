@@ -100,7 +100,7 @@ static void keep_offsets(MyArena* arena) {
     mymem_arena_clear(arena);
     mymem_arena_write(arena, "header:", 7);
     mymem_arena_write(arena, "payload", 7);
-    const uint32_t offset = 7; /* where "payload" was written */
+    const MyOffset offset = mymem_offset(7); /* where "payload" was written */
     const uint32_t length = 7;
 
     /* ... later, perhaps after mymem_arena_load into another arena ... */

@@ -1070,7 +1070,7 @@ uint64_t readfile_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         mymem_arena_clear(a);
-        uint32_t at = 0;
+        MyOffset at = mymem_offset_none();
         if (!mymem_arena_read_file(a, kBigFile, &at)) {
             return 0;
         }
@@ -1096,7 +1096,7 @@ uint64_t readfile_std(Bench& bench, long n) {
 uint64_t writefile_mystr(Bench& bench, long n) {
 
     MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
-    uint32_t at = 0;
+    MyOffset at = mymem_offset_none();
     if (!mymem_arena_read_file(a, kBigFile, &at)) {
         return 0;
     }

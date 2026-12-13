@@ -49,8 +49,8 @@ static void write_and_read(MyArena* arena) {
     for (int i = 0; i < 3; ++i) {
         mymem_arena_write(arena, lines[i], strlen(lines[i]));
     }
-    const uchar* second = mymem_arena_read(arena, 11, 12);
-    const uchar* past = mymem_arena_read(arena, 30, 10);
+    const uchar* second = mymem_arena_read(arena, mymem_offset(11), 12);
+    const uchar* past = mymem_arena_read(arena, mymem_offset(30), 10);
 
     printf("    3 lines written: %u bytes; read(11, 12) = \"%.11s\\n\"\n",
            mymem_arena_get_used(arena),
@@ -78,16 +78,16 @@ static void raw_round_trip(MyArena* arena) {
         return;
     }
     mymem_arena_write(other, "HEADER:", 7); /* something already there */
-    uint32_t at = 0;
+    MyOffset at = mymem_offset_none();
     const int read = mymem_arena_read_file(other, RAW_FILE, &at);
     const uchar* bytes = (const uchar*)mymem_arena_at(other, at);
 
     printf("    wrote %u raw bytes; read them back at offset %u of another "
            "arena\n",
            size,
-           at);
+           at.v);
     check(wrote == 1 && read == 1, "write_file and read_file succeed");
-    check(at == 7, "read_file adds after what is already there");
+    check(at.v == 7, "read_file adds after what is already there");
     check(bytes != NULL &&
               memcmp(bytes, mymem_arena_get_data(arena), size) == 0,
           "the bytes are the same");
@@ -111,19 +111,19 @@ static void append_several(MyArena* arena) {
     mymem_arena_destroy(part);
 
     mymem_arena_clear(arena);
-    uint32_t raw_at = 0;
-    uint32_t framed_at = 0;
+    MyOffset raw_at = mymem_offset_none();
+    MyOffset framed_at = mymem_offset_none();
     const int a = mymem_arena_append_raw_file(arena, RAW_FILE, &raw_at);
     const int b = mymem_arena_append_file(arena, FRAMED_FILE, &framed_at);
     const uchar* framed = mymem_arena_read(arena, framed_at, 11);
 
     printf("    raw file at offset %u, framed file's data at offset %u, "
            "%u bytes in all\n",
-           raw_at,
-           framed_at,
+           raw_at.v,
+           framed_at.v,
            mymem_arena_get_used(arena));
     check(saved == 1 && a == 1 && b == 1, "both appends succeed");
-    check(raw_at == 0 && framed_at >= 34,
+    check(raw_at.v == 0 && framed_at.v >= 34,
           "the framed file goes after the raw one");
     check(framed != NULL && memcmp(framed, "framed-part", 11) == 0,
           "append_file adds the data, not the header");

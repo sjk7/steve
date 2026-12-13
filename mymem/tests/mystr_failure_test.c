@@ -120,32 +120,32 @@ int mystr_failure_test_main(void) {
 
     /* Past the used bytes: mymem's message. */
     expect_null_saying("at past the used bytes",
-                       mystr_at(a, mymem_arena_get_used(a) + 1),
+                       mystr_at(a, mymem_offset(mymem_arena_get_used(a) + 1)),
                        "not inside",
                        NULL);
     /* Inside the used bytes but not where a string starts (the word
      * "hello" was pushed at 0, so byte 3 is the middle of it). */
     uint32_t before = mymem_arena_get_used(a);
-    assert(mystr_at(a, 3) == NULL);
+    assert(mystr_at(a, mymem_offset(3)) == NULL);
     printf("  at a byte inside a string -> NULL\n");
     assert(mymem_arena_get_used(a) == before);
 
     printf("\nmystr: an offset from another arena\n");
-    const MyStr* hello = mystr_at(a, 0);
+    const MyStr* hello = mystr_at(a, mymem_offset(0));
     assert(hello != NULL);
-    const uint32_t off = mystr_offset_of(a, hello);
-    assert(off != MYMEM_NO_OFFSET);
+    const MyOffset off = mystr_offset_of(a, hello);
+    assert(mymem_offset_valid(off));
     /* The same offset in `other` is not a string there: the whole thing
      * is inside its used bytes, but not where a string starts. */
     assert(mymem_arena_write(other, "0123456789abcdef", 16));
     expect_null_saying("at an offset that is not a string in this arena",
-                       mystr_at(other, off + 1),
+                       mystr_at(other, mymem_offset(off.v + 1)),
                        NULL,
                        NULL);
     /* A string from `a` is not found in `other` at all: offset_of must
      * refuse it rather than compute a wrong offset from the other base. */
     expect_failed("offset_of a string from another arena",
-                  mystr_offset_of(other, hello) != MYMEM_NO_OFFSET,
+                  mymem_offset_valid(mystr_offset_of(other, hello)),
                   "not inside",
                   NULL);
 
@@ -316,8 +316,8 @@ int mystr_failure_test_main(void) {
     assert(source != NULL);
     MyStr* saved = mystr_intern(source, "saved");
     assert(saved != NULL);
-    const uint32_t saved_at = mystr_offset_of(source, saved);
-    assert(saved_at != MYMEM_NO_OFFSET);
+    const MyOffset saved_at = mystr_offset_of(source, saved);
+    assert(mymem_offset_valid(saved_at));
     assert(mymem_arena_save(source, "mystr_fail_reload.bin"));
     MyArena* target = mymem_arena_create(4096);
     assert(target != NULL);

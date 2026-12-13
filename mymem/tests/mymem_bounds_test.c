@@ -519,11 +519,11 @@ static void api_sizes(MyArena* a) {
         } else {
             expect_failure("load", r, over, a, &before);
         }
-        uint32_t at = 0;
+        MyOffset at = mymem_offset_none();
         r = mymem_arena_append_file(a, BOUNDS_FILE, &at);
         if (v <= free_bytes) {
             ++case_count;
-            if (!r || at != USED || mymem_arena_get_used(a) != USED + v) {
+            if (!r || at.v != USED || mymem_arena_get_used(a) != USED + v) {
                 MISMATCH("append of %llu bytes failed", (unsigned long long)v);
             }
             reset(a);
@@ -542,12 +542,14 @@ static void api_sizes(MyArena* a) {
         /* read and get, at every offset */
         for (size_t j = 0; j < edges64_count; ++j) {
             const uint64_t off = edges64[j];
-            if (!fits_size_t(off)) {
+            /* An offset is a MyOffset, a uint32_t: the type cannot hold a
+             * larger one, so those cases no longer exist to test. */
+            if (!fits_size_t(off) || off > MAX32) {
                 continue;
             }
-            const int over_either = over || off > MAX32;
+            const int over_either = over;
             const int ok = model_range(USED, off, v);
-            const uchar* p = mymem_arena_read(a, (size_t)off, n);
+            const uchar* p = mymem_arena_read(a, mymem_offset((uint32_t)off), n);
             if (ok) {
                 ++case_count;
                 if (p != mymem_arena_get_data(a) + off) {
@@ -558,7 +560,7 @@ static void api_sizes(MyArena* a) {
             } else {
                 expect_null("read", p, over_either, a, &before);
             }
-            r = mymem_arena_get(a, (size_t)off, dst, n);
+            r = mymem_arena_get(a, mymem_offset((uint32_t)off), dst, n);
             if (ok) {
                 ++case_count;
                 if (!r || memcmp(dst, contents + off, (size_t)v) != 0) {
@@ -716,7 +718,7 @@ static void thread_body(void) {
     thread_saw_clean_start = mymem_last_error()[0] == '\0';
     MyArena* a = mymem_arena_create(64);
     assert(a != NULL);
-    const uchar* p = mymem_arena_read(a, 100, 1);
+    const uchar* p = mymem_arena_read(a, mymem_offset(100), 1);
     assert(p == NULL);
     (void)p;
     snprintf(thread_message, sizeof(thread_message), "%s", mymem_last_error());

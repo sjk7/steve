@@ -156,18 +156,18 @@ int mymem_failure_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("read and get\n");
-    expect_null("read past the used bytes", mymem_arena_read(a, 8, 5));
+    expect_null("read past the used bytes", mymem_arena_read(a, mymem_offset(8), 5));
     expect_null("read with offset + size wrapping",
-                mymem_arena_read(a, 0xFFFFFFFFu, 2));
+                mymem_arena_read(a, mymem_offset(0xFFFFFFFFu), 2));
     uint32_t value = UNTOUCHED;
     expect_failure("get 4 bytes at offset 8",
-                   MYMEM_GET(a, 8, value),
+                   MYMEM_GET(a, mymem_offset(8), value),
                    "4 bytes",
                    "offset 8",
                    "uses only 10 bytes");
     assert(value == UNTOUCHED);
     expect_failure("get with offset + size wrapping",
-                   MYMEM_GET(a, 0xFFFFFFFFu, value),
+                   MYMEM_GET(a, mymem_offset(0xFFFFFFFFu), value),
                    "cannot get",
                    NULL,
                    NULL);
@@ -237,12 +237,12 @@ int mymem_failure_test_main(void) {
 
     printf("slice (NULL, nothing used)\n");
     expect_null_saying("slice past the used bytes",
-                       mymem_slice_at(a, 8, 5),
+                       mymem_slice_at(a, mymem_offset(8), 5),
                        "cannot slice 5 bytes at offset 8",
                        "the arena uses only 10 bytes",
                        NULL);
     expect_null_saying("slice with offset + len wrapping",
-                       mymem_slice_at(a, 0xFFFFFFFFu, 2),
+                       mymem_slice_at(a, mymem_offset(0xFFFFFFFFu), 2),
                        "cannot slice 2 bytes at offset 4294967295",
                        NULL,
                        NULL);
@@ -343,7 +343,7 @@ int mymem_failure_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("append_file (unchanged, offset not written)\n");
-    uint32_t offset = UNTOUCHED;
+    MyOffset offset = mymem_offset(UNTOUCHED);
     expect_failure("append a missing file",
                    mymem_arena_append_file(a, FILE_MISSING, &offset),
                    "Failed to open",
@@ -373,7 +373,7 @@ int mymem_failure_test_main(void) {
                    "more data than its header says",
                    NULL,
                    NULL);
-    assert(offset == UNTOUCHED);
+    assert(offset.v == UNTOUCHED);
     expect_unchanged(a, &snap);
 
     printf("append_raw_file (unchanged, offset not written)\n");
@@ -393,21 +393,21 @@ int mymem_failure_test_main(void) {
                    "'.'",
                    NULL,
                    NULL);
-    assert(offset == UNTOUCHED);
+    assert(offset.v == UNTOUCHED);
     expect_unchanged(a, &snap);
 
     /* The edge: exactly the free space fits; then nothing more does. */
     write_bytes(FILE_RAW, "abcdef", 6);
     assert(mymem_arena_append_raw_file(a, FILE_RAW, &offset));
-    assert(offset == 10 && mymem_arena_get_used(a) == 16);
+    assert(offset.v == 10 && mymem_arena_get_used(a) == 16);
     write_bytes(FILE_RAW, "z", 1);
-    offset = UNTOUCHED;
+    offset = mymem_offset(UNTOUCHED);
     expect_failure("append_raw 1 byte to a full arena",
                    mymem_arena_append_raw_file(a, FILE_RAW, &offset),
                    "does not fit",
                    "0 bytes free",
                    NULL);
-    assert(offset == UNTOUCHED && mymem_arena_get_used(a) == 16);
+    assert(offset.v == UNTOUCHED && mymem_arena_get_used(a) == 16);
     expect_failure("write 1 byte to a full arena",
                    mymem_arena_write(a, "z", 1),
                    "Arena full",
@@ -475,7 +475,7 @@ int mymem_overflow_test_main(void) {
     MyArena* a = mymem_arena_create(16);
     Snapshot snap;
     uint32_t value = UNTOUCHED;
-    uint32_t offset = UNTOUCHED;
+    MyOffset offset = mymem_offset(UNTOUCHED);
     assert(a != NULL);
     explain_expected_failures("mymem_overflow_test_main");
     assert(mymem_arena_write(a, "0123456789", 10)); /* 6 free */
@@ -497,18 +497,18 @@ int mymem_overflow_test_main(void) {
 
     printf("read and get: offset + size\n");
     expect_null("read at 2^32 - 1, 2 bytes (wraps to 1)",
-                mymem_arena_read(a, max, 2));
+                mymem_arena_read(a, mymem_offset(max), 2));
     expect_null("read at 2, 2^32 - 1 bytes (wraps to 1)",
-                mymem_arena_read(a, 2, max));
+                mymem_arena_read(a, mymem_offset(2), max));
     expect_failure("get 4 bytes at 2^32 - 1 (wraps to 3)",
-                   MYMEM_GET(a, max, value),
+                   MYMEM_GET(a, mymem_offset(max), value),
                    "offset 4294967295",
                    NULL,
                    NULL);
     if (wide) {
         /* A size_t size of 2^32 + 4 must not be cut to a uint32_t 4. */
         expect_failure("get 2^32 + 4 bytes (uint32_t would be 4)",
-                       mymem_arena_get(a, 0, &value, (size_t)max + 5),
+                       mymem_arena_get(a, mymem_offset(0), &value, (size_t)max + 5),
                        "4294967300 bytes",
                        NULL,
                        NULL);
@@ -592,7 +592,7 @@ int mymem_overflow_test_main(void) {
                    "uint32 max is the maximum size: 4294967295 bytes",
                    "4294967299 bytes",
                    NULL);
-    assert(offset == UNTOUCHED);
+    assert(offset.v == UNTOUCHED);
     expect_unchanged(a, &snap);
     remove(FILE_OVERFLOW);
     mymem_arena_destroy(a);
@@ -640,11 +640,11 @@ int mymem_overflow_test_main(void) {
         assert(mymem_arena_get_used(big) == max);
         assert(mymem_arena_get_committed(big) == max);
         data[max - 1] = 7; /* the last byte is real memory */
-        assert(mymem_arena_read(big, max - 1, 1) != NULL);
+        assert(mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 1) != NULL);
         expect_null("read 1 byte at 2^32 - 1 (past the end)",
-                    mymem_arena_read(big, max, 1));
+                    mymem_arena_read(big, mymem_offset(max), 1));
         expect_null("read 2 bytes at 2^32 - 2",
-                    mymem_arena_read(big, max - 1, 2));
+                    mymem_arena_read(big, mymem_offset((uint32_t)(max - 1)), 2));
         expect_failure("write 1 byte into a full 4 GiB arena",
                        mymem_arena_write(big, "x", 1),
                        "cannot write 1 byte,",
