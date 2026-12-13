@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <cstdlib> // std::remove
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -125,6 +126,31 @@ int run_scratch_example() {
                     mymem_arena_get_used(arena));
     }
     CHECK(mymem_arena_get_used(arena) == used_before);
+
+    // 4. The checked conveniences: the arena's used bytes and save/load, a
+    // temp scope on a named arena, and a saveable offset.
+    {
+        Arena a(1u << 16);
+        CHECK(a.valid());
+        int* xs = push_zero<int>(a.get(), 3);
+        CHECK(xs != nullptr && xs[0] == 0 && xs[2] == 0);
+        const std::size_t used = a.used();
+        CHECK(used == 3 * sizeof(int) && a.capacity() == (1u << 16));
+        const MyOffset at = a.offset_of(xs);
+        CHECK(mymem_offset_valid(at) && a.at(at) == xs);
+        {
+            Temp t(a.get()); // everything pushed here goes at the end
+            CHECK(push<char>(a.get(), 100) != nullptr);
+            CHECK(a.used() == used + 100);
+        }
+        CHECK(a.used() == used);
+        CHECK(a.save("cpp_example_arena.bin"));
+        Arena b(1u << 16);
+        CHECK(b.valid() && b.load("cpp_example_arena.bin"));
+        CHECK(b.used() == used);
+        std::remove("cpp_example_arena.bin");
+        std::printf("4. capacities, marks, temp scopes and save/load agree\n");
+    }
 
     mymem_scratch_release(); // give this thread's scratch memory back
     std::printf("all checks passed\n");

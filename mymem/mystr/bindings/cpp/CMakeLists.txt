@@ -25,6 +25,28 @@ if(MYMEM_BUILD_TESTS)
     endif()
 endif()
 
+# mystr::Str from C++: a one-pointer value over mystr, with the C functions as
+# members and static_asserts that the class adds no size. Run as a test too.
+add_executable(mystr_cpp_example mystr_example.cpp)
+target_include_directories(mystr_cpp_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mystr_cpp_example PRIVATE mystr::mystr)
+set_target_properties(mystr_cpp_example PROPERTIES
+    CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(mystr_cpp_example PRIVATE /W4 /EHsc)
+else()
+    target_compile_options(mystr_cpp_example PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(MYMEM_BUILD_TESTS)
+    add_test(NAME example_cpp_mystr COMMAND mystr_cpp_example)
+    if(CMAKE_CROSSCOMPILING_EMULATOR AND MYMEM_WINE AND MYMEM_WINE_ENSURE_SERVER)
+        set_tests_properties(example_cpp_mystr PROPERTIES FIXTURES_REQUIRED wine_server)
+    endif()
+endif()
+
 # --- Benchmark ---------------------------------------------------------------
 # The mystr vs std::string comparison. It is built with optimisation even in a
 # Debug tree, and that is the point: a timing harness compiled -O0 measures
@@ -34,7 +56,8 @@ endif()
 #
 # It is not a ctest: it prints a table and has no pass/fail, and a reported
 # number is only meaningful on an idle machine. Run it directly:
-#   ./bindings/cpp/mystr_bench_test [--checks] [calls]
+#   ./mystr/bindings/cpp/mystr_bench_test [--checks] [calls]
+# The benchmark harness lives next to this file, in perf/.
 add_executable(mystr_bench_test perf/mystr_bench_test.cpp)
 target_link_libraries(mystr_bench_test PRIVATE mystr::mystr)
 target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
