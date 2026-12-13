@@ -191,8 +191,10 @@ class Str {
 
     // Length and bytes: one inline load, as std::string_view::size is. Null is
     // 0 and "", the same as a failed make, which the C treats as the empty
-    // string too. A branch is the one cost std::string::size does not pay, but
-    // it is what makes a default Str safe.
+    // string too. The compare is the one cost std::string::size does not pay,
+    // and it is what makes a default Str safe. Removing it means biasing every
+    // MyStr pointer by a fixed offset so a null Str reads a null page instead:
+    // a layout change across the C API and the arena push, not a header edit.
     uint32_t size() const { return s != NULL ? mystr_len(s) : 0u; }
     // std::string's name for the same read.
     uint32_t length() const { return size(); }
