@@ -22,7 +22,6 @@
 #include "mystr.h"
 #include <cstddef>
 #include <algorithm>
-#include <cassert>
 #include <cstring>
 #if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #include <string_view>
@@ -171,10 +170,10 @@ class View {
     MyStrView v;
 };
 
-// A string: one pointer to a MyStr somebody's arena owns. Null is the empty
-// string for empty(), the compares, the predicates, the searches and the
-// views, as in the C API. It is not valid for size() or c_str(), which read
-// the header in place as mystr_len and mystr_cstr do: ask valid() first.
+// A string: one pointer to a MyStr somebody's arena owns. A default Str() is
+// null, and every member reads it as the empty string, as the C searches do:
+// size() and length() are 0, c_str() is "", empty() is true. Nothing here
+// faults on a default Str, and valid() says which one you have.
 class Str {
   public:
     Str() : s(NULL) {}
@@ -190,29 +189,15 @@ class Str {
     const MyStr* get() const { return s; }
     bool valid() const { return s != NULL; }
 
-    // The pointer size() and c_str() read. A release build is the pointer and
-    // nothing else; a test build asserts with the method that was called, so
-    // a null Str shows up at its first use, not as a fault at address 0.
-    const MyStr* need_string(const char* what) const {
-
-#if defined(NDEBUG)
-        (void)what;
-#endif
-        assert(s != NULL && what != NULL);
-        return s;
-    }
-
-    // Length and bytes: the C in-place reads, no call, and no NULL test in a
-    // release build: size() must be one load, as std::string_view::size is
-    // (a branch here costs 2x in the len row). A test build asserts instead,
-    // so a null Str used as a string says so by line.
-    uint32_t size() const { return mystr_len(need_string("size()")); }
-    // std::string's name for the same read; one load, no branch.
-    uint32_t length() const { return mystr_len(need_string("length()")); }
-    // The one that does accept null: "no string" is empty, as the searches
-    // read it as "".
+    // Length and bytes: one inline load, as std::string_view::size is. Null is
+    // 0 and "", the same as a failed make, which the C treats as the empty
+    // string too. A branch is the one cost std::string::size does not pay, but
+    // it is what makes a default Str safe.
+    uint32_t size() const { return s != NULL ? mystr_len(s) : 0u; }
+    // std::string's name for the same read.
+    uint32_t length() const { return size(); }
     bool empty() const { return s == NULL || mystr_len(s) == 0; }
-    const char* c_str() const { return mystr_cstr(need_string("c_str()")); }
+    const char* c_str() const { return s != NULL ? mystr_cstr(s) : ""; }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
     // first, as std::string's == does.

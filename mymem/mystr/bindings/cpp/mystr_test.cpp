@@ -83,8 +83,8 @@ void check_string(const mystr::Str s, const std::string& t) {
     EXPECT(std::strcmp(s.c_str(), t.c_str()) == 0);
 
     // Comparing: the C calls, then the operators against std::string's.
-    const mystr::Str u;              // null: the empty string to these calls
-    EXPECT(u.empty() && !u.valid()); // size() is for a valid string
+    const mystr::Str u; // null: the empty string to these calls
+    EXPECT(u.empty() && u.size() == 0 && u.length() == 0);
     EXPECT(s == s && !(s != s));
     EXPECT(s.compare(s) == 0 && s <= s && s >= s);
     EXPECT((s == t.c_str()) == (t == t.c_str()));
@@ -246,9 +246,9 @@ void check_null(MyArena* a) {
     // and searches, and size()/empty()/valid() answer without a string.
     const mystr::Str z;
     EXPECT(!z.valid() && z.get() == NULL);
-    // size() reads the header in place, as mystr_len does: it is for a valid
-    // string only. empty() is the one that answers for null.
-    EXPECT(z.empty() && !z.valid());
+    // A default Str is the empty string to every member.
+    EXPECT(z.empty() && z.size() == 0 && z.length() == 0);
+    EXPECT(std::strcmp(z.c_str(), "") == 0);
     EXPECT(z.find("x").none() && z.rfind("x").none());
     EXPECT(z.contains("") && z.starts_with("") && z.ends_with(""));
     const mystr::Str one = mystr::Str::make(a, "one");
