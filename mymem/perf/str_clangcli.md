@@ -1,4 +1,4 @@
-# mystr::Str vs std::string - clang-cl, native Windows, C++23
+mystr::Str vs std::string - clang-cl, native Windows, C++23
 
 Date 2026-12-13 07:13. clang-cl (LLVM 23) Release, C++23, native Windows, x64. 50,000 calls per row.
 Runs made 2026-12-13 07:10:50 to 2026-12-13 07:13:26. Library and harness commit 442efe7 + uncommitted edits. Median of 5 whole runs.

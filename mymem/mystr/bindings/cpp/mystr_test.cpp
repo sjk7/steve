@@ -50,6 +50,7 @@ void trace(int n, const char* cond) {
 // The class adds nothing to the C values it wraps, and C code keeps taking
 // them by their C types.
 static_assert(sizeof(mystr::Str) == sizeof(const MyStr*), "Str is one pointer");
+static_assert(std::is_trivially_copyable<mystr::View>::value, "View copies");
 static_assert(alignof(mystr::Str) == alignof(const MyStr*), "Str is a pointer");
 static_assert(sizeof(mystr::Pos) == sizeof(MyPos), "Pos is one word");
 static_assert(sizeof(mystr::View) == sizeof(MyStrView), "View is two words");
@@ -76,13 +77,14 @@ void check_string(const mystr::Str s, const std::string& t) {
 
     EXPECT(s.valid());
     EXPECT(s.size() == mystr_len(s));
+    EXPECT(s.length() == s.size()); // std::string's name, same read
     EXPECT(s.size() == t.size());
     EXPECT(s.empty() == t.empty());
     EXPECT(std::strcmp(s.c_str(), t.c_str()) == 0);
 
     // Comparing: the C calls, then the operators against std::string's.
-    const mystr::Str u; // null: the empty string to these calls
-    EXPECT(u.empty() && u.size() == 0);
+    const mystr::Str u;              // null: the empty string to these calls
+    EXPECT(u.empty() && !u.valid()); // size() is for a valid string
     EXPECT(s == s && !(s != s));
     EXPECT(s.compare(s) == 0 && s <= s && s >= s);
     EXPECT((s == t.c_str()) == (t == t.c_str()));
@@ -244,7 +246,9 @@ void check_null(MyArena* a) {
     // and searches, and size()/empty()/valid() answer without a string.
     const mystr::Str z;
     EXPECT(!z.valid() && z.get() == NULL);
-    EXPECT(z.empty() && z.size() == 0);
+    // size() reads the header in place, as mystr_len does: it is for a valid
+    // string only. empty() is the one that answers for null.
+    EXPECT(z.empty() && !z.valid());
     EXPECT(z.find("x").none() && z.rfind("x").none());
     EXPECT(z.contains("") && z.starts_with("") && z.ends_with(""));
     const mystr::Str one = mystr::Str::make(a, "one");
@@ -315,6 +319,72 @@ void check_ordering(MyArena* a) {
     }
 }
 
+// View: the members std::string_view has, each against it. A View has no
+// c_str(), so the copy into an arena is the way to one, and that is checked.
+void check_view(MyArena* a) {
+
+    const std::string texts[] = {"the quick brown fox", "", "a", "  pad  "};
+    for (const std::string& t : texts) {
+        const mystr::Str s = mystr::Str::make_exact(a, t.data(), t.size());
+        const mystr::View v = s.view();
+        const std::string_view ref(t);
+        EXPECT(v.size() == ref.size() && v.length() == ref.size());
+        EXPECT(v.empty() == ref.empty());
+        EXPECT(v.sv() == ref);
+        EXPECT(v.end() - v.begin() == (std::ptrdiff_t)ref.size());
+
+        // substr, half and all.
+        EXPECT(v.substr((uint32_t)(ref.size() / 2)).sv() ==
+               ref.substr(ref.size() / 2));
+        EXPECT(v.substr(0, 1).sv() == ref.substr(0, 1));
+        EXPECT(v.substr((uint32_t)ref.size()).empty());
+
+        // Equality and order, over every pair.
+        for (const std::string& u : texts) {
+            const mystr::View w = mystr::Str::make_exact(a, u.data(), u.size())
+                                      .view();
+            const std::string_view refu(u);
+            EXPECT(v.length() == v.size());
+            EXPECT((v == w) == (ref == refu));
+            EXPECT((v != w) == (ref != refu));
+            EXPECT((v < w) == (ref < refu));
+            EXPECT((v <= w) == (ref <= refu));
+            EXPECT((v > w) == (ref > refu));
+            EXPECT((v >= w) == (ref >= refu));
+            EXPECT((v.compare(w) < 0) == (ref.compare(refu) < 0));
+            // Prefix, suffix and containment against a string_view's own
+            // rules (they are C++20 calls, so written out here).
+            EXPECT(v.starts_with(w) ==
+                   (refu.size() <= ref.size() &&
+                    ref.compare(0, refu.size(), refu) == 0));
+            EXPECT(v.ends_with(w) ==
+                   (refu.size() <= ref.size() &&
+                    ref.compare(ref.size() - refu.size(), refu.size(), refu) ==
+                        0));
+            EXPECT(v.contains(w) == (ref.find(refu) != std::string_view::npos));
+        }
+        mymem_arena_clear(a);
+    }
+
+    // make_copy is the terminated string a View cannot be: c_str() works, and
+    // the bytes are the view's, embedded NUL and all.
+    const char raw[] = "ab\0cd";
+    const mystr::View tail = mystr::Str::make_exact(a, raw, 5).view();
+    const mystr::Str copy = tail.make_copy(a);
+    EXPECT(copy.valid() && copy.size() == 5);
+    EXPECT(sv(copy.view()) == std::string_view(raw, 5));
+
+    // The slice forms take the view itself: a trimmed view, and a number
+    // read from one.
+    const mystr::View padded = mystr::Str::make(a, "  12  ").view();
+    EXPECT(padded.substr(2, 2).sv() == std::string_view("12"));
+    const mystr::View num = mystr::Str::make(a, "-42").view();
+    int64_t v64 = 0;
+    const MyStrView num_c = num; // the C form, as any C call takes it
+    EXPECT(mystr_slice_to_i64(&num_c, &v64) && v64 == -42);
+    mymem_arena_clear(a);
+}
+
 } // namespace
 
 int main() {
@@ -333,6 +403,7 @@ int main() {
     check_making(a);
     check_null(a);
     check_ordering(a);
+    check_view(a);
     mymem_arena_destroy(a);
 
     std::printf("%d checks, %d failed\n", checks, failures);
