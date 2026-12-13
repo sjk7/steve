@@ -1,6 +1,6 @@
 // mystr_example.cpp - mystr::Str from C++: a value of one pointer over an
 // arena's string, with the C functions as members and no cost for the class.
-#include "../../../bindings/cpp/mymem.hpp"
+#include "mymem.hpp"
 #include "mystr.hpp"
 #include <cstdio>
 #include <cstring>
