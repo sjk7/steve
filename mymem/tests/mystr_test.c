@@ -701,7 +701,7 @@ static void search_matches_naive(void) {
         assert(mystr_find(s, nd).v == naive_find(h, hn, 0, nd, nn));
         assert(mystr_rfind(s, nd).v == naive_rfind(h, hn, nd, nn));
         for (size_t from = 0; from <= hn + 1; ++from) {
-            assert(mystr_find_from(s, (uint32_t)from, nd).v ==
+            assert(mystr_find_from(s, mystr_pos((uint32_t)from), nd).v ==
                    naive_find(h, hn, from, nd, nn));
         }
         assert(mystr_find_char(s, nd[0]).v ==
@@ -1754,9 +1754,9 @@ static void string_functions(void) {
     assert(mystr_find(s, "").v == 0);
     assert(mystr_find(e, "").v == 0);
     assert(mystr_find(e, "x").v == MYSTR_NPOS);
-    assert(mystr_find_from(s, 5, "o").v == 8);
-    assert(mystr_find_from(s, 12, "").v == 12);
-    assert(mystr_find_from(s, 13, "").v == MYSTR_NPOS);
+    assert(mystr_find_from(s, mystr_pos(5), "o").v == 8);
+    assert(mystr_find_from(s, mystr_pos(12), "").v == 12);
+    assert(mystr_find_from(s, mystr_pos(13), "").v == MYSTR_NPOS);
     assert(mystr_rfind(s, "o").v == 8);
     assert(mystr_rfind(s, "").v == 12);
     assert(mystr_rfind(s, "Hello, World!").v == MYSTR_NPOS);
@@ -1793,7 +1793,7 @@ static void string_functions(void) {
     assert(mystr_contains(NULL, "x") == 0);
     assert(mystr_find(NULL, "").v == 0);
     assert(mystr_find(NULL, "x").v == MYSTR_NPOS);
-    assert(mystr_find_from(NULL, 1, "").v == MYSTR_NPOS);
+    assert(mystr_find_from(NULL, mystr_pos(1), "").v == MYSTR_NPOS);
     assert(mystr_rfind(NULL, "").v == 0);
     assert(mystr_rfind(NULL, "x").v == MYSTR_NPOS);
     assert(mystr_find_char(NULL, 'x').v == MYSTR_NPOS);
@@ -1808,17 +1808,17 @@ static void string_functions(void) {
     assert(mystr_find_char(nul, '\0').v == 2);
 
     /* Pieces. */
-    MyStrView w = mystr_sub(s, 7, 5);
+    MyStrView w = mystr_sub(s, mystr_pos(7), 5);
     assert(w.len == 5 && memcmp(w.data, "World", 5) == 0);
-    MyStrView tail = mystr_sub(s, 7, MYSTR_NPOS);
+    MyStrView tail = mystr_sub(s, mystr_pos(7), MYSTR_TO_END);
     assert(tail.len == 5);
-    MyStrView none = mystr_sub(s, 12, 3);
+    MyStrView none = mystr_sub(s, mystr_pos(12), 3);
     assert(none.len == 0);
-    assert(mystr_sub(s, 13, 1).len == 0); /* past the end is empty */
-    MyStr* hello = mystr_substr(a, s, 0, 5);
+    assert(mystr_sub(s, mystr_pos(13), 1).len == 0); /* past the end is empty */
+    MyStr* hello = mystr_substr(a, s, mystr_pos(0), 5);
     assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
     assert(mystr_cstr(hello)[5] == '\0');
-    assert(mystr_substr(a, s, 99, 1) == NULL);
+    assert(mystr_substr(a, s, mystr_pos(99), 1) == NULL);
     MyStr* world = mystr_from_slice(a, &w);
     assert(world != NULL && mystr_eq_cstr(world, "World"));
     MyStr* iw = mystr_intern_slice(a, &w);
@@ -1836,8 +1836,8 @@ static void string_functions(void) {
     assert(mystr_trim(mystr_new(a, "   ")).len == 0);
     assert(mystr_trim(e).len == 0);
     /* " hi " is bytes 3..6 of padded; trim it by hand via the slice forms. */
-    MyStrView tv = mystr_sub(padded, 3, 4);
-    MyStrView tv2 = mystr_sub(padded, 4, 2);
+    MyStrView tv = mystr_sub(padded, mystr_pos(3), 4);
+    MyStrView tv2 = mystr_sub(padded, mystr_pos(4), 2);
     assert(tv2.len == 2 &&
            (const uchar*)tv.data == (const uchar*)mystr_cstr(padded) + 3);
     (void)tv;
@@ -1943,7 +1943,7 @@ static void string_functions(void) {
         longnum[sizeof longnum - 1] = '\0';
         MyStrView lv = mystr_slice(mystr_new(a, longnum));
         assert(mystr_slice_to_double(&lv, &d) && d == 0.5);
-        MyStrView sub280 = mystr_sub(mystr_new(a, longnum), 0, 280);
+        MyStrView sub280 = mystr_sub(mystr_new(a, longnum), mystr_pos(0), 280);
         assert(mystr_slice_to_u64(&sub280, &v) && v == 0);
     }
 

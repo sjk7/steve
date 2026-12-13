@@ -259,6 +259,11 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 
 #define MYSTR_NPOS 0xFFFFFFFFu
 
+// The `len` of mystr_sub and mystr_substr that means "to the end of the
+// string". Its own name, because MYSTR_NPOS now means "not found" in a MyPos
+// and `start` is a MyPos: the two cannot be swapped by accident.
+#define MYSTR_TO_END 0xFFFFFFFFu
+
 typedef struct MyPos {
     uint32_t v; // the byte offset; MYSTR_NPOS when not found
 } MyPos;
@@ -283,7 +288,7 @@ MyPos mystr_find(const MyStr* s, const char* needle);
 // mystr_find starting at byte `from`, to find the next occurrence: pass the
 // last position plus 1 (or plus the needle's length, to skip overlaps).
 // not found if `from` is past the end.
-MyPos mystr_find_from(const MyStr* s, uint32_t from, const char* needle);
+MyPos mystr_find_from(const MyStr* s, MyPos from, const char* needle);
 
 // Where `needle` last occurs, or not found. An empty needle is found at the
 // end, mystr_len(s).
@@ -318,14 +323,13 @@ uint32_t mystr_count(const MyStr* s, const char* needle);
 // `const MyStrView*`, so a field is passed as &fields[i], with no cast.
 
 // A view of up to `len` bytes of `s` from `start`. `len` is cut to the end
-// of the string, so MYSTR_NPOS means "to the end", as std::string::substr's
+// of the string, so MYSTR_TO_END means "to the end", as std::string::substr's
 // npos does. The empty view at the end if `start` is past the end.
-//   MyStrView ext = mystr_sub(name, dot + 1, MYSTR_NPOS);
-MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len);
+//   MyStrView ext = mystr_sub(name, mystr_pos(dot.v + 1), MYSTR_TO_END);
+MyStrView mystr_sub(const MyStr* s, MyPos start, uint32_t len);
 
 // The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
-MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
-                    uint32_t len);
+MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos start, uint32_t len);
 
 // A copy of a slice's bytes as a string, and as the interned string.
 MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice);

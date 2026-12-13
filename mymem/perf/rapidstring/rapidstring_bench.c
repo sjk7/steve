@@ -484,7 +484,7 @@ static uint64_t substr_my(long n) {
     const uint32_t len = (uint32_t)piece_size / 2;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_substr(a, my_pieces[i], 2, len));
+        sum += sum_of(mystr_substr(a, my_pieces[i], mystr_pos(2), len));
     }
     return sum;
 }

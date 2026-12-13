@@ -1363,9 +1363,9 @@ inline uint64_t std_pos_sum(std::size_t at) {
 SEARCH_ROW(find_hit, pos_sum(mystr_find(s, ":x").v), std_pos_sum(s.find(":x")))
 SEARCH_ROW(find_miss, pos_sum(mystr_find(s, "xxy").v),
            std_pos_sum(s.find("xxy")))
-SEARCH_ROW(find_from_hit, pos_sum(mystr_find_from(s, 2, ":x").v),
+SEARCH_ROW(find_from_hit, pos_sum(mystr_find_from(s, mystr_pos(2), ":x").v),
            std_pos_sum(s.find(":x", 2)))
-SEARCH_ROW(find_from_miss, pos_sum(mystr_find_from(s, 2, "xxy").v),
+SEARCH_ROW(find_from_miss, pos_sum(mystr_find_from(s, mystr_pos(2), "xxy").v),
            std_pos_sum(s.find("xxy", 2)))
 SEARCH_ROW(rfind_hit, pos_sum(mystr_rfind(s, "k").v), std_pos_sum(s.rfind("k")))
 SEARCH_ROW(rfind_miss, pos_sum(mystr_rfind(s, "q").v),
@@ -1530,7 +1530,7 @@ uint64_t substr_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const MyStr* s = bench.strs_at[i];
-        sum += sum_of(mystr_substr(a, s, 2, len));
+        sum += sum_of(mystr_substr(a, s, mystr_pos(2), len));
     }
     return sum;
 }
@@ -1812,7 +1812,7 @@ std::string_view std_trim_right(const std::string& s) {
 }
 
 VIEW_ROW(sub, strs, bench.pieces,
-         mystr_sub(s, 2, (uint32_t)bench.piece_size / 2),
+         mystr_sub(s, mystr_pos(2), (uint32_t)bench.piece_size / 2),
          s.substr(2, (std::size_t)bench.piece_size / 2))
 STRING_VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s), std_trim(s))
 STRING_VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),

@@ -42,7 +42,7 @@ static void build_report(MyArena* arena) {
 static void build_from_slice(MyArena* arena) {
 
     MyStr* source = mystr_new(arena, "prefix-middle-suffix");
-    const MyStrView middle = mystr_sub(source, 7, 6); /* "middle" */
+    const MyStrView middle = mystr_sub(source, mystr_pos(7), 6); /* "middle" */
 
     MyStrBuilder* b = mystr_builder_begin(arena);
     mystr_builder_add_cstr(b, "[");

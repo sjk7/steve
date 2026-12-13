@@ -80,7 +80,7 @@ static void searching(MyArena* arena) {
     printf("  searching \"%s\"\n", mystr_cstr(path));
     printf("    find(\"lib\")            %u\n", mystr_find(path, "lib").v);
     printf("    find_from(12, \"lib\")   %u\n",
-           mystr_find_from(path, 12, "lib").v);
+           mystr_find_from(path, mystr_pos(12), "lib").v);
     printf("    rfind(\"lib\")           %u\n", mystr_rfind(path, "lib").v);
     printf("    find_char('/')         %u\n", mystr_find_char(path, '/').v);
     printf("    rfind_char('/')        %u\n", mystr_rfind_char(path, '/').v);
@@ -93,7 +93,7 @@ static void searching(MyArena* arena) {
     printf("    find(\"bin\") == NPOS    %d\n",
            mystr_find(path, "bin").v == MYSTR_NPOS);
     CHECK(mystr_find(path, "lib").v == 11);
-    CHECK(mystr_find_from(path, 12, "lib").v == 15);
+    CHECK(mystr_find_from(path, mystr_pos(12), "lib").v == 15);
     CHECK(mystr_rfind(path, "lib").v == 15);
     CHECK(mystr_find_char(path, '/').v == 0);
     CHECK(mystr_rfind_char(path, '/').v == 14);
@@ -113,13 +113,14 @@ static void pieces(MyArena* arena) {
 
     printf("  pieces\n");
     /* A view to the end (MYSTR_NPOS), and a copy that is a string. */
-    MyStrView ext = mystr_sub(file, dot + 1, MYSTR_NPOS);
-    MyStr* stem = mystr_substr(arena, file, 0, dot);
+    MyStrView ext = mystr_sub(file, mystr_pos(dot + 1), MYSTR_TO_END);
+    MyStr* stem = mystr_substr(arena, file, mystr_pos(0), dot);
     show("sub(dot+1, NPOS)", ext);
     printf("    %-22s \"%s\"\n", "substr(0, dot)", mystr_cstr(stem));
     CHECK(view_is(ext, "pdf"));
     CHECK(mystr_eq_cstr(stem, "report.final"));
-    CHECK(mystr_sub(file, 99, 1).len == 0); /* past the end is empty */
+    CHECK(mystr_sub(file, mystr_pos(99), 1).len ==
+          0); /* past the end is empty */
 
     /* A view kept as a string, or as the one interned copy. */
     MyStr* kept = mystr_new_exact(arena, (const char*)ext.data, ext.len);

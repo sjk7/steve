@@ -235,7 +235,7 @@ typedef struct MyStrHotFunctions {
     MyStr* (*builder_end)(MyStrBuilder*);
     MyStr* (*concat)(MyArena*, const MyStrPiece*, size_t);
     MyPos (*find)(const MyStr*, const char*);
-    MyPos (*find_from)(const MyStr*, uint32_t, const char*);
+    MyPos (*find_from)(const MyStr*, MyPos, const char*);
     uint32_t (*contains)(const MyStr*, const char*);
     MyPos (*rfind)(const MyStr*, const char*);
     MyPos (*find_char)(const MyStr*, char);
@@ -2267,10 +2267,10 @@ static MYSTR_HOT uint32_t pos_find_from(const MyStr* s, uint32_t from,
     return find_bytes(s->bytes, s->head.len, from, needle, n);
 }
 
-MYSTR_HOT MyPos mystr_find_from(const MyStr* s, uint32_t from,
+MYSTR_HOT MyPos mystr_find_from(const MyStr* s, MyPos from,
                                 const char* needle) {
 
-    return mystr_pos(pos_find_from(s, from, needle));
+    return mystr_pos(pos_find_from(s, from.v, needle));
 }
 
 // mystr_rfind for every string the one-word step below does not cover.
@@ -2536,8 +2536,9 @@ static inline MyStrView view(const char* data, uint32_t len) {
 
 MyStrView mystr_slice(const MyStr* s) { return view(s->bytes, s->head.len); }
 
-MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len) {
+MyStrView mystr_sub(const MyStr* s, MyPos at, uint32_t len) {
 
+    uint32_t start = at.v;
     if (start > s->head.len) {
         start = s->head.len;
     }
@@ -2545,9 +2546,9 @@ MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len) {
     return view(s->bytes + start, len < room ? len : room);
 }
 
-MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
-                    uint32_t len) {
+MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos at, uint32_t len) {
 
+    const uint32_t start = at.v;
     if (start > s->head.len) {
         (void)past_end(start, s->head.len);
         return NULL;
