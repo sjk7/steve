@@ -4,7 +4,7 @@
  * Every result is also checked, so this runs as a test (CHECK below) and
  * exits non-zero if a function stops doing what its line here says.
  *
- * The views (MySlice) copy nothing: they point into the string they came
+ * The views (MyStrView) copy nothing: they point into the string they came
  * from. Make a string from one (mystr_from_slice) to keep it.
  */
 #include "mystr.h"
@@ -35,8 +35,9 @@ static int view_is(MyStrView v, const char* want) {
 
 /* --- 1. Comparing ---------------------------------------------------------
  *
- * mystr_cmp is length first (fast, but "b" before "abc"). cmp_lex is the
- * dictionary order strcmp gives; the nocase forms fold A-Z. */
+ * mystr_cmp is byte order, as strcmp gives ("abc" before "b"). mystr_cmp_len
+ * is length first (fast, groups by length: "b" before "abc"). The nocase
+ * forms fold A-Z. */
 static void comparing(MyArena* arena) {
 
     MyStr* cmd = mystr_new(arena, "quit");
@@ -47,13 +48,13 @@ static void comparing(MyArena* arena) {
     printf("  comparing\n");
     printf("    eq_cstr(cmd, \"quit\")   %d\n", mystr_eq_cstr(cmd, "quit"));
     printf("    cmp(b, abc)            %s\n",
-           mystr_cmp(b, abc) < 0 ? "b first (shorter)" : "abc first");
-    printf("    cmp_lex(b, abc)        %s\n",
-           mystr_cmp_lex(b, abc) < 0 ? "b first" : "abc first (a < b)");
+           mystr_cmp(b, abc) < 0 ? "b first" : "abc first (a < b)");
+    printf("    cmp_len(b, abc)        %s\n",
+           mystr_cmp_len(b, abc) < 0 ? "b first (shorter)" : "abc first");
     printf("    eq_nocase(quit, QUIT)  %d\n", mystr_eq_nocase(cmd, shout));
     CHECK(mystr_eq_cstr(cmd, "quit"));
-    CHECK(mystr_cmp(b, abc) < 0);
-    CHECK(mystr_cmp_lex(b, abc) > 0);
+    CHECK(mystr_cmp(b, abc) > 0);
+    CHECK(mystr_cmp_len(b, abc) < 0);
     CHECK(mystr_eq_nocase(cmd, shout));
     CHECK(mystr_cmp_nocase(shout, abc) > 0);
 
@@ -140,10 +141,10 @@ static void pieces(MyArena* arena) {
     MyStrView* fields = mystr_split(arena, csv, ",", &n);
     printf("    split(\",\") gives %u fields\n", n);
     for (uint32_t i = 0; i < n; ++i) {
-        show("  field, trimmed", mystr_slice_trim((const MySlice*)&fields[i]));
+        show("  field, trimmed", mystr_slice_trim(&fields[i]));
     }
     CHECK(n == 4);
-    CHECK(view_is(mystr_slice_trim((const MySlice*)&fields[1]), "30"));
+    CHECK(view_is(mystr_slice_trim(&fields[1]), "30"));
     CHECK(fields[2].len == 0);
 
     /* split_next walks the same fields with no allocation at all. */
@@ -210,9 +211,9 @@ static void numbers(MyArena* arena) {
     double price = 0;
     int64_t delta = 0;
     CHECK(n == 3);
-    CHECK(mystr_slice_to_u64((const MySlice*)&f[0], &count) && count == 7);
-    CHECK(mystr_slice_to_double((const MySlice*)&f[1], &price) && price == 2.5);
-    CHECK(mystr_slice_to_i64((const MySlice*)&f[2], &delta) && delta == -1);
+    CHECK(mystr_slice_to_u64(&f[0], &count) && count == 7);
+    CHECK(mystr_slice_to_double(&f[1], &price) && price == 2.5);
+    CHECK(mystr_slice_to_i64(&f[2], &delta) && delta == -1);
     printf("    fields of \"%s\":     %llu, %g, %lld\n",
            mystr_cstr(row),
            (unsigned long long)count,

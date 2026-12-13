@@ -130,6 +130,9 @@ MYMEM_STATIC_ASSERT(offsetof(struct MyStr, head.len) == 0,
                     "a string's length must be its first field");
 MYMEM_STATIC_ASSERT(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
                     "a string's bytes must follow its 12-byte header");
+// mystr_slice_len (a macro in mystr.h) reads a view's length at this offset.
+MYMEM_STATIC_ASSERT(offsetof(MyStrView, len) == sizeof(const void*),
+                    "a view's length must follow its data pointer");
 
 // --- The small accessors -----------------------------------------------------
 //
@@ -172,7 +175,7 @@ MYSTR_HOT uint32_t mystr_eq(const MyStr* a, const MyStr* b) {
            mystr_bytes_equal(a->bytes, b->bytes, a->head.len);
 }
 
-MYSTR_HOT int mystr_cmp(const MyStr* a, const MyStr* b) {
+MYSTR_HOT int mystr_cmp_len(const MyStr* a, const MyStr* b) {
 
     if (a->head.len != b->head.len) {
         return a->head.len < b->head.len ? -1 : 1;
@@ -181,6 +184,22 @@ MYSTR_HOT int mystr_cmp(const MyStr* a, const MyStr* b) {
         return 0;
     }
     return mystr_bytes_order(a->bytes, b->bytes, a->head.len);
+}
+
+// Byte order, as strcmp and std::string::compare: the first differing byte
+// (unsigned) decides, and a prefix sorts first. Defined here, before the sort
+// that inlines it.
+MYSTR_HOT int mystr_cmp(const MyStr* a, const MyStr* b) {
+
+    if (a == b) {
+        return 0;
+    }
+    const uint32_t n = a->head.len < b->head.len ? a->head.len : b->head.len;
+    const int r = mystr_bytes_order(a->bytes, b->bytes, n);
+    if (r != 0) {
+        return r;
+    }
+    return (a->head.len > b->head.len) - (a->head.len < b->head.len);
 }
 
 MYSTR_HOT uint64_t mystr_hash(const MyStr* s) {
@@ -202,14 +221,14 @@ MYSTR_HOT uint64_t mystr_hash(const MyStr* s) {
 #if defined(_MSC_VER) && !defined(__clang__)
 typedef struct MyStrHotFunctions {
     uint32_t (*eq)(const MyStr*, const MyStr*);
-    int (*cmp)(const MyStr*, const MyStr*);
+    int (*cmp_len)(const MyStr*, const MyStr*);
     uint64_t (*hash)(const MyStr*);
     uint32_t (*builder_add)(MyStrBuilder*, const void*, size_t);
     uint32_t (*builder_add_cstr)(MyStrBuilder*, const char*);
     uint32_t (*builder_add_str)(MyStrBuilder*, const MyStr*);
     uint32_t (*builder_add_char)(MyStrBuilder*, char);
     uint32_t (*eq_cstr)(const MyStr*, const char*);
-    int (*cmp_lex)(const MyStr*, const MyStr*);
+    int (*cmp)(const MyStr*, const MyStr*);
     uint32_t (*starts_with)(const MyStr*, const char*);
     uint32_t (*ends_with)(const MyStr*, const char*);
     MyStrBuilder* (*builder_init)(MyStrBuilderStorage*, MyArena*);
@@ -1637,9 +1656,9 @@ uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
     return mystr_builder_add(b, d, (size_t)(end - d));
 }
 
-uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s) {
+uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MyStrView* s) {
 
-    return mystr_builder_add(b, mymem_slice_data(s), mymem_slice_len(s));
+    return mystr_builder_add(b, s->data, s->len);
 }
 
 uint32_t mystr_builder_reserve(MyStrBuilder* b, size_t n) {
@@ -1781,14 +1800,14 @@ MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
 #if defined(_MSC_VER) && !defined(__clang__)
 // See MyStrHotFunctions: external, so the linker cannot prove it unused.
 const MyStrHotFunctions mystr_hot_functions = {mystr_eq,
-                                               mystr_cmp,
+                                               mystr_cmp_len,
                                                mystr_hash,
                                                mystr_builder_add,
                                                mystr_builder_add_cstr,
                                                mystr_builder_add_str,
                                                mystr_builder_add_char,
                                                mystr_eq_cstr,
-                                               mystr_cmp_lex,
+                                               mystr_cmp,
                                                mystr_starts_with,
                                                mystr_ends_with,
                                                mystr_builder_init,
@@ -1822,19 +1841,6 @@ const MyStrHotFunctions mystr_hot_functions = {mystr_eq,
 static inline uchar fold_ascii(uchar c) {
 
     return (uchar)(c - 'A') < 26u ? (uchar)(c + ('a' - 'A')) : c;
-}
-
-MYSTR_HOT int mystr_cmp_lex(const MyStr* a, const MyStr* b) {
-
-    if (a == b) {
-        return 0;
-    }
-    const uint32_t n = a->head.len < b->head.len ? a->head.len : b->head.len;
-    const int r = mystr_bytes_order(a->bytes, b->bytes, n);
-    if (r != 0) {
-        return r;
-    }
-    return (a->head.len > b->head.len) - (a->head.len < b->head.len);
 }
 
 uint32_t mystr_eq_nocase(const MyStr* a, const MyStr* b) {
@@ -2519,12 +2525,12 @@ MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
     return mystr_new_exact(arena, s->bytes + start, len < room ? len : room);
 }
 
-MyStr* mystr_from_slice(MyArena* arena, const MySlice* slice) {
+MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice) {
 
     return mystr_new_exact(arena, (const char*)slice->data, slice->len);
 }
 
-MyStr* mystr_intern_slice(MyArena* arena, const MySlice* slice) {
+MyStr* mystr_intern_slice(MyArena* arena, const MyStrView* slice) {
 
     return mystr_intern_exact(arena, (const char*)slice->data, slice->len);
 }
@@ -2575,7 +2581,7 @@ MyStrView mystr_trim_right(const MyStr* s) {
     return trim_view(s->bytes, s->head.len, 0, 1);
 }
 
-MyStrView mystr_slice_trim(const MySlice* slice) {
+MyStrView mystr_slice_trim(const MyStrView* slice) {
 
     return trim_view((const char*)slice->data, slice->len, 1, 1);
 }
@@ -3274,17 +3280,17 @@ uint32_t mystr_to_double(const MyStr* s, double* out) {
     return to_double_terminated(s->bytes, s->head.len, s->bytes, out);
 }
 
-uint32_t mystr_slice_to_i64(const MySlice* s, int64_t* out) {
+uint32_t mystr_slice_to_i64(const MyStrView* s, int64_t* out) {
 
     return to_i64((const char*)s->data, s->len, out);
 }
 
-uint32_t mystr_slice_to_u64(const MySlice* s, uint64_t* out) {
+uint32_t mystr_slice_to_u64(const MyStrView* s, uint64_t* out) {
 
     return to_u64((const char*)s->data, s->len, out);
 }
 
-uint32_t mystr_slice_to_double(const MySlice* s, double* out) {
+uint32_t mystr_slice_to_double(const MyStrView* s, double* out) {
 
     return to_double((const char*)s->data, s->len, out);
 }

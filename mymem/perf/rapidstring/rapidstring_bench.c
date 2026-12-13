@@ -638,7 +638,7 @@ static uint64_t cmp_lex_my(long n) {
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
         sum += 1 +
-               (uint64_t)(mystr_cmp_lex(my_pieces[i - 1], my_pieces[i]) < 0);
+               (uint64_t)(mystr_cmp(my_pieces[i - 1], my_pieces[i]) < 0);
     }
     return sum;
 }
@@ -919,7 +919,7 @@ static int run_checks(void) {
             if (i > 0) {
                 bad += (mystr_eq(my_pieces[i - 1], my_pieces[i]) != 0) !=
                        rs_equal(&rs_pieces[i - 1], &rs_pieces[i]);
-                bad += (mystr_cmp_lex(my_pieces[i - 1], my_pieces[i]) < 0) !=
+                bad += (mystr_cmp(my_pieces[i - 1], my_pieces[i]) < 0) !=
                        (rs_compare(&rs_pieces[i - 1], &rs_pieces[i]) < 0);
             }
             const char* d = rs_data_c(&rs_pieces[i]);

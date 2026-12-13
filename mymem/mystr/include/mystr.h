@@ -79,11 +79,31 @@ typedef struct MyStrHead {
 
 #define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
 
+// mystr_len and mystr_cstr do NOT accept NULL, unlike the searches below
+// (which read NULL as the empty string). mystr_new and every other call that
+// makes a string returns NULL when the arena is full: check it before you
+// read the length or the bytes. In a build without NDEBUG (debug, tests) the
+// two macros assert on a NULL string, so the mistake stops at the line that
+// made it. With NDEBUG they are one load and no test: a check there would sit
+// on the path of every length read, and the caller's own NULL check, which is
+// needed anyway, already covers it.
+#ifdef NDEBUG
+#define MYSTR_CHECKED(s) (s)
+#else
+#include <assert.h>
+static inline const void* mystr_checked_(const void* s) {
+
+    assert(s != NULL && "mystr_len/mystr_cstr: NULL MyStr (a failed make?)");
+    return s;
+}
+#define MYSTR_CHECKED(s) mystr_checked_(s)
+#endif
+
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
 // passed to any function that takes a C string. The terminator is not part
 // of the length and may not be written through this pointer.
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
-#define mystr_cstr(s) ((const char*)(const void*)(s) + MYSTR_HEADER_BYTES)
+#define mystr_cstr(s) ((const char*)MYSTR_CHECKED(s) + MYSTR_HEADER_BYTES)
 
 // Walking the strings of an arena, with no array of pointers to them. Every
 // string is pushed as its header, bytes and NUL rounded up to 4 bytes, so
@@ -100,7 +120,7 @@ const MyStr* mystr_next(const MyArena* arena, const MyStr* s);
 
 // The number of bytes before the NUL. A macro for the same reason.
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
-#define mystr_len(s) (MYSTR_HEAD(s)->len)
+#define mystr_len(s) (MYSTR_HEAD(MYSTR_CHECKED(s))->len)
 
 // A view of a string's bytes: the slice's pointer and length, returned by
 // value as std::string_view is. A slice owns nothing; it points into an
@@ -130,14 +150,19 @@ MyStrView mystr_slice(const MyStr* s);
 // is the empty string, as it is for the searches below.
 uint32_t mystr_eq(const MyStr* a, const MyStr* b);
 
-// Compares by length first, then bytes: negative, 0 or positive as `a` sorts
-// before, equal to, or after `b`. Only the sign is meaningful (the magnitude
-// is whatever memcmp returned). See mystr_cmp_qsort for the form qsort takes.
-//
-// Length-first is not just an optimisation: a string set sorted this way
-// groups by length, and for interned strings the pointer test answers equal
-// strings without reading a byte.
+// Alphabetical order, as strcmp and std::string::compare give it: the first
+// differing byte (as unsigned) decides, and a prefix sorts before the longer
+// string ("abc" < "abd" < "b"). Negative, 0 or positive as `a` sorts before,
+// equal to, or after `b`; only the sign is meaningful. Bytes, not locale:
+// "Z" sorts before "a". See mystr_cmp_nocase to ignore ASCII case, and
+// mystr_cmp_qsort for the form qsort takes.
 int mystr_cmp(const MyStr* a, const MyStr* b);
+
+// NOT alphabetical: compares by length first, then bytes, so "b" sorts before
+// "abc". Use it only when grouping by length is what you want; it is cheaper
+// than mystr_cmp because most pairs differ in length. Never use it to order
+// text for people. Same sign convention as mystr_cmp.
+int mystr_cmp_len(const MyStr* a, const MyStr* b);
 
 // mystr_cmp as qsort wants it: compares two `const MyStr*` taken from an
 // array of pointers, so a MyStr* array sorts directly:
@@ -145,10 +170,12 @@ int mystr_cmp(const MyStr* a, const MyStr* b);
 int mystr_cmp_qsort(const void* a, const void* b);
 
 // A string order for mystr_sort_by: negative, 0 or positive as `a` sorts
-// before, equal to, or after `b`. mystr_cmp is one.
+// before, equal to, or after `b`. mystr_cmp, mystr_cmp_len and
+// mystr_cmp_nocase are three.
 typedef int (*MyStrCmp)(const MyStr* a, const MyStr* b);
 
-// Sorts `n` strings in place into mystr_cmp order (length first, then bytes).
+// Sorts `n` strings in place into mystr_cmp order (alphabetical, as
+// std::sort on std::strings sorts).
 // The same order as qsort with mystr_cmp_qsort, but faster: the compare is
 // inlined into an introsort instead of called through a pointer each time.
 // O(n log n) worst case, not stable, no allocation. Does nothing for a NULL
@@ -179,21 +206,16 @@ const MyStr* mystr_at(const MyArena* arena, uint32_t offset);
 
 // --- Comparing, more ways ----------------------------------------------------
 //
-// mystr_cmp sorts by length first, which is fast and groups a set by length
-// but is not alphabetical. These give the other orders people expect. All
-// fit MyStrCmp, so mystr_sort_by takes them.
+// mystr_cmp is alphabetical by bytes. These are the other forms: equality
+// with a C string, and ASCII case folded. The comparisons fit MyStrCmp, so
+// mystr_sort_by takes them.
 
 // 1 if `s` holds exactly the bytes of the C string `t`, else 0; NULL `s` is
 // the empty string, as everywhere in this header.
 //   if (mystr_eq_cstr(cmd, "quit")) ...
 uint32_t mystr_eq_cstr(const MyStr* s, const char* t);
 
-// Byte order, as strcmp and std::string::compare order: the first differing
-// byte (as unsigned) decides, and a prefix sorts before the longer string.
-// Negative, 0 or positive; only the sign is meaningful.
-int mystr_cmp_lex(const MyStr* a, const MyStr* b);
-
-// mystr_eq and mystr_cmp_lex with ASCII letters folded to lower case, so
+// mystr_eq and mystr_cmp with ASCII letters folded to lower case, so
 // "Hello" equals "hELLO". Bytes outside A-Z are compared as they are: no
 // locale, no Unicode case folding.
 uint32_t mystr_eq_nocase(const MyStr* a, const MyStr* b);
@@ -249,16 +271,16 @@ uint32_t mystr_count(const MyStr* s, const char* needle);
 
 // --- Pieces: substrings, trimming and splitting ------------------------------
 //
-// The MySlice results are views of the string's bytes: they copy nothing,
-// cost sizeof(MySlice) of `arena` each, and are valid while the string is
-// (see "Slices" in mymem.h). Turn one into a string with mystr_from_slice
-// when it must be kept, saved or interned.
+// The MyStrView results are views of the string's bytes, returned by value:
+// they copy nothing, take nothing from any arena, cannot fail, and are valid
+// while the string is. Turn one into a string with mystr_from_slice when it
+// must be kept, saved or interned. The functions that read a view take a
+// `const MyStrView*`, so a field is passed as &fields[i], with no cast.
 
 // A view of up to `len` bytes of `s` from `start`. `len` is cut to the end
 // of the string, so MYSTR_NPOS means "to the end", as std::string::substr's
-// npos does. NULL (see mymem_last_error) if `start` is past the end, or the
-// view does not fit in `arena`.
-//   MySlice* ext = mystr_sub(arena, name, dot + 1, MYSTR_NPOS);
+// npos does. The empty view at the end if `start` is past the end.
+//   MyStrView ext = mystr_sub(name, dot + 1, MYSTR_NPOS);
 MyStrView mystr_sub(const MyStr* s, uint32_t start, uint32_t len);
 
 // The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
@@ -266,26 +288,24 @@ MyStr* mystr_substr(MyArena* arena, const MyStr* s, uint32_t start,
                     uint32_t len);
 
 // A copy of a slice's bytes as a string, and as the interned string.
-MyStr* mystr_from_slice(MyArena* arena, const MySlice* slice);
-MyStr* mystr_intern_slice(MyArena* arena, const MySlice* slice);
+MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice);
+MyStr* mystr_intern_slice(MyArena* arena, const MyStrView* slice);
 
 // A view of `s` without its leading and trailing ASCII white space (space,
-// \t, \n, \v, \f, \r): both ends, the front only, or the back only. NULL (see
-// mymem_last_error) if the view does not fit in `arena`.
+// \t, \n, \v, \f, \r): both ends, the front only, or the back only.
 MyStrView mystr_trim(const MyStr* s);
 MyStrView mystr_trim_left(const MyStr* s);
 MyStrView mystr_trim_right(const MyStr* s);
 
 // mystr_trim of a slice, such as a field from mystr_split.
-MyStrView mystr_slice_trim(const MySlice* slice);
+MyStrView mystr_slice_trim(const MyStrView* slice);
 
 // Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
 // is "a", "" and "b". A string with no `sep` is one piece, itself, and the
 // empty string is one empty piece. Returns an array of `*count` views by
 // value, 16 bytes each in `arena` (one push, and one pass over `s` when the
 // arena has the room), or NULL (see mymem_last_error) if `sep` is empty or
-// they do not fit. Pass a field to the slice functions as
-// (const MySlice*)&fields[i].
+// they do not fit. Pass a field to the slice functions as &fields[i].
 //   uint32_t n = 0;
 //   MyStrView* fields = mystr_split(arena, line, ",", &n);
 MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
@@ -352,9 +372,9 @@ uint32_t mystr_to_double(const MyStr* s, double* out);
 
 // The same, reading a slice: a field from mystr_split or mystr_trim, with no
 // copy to a string first.
-uint32_t mystr_slice_to_i64(const MySlice* s, int64_t* out);
-uint32_t mystr_slice_to_u64(const MySlice* s, uint64_t* out);
-uint32_t mystr_slice_to_double(const MySlice* s, double* out);
+uint32_t mystr_slice_to_i64(const MyStrView* s, int64_t* out);
+uint32_t mystr_slice_to_u64(const MyStrView* s, uint64_t* out);
+uint32_t mystr_slice_to_double(const MyStrView* s, double* out);
 
 // --- Interning ---------------------------------------------------------------
 //
@@ -419,7 +439,7 @@ uint32_t mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
 uint32_t mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
 uint32_t mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
 uint32_t mystr_builder_add_char(MyStrBuilder* b, char c);
-uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MySlice* s);
+uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MyStrView* s);
 
 // A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
 uint32_t mystr_builder_add_int(MyStrBuilder* b, long long v);
