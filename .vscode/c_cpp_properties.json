@@ -9,7 +9,7 @@
                 "${workspaceFolder}/mymem/mystr/bindings/cpp"
             ],
             "defines": [],
-            "cppStandard": "c++17",
+            "cppStandard": "c++23",
             "cStandard": "c11",
             "intelliSenseMode": "windows-msvc-x64",
             "compileCommands": "",
