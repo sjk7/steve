@@ -315,6 +315,10 @@ class Str {
         }
         return mystr_from_u64(arena, v);
     }
+    // A non-literal fmt is allowed, as in the C API (mystr_fmt carries the
+    // same printf check): clang's -Wformat-security does not know that,
+    // so the one call this header forwards is silenced here, not at the
+    // callers.
     template <typename... Args>
     static Str format(MyArena* arena, const char* fmt, Args... args) {
 
@@ -354,8 +358,10 @@ class Str {
     const MyStr* s;
 };
 
-// 12 header bytes and 4 of NUL, so c_str() reads a terminator too.
-const unsigned char Str::empty_string_storage_[16] = {};
+// 12 header bytes and 4 of NUL, so c_str() reads a terminator too. The
+// alignment is repeated here because the definition must match the
+// declaration (clang-cl rejects it otherwise).
+alignas(uint32_t) const unsigned char Str::empty_string_storage_[16] = {};
 
 inline Str View::make_copy(MyArena* arena) const {
 
