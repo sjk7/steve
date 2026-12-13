@@ -13,7 +13,7 @@ the pair placed by the worse of the two, so the table is still worst first.
 Losses (under 1x) are in bold; a **†** after a loss means some of the
 five runs won, so that loss is within noise. The page opens with its
 losses, largest loss first, then the full tables. The comparison with
-rapidstring is on its own page, `mystr_vs_rapidstring_mac_macros.md`.
+rapidstring is on its own page, `rapid_mac.md`.
 
 ## Losses, largest first
 

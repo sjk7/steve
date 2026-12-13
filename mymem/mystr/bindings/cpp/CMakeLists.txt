@@ -8,10 +8,16 @@ set_target_properties(mystr_cpp_example PROPERTIES
     CXX_STANDARD 11
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF)
-if(MSVC)
-    target_compile_options(mystr_cpp_example PRIVATE /W4 /EHsc)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(mystr_cpp_example PRIVATE
+        /W4 /EHsc -Wconversion -Wsign-conversion)
+elseif(MSVC)
+    # The conversion warnings clang-cl gets from -Wconversion (-WX errors).
+    target_compile_options(mystr_cpp_example PRIVATE
+        /W4 /EHsc /w44244 /w44267 /w44245)
 else()
-    target_compile_options(mystr_cpp_example PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(mystr_cpp_example PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
 # mystr::Str's members and rules, each against the C function and against
@@ -24,10 +30,16 @@ set_target_properties(mystr_cpp_test PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF)
-if(MSVC)
-    target_compile_options(mystr_cpp_test PRIVATE /W4 /EHsc)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(mystr_cpp_test PRIVATE
+        /W4 /EHsc -Wconversion -Wsign-conversion)
+elseif(MSVC)
+    # The conversion warnings clang-cl gets from -Wconversion (-WX errors).
+    target_compile_options(mystr_cpp_test PRIVATE
+        /W4 /EHsc /w44244 /w44267 /w44245)
 else()
-    target_compile_options(mystr_cpp_test PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(mystr_cpp_test PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
 if(MYMEM_BUILD_TESTS)
@@ -76,15 +88,23 @@ if(MYMEM_BENCH_UNOPTIMISED)
     target_compile_definitions(mystr_bench_test PRIVATE MYSTR_BENCH_ALLOW_UNOPTIMISED)
 endif()
 if(MSVC)
+    # Conversion warnings as clang-cl's -Wconversion gives them (C4244,
+    # C4267, C4245); -WX makes every warning an error.
+    set(MYSTR_BENCH_CONVERSION_FLAGS /w44244 /w44267 /w44245)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        set(MYSTR_BENCH_CONVERSION_FLAGS -Wconversion -Wsign-conversion)
+    endif()
     if(MYMEM_BENCH_UNOPTIMISED)
         # No /Od: the Debug configuration's own flags (notably /RTC1, which
         # conflicts with any /O switch) already give an unoptimised build. No
         # debug-info switch either: the toolchain sets /Z7 on purpose (see
         # msvc-wine-x64.cmake), and /Zi here would override it and start the
         # mspdbsrv helper that hangs under Wine.
-        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /Zc:__cplusplus)
+        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc
+            /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
     else()
-        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /O2 /DNDEBUG /Zc:__cplusplus)
+        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /O2
+            /DNDEBUG /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
     endif()
     if(MYMEM_LTO_ACTIVE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         target_compile_options(mystr_bench_test PRIVATE -flto) # clang-cl
@@ -94,9 +114,11 @@ if(MSVC)
     endif()
 else()
     if(MYMEM_BENCH_UNOPTIMISED)
-        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra -Wpedantic -O0 -g)
+        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra
+            -Wpedantic -Wconversion -Wsign-conversion -O0 -g)
     else()
-        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra -Wpedantic -O2 -DNDEBUG)
+        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra
+            -Wpedantic -Wconversion -Wsign-conversion -O2 -DNDEBUG)
     endif()
     if(MYMEM_LTO_ACTIVE)
         target_compile_options(mystr_bench_test PRIVATE -flto)

@@ -134,7 +134,10 @@ if(MYMEM_STRICT_WARNINGS)
         set(MYMEM_WARNING_FLAGS -Wall -Wextra -Wshadow -Wcast-align
                                 -Wconversion -Wsign-conversion)
     elseif(MSVC)
-        set(MYMEM_WARNING_FLAGS /W4)
+        # /W4 leaves the int-to-size_t class (C4267, a /W3 warning) off;
+        # these three are the conversion warnings, named so the MSVC build
+        # sees what clang-cl's -Wconversion sees. /WX makes them errors.
+        set(MYMEM_WARNING_FLAGS /W4 /w44244 /w44267 /w44245)
     else()
         set(MYMEM_WARNING_FLAGS "")
     endif()
