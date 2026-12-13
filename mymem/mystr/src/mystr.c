@@ -2623,35 +2623,36 @@ static MYMEM_COLD uint32_t empty_separator(void) {
     return mymem_fail("cannot split at an empty separator");
 }
 
-uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
-                          uint32_t* start, uint32_t* len) {
+uint32_t mystr_split_next(const MyStr* s, const char* sep, MySplit* it,
+                          MyPos* start, uint32_t* len) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
         return empty_separator();
     }
     if (s == NULL) { // the empty string: one empty piece
-        *start = 0;
+        start->v = 0;
         *len = 0;
-        const uint32_t first = *pos == 0 ? 1u : 0u;
-        *pos = 1;
+        const uint32_t first = it->pos == 0 ? 1u : 0u;
+        it->pos = 1;
         return first;
     }
-    // *pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN
+    // it->pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN
     // keeps that from wrapping).
-    if (*pos > s->head.len) {
+    if (it->pos > s->head.len) {
         return 0;
     }
     const uint32_t at = n == 1
-                            ? find_byte(s->bytes, s->head.len, *pos, sep[0])
-                            : find_bytes(s->bytes, s->head.len, *pos, sep, n);
-    *start = *pos;
+                            ? find_byte(s->bytes, s->head.len, it->pos, sep[0])
+                            : find_bytes(
+                                  s->bytes, s->head.len, it->pos, sep, n);
+    start->v = it->pos;
     if (at == MYSTR_NPOS) {
-        *len = s->head.len - *pos;
-        *pos = s->head.len + 1;
+        *len = s->head.len - it->pos;
+        it->pos = s->head.len + 1;
     } else {
-        *len = at - *pos;
-        *pos = at + (uint32_t)n;
+        *len = at - it->pos;
+        it->pos = at + (uint32_t)n;
     }
     return 1;
 }

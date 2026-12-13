@@ -330,6 +330,10 @@ int mymem_slice_cmp(const MySlice* a, const MySlice* b);
 // you forget to set reads CD CD CD CD instead of a harmless-looking 0.
 // `align` must be a power of two; any other value fails with a message
 // (NULL from the push, mymem_last_error says why), in every build.
+// The three sizes after `arena` are all size_t, so in this raw call they can
+// be written in the wrong order without a diagnostic. Prefer the typed macros
+// MYMEM_PUSH_ARRAY, MYMEM_PUSH_ARRAY_ZERO and MYMEM_PUSH_COPY below, which
+// take a type and a count and fill in size and alignment themselves.
 void* mymem_arena_push(MyArena* arena, size_t size, size_t count, size_t align);
 
 // As mymem_arena_push, but the memory is zeroed, in every build.
