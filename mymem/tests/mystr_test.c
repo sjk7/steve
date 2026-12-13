@@ -1810,7 +1810,9 @@ static void string_functions(void) {
             assert(x != NULL);
             for (uint32_t n = 0; n <= len + 1; ++n) {
                 char suffix[16];
-                memcpy(suffix, texts[t] + (len - n), n);
+                /* A suffix longer than the string has no text to start
+                 * from: "z" then the whole string. */
+                memcpy(suffix, n > len ? "z" : texts[t] + (len - n), n);
                 suffix[n] = '\0';
                 assert(mystr_ends_with(x, suffix) == (uint32_t)(n <= len));
             }
