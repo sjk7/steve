@@ -3314,8 +3314,7 @@ static MyStr* finish_shorter(MyArena* arena, MyStr* s, uint32_t n) {
     return s;
 }
 
-// strlen for the short strings the API takes (a separator, a replacement, a
-// glob pattern): one compare a byte, no call, and strlen only past eight.
+// strlen for the short strings the API takes (a separator, a replacement): one compare a byte, no call, and strlen only past eight.
 static inline size_t small_len(const char* p) {
 
     for (size_t n = 0; n < 8; ++n) {
@@ -5042,104 +5041,6 @@ MYSTR_HOT int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
     }
 #endif
     return natural_from(ap, an, bp, bn, k, k);
-}
-
-// --- Glob --------------------------------------------------------------------
-
-// 1 if the `n` bytes of pattern at `q` match the bytes at `p`, '?' matching
-// any byte.
-static inline uint32_t segment_matches(const uchar* p, const uchar* q,
-                                       uint32_t n) {
-
-    for (uint32_t k = 0; k < n; ++k) {
-        if (q[k] != '?' && q[k] != p[k]) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-// The pattern is cut at each '*' into segments. The first must match at
-// the start and the last at the end; each one between is taken at its
-// leftmost place after the one before, which is always right for '*'
-// alone (a later place leaves less room for the rest, never more). A
-// segment with no '?' is found with the string search.
-uint32_t mystr_glob(const MyStr* s, const char* pattern) {
-
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
-    const uint32_t len = s != NULL ? s->head.len : 0;
-    const uchar* q = (const uchar*)pattern;
-    const size_t qn = small_len(pattern);
-    // The pattern is short: plain loops find its '*'s, where memchr is a
-    // call each time (an out-of-line CRT call on MSVC, which made an 8-byte
-    // match lose to an inline matcher, 0.81x).
-    const uchar* star = q;
-    while (star != q + qn && *star != '*') {
-        ++star;
-    }
-    if (star == q + qn) {
-        return qn == len && segment_matches(p, q, len);
-    }
-    // The first segment, at the start.
-    uint32_t head = (uint32_t)(star - q);
-    if (head > len || !segment_matches(p, q, head)) {
-        return 0;
-    }
-    // The last segment, at the end.
-    const uchar* last_star = q + qn - 1;
-    while (*last_star != '*') {
-        --last_star;
-    }
-    const uint32_t tail = (uint32_t)(q + qn - 1 - last_star);
-    if (head + tail > len ||
-        !segment_matches(p + len - tail, last_star + 1, tail)) {
-        return 0;
-    }
-    // Every segment between, leftmost first, within [head, len - tail).
-    uint32_t at = head;
-    const uint32_t end = len - tail;
-    const uchar* seg = star + 1;
-    while (seg < last_star) {
-        // The segment up to the next '*' (last_star at the latest), noting
-        // any '?' on the way.
-        const uchar* next = seg;
-        int any = 0;
-        while (*next != '*') {
-            any |= *next == '?';
-            ++next;
-        }
-        const uint32_t sn = (uint32_t)(next - seg);
-        if (sn != 0) {
-            if (sn > end - at) {
-                return 0;
-            }
-#if defined(_MSC_VER) && defined(__clang__)
-            // A short stretch to search: the plain loop below beats the call
-            // into the string search, whose setup is longer than the scan.
-            if (!any && end - at > 16) {
-#else
-            if (!any) {
-#endif
-                const uint32_t f = find_in(
-                    (const char*)p, end, at, (const char*)seg, sn);
-                if (f == MYSTR_NPOS) {
-                    return 0;
-                }
-                at = f + sn;
-            } else {
-                uint32_t k = at;
-                while (k + sn <= end && !segment_matches(p + k, seg, sn)) {
-                    ++k;
-                }
-                if (k + sn > end) {
-                    return 0;
-                }
-                at = k + sn;
-            }
-        }
-        seg = next + 1;
-    }
-    return 1;
 }
 
 // --- Base64 ------------------------------------------------------------------

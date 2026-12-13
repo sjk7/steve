@@ -516,7 +516,7 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags);
 
-// --- UTF-8, hex, JSON escapes, padding, natural order, glob ----------------
+// --- UTF-8, hex, JSON escapes, padding, natural order ---------------------
 
 // 1 if `s` is well-formed UTF-8 (no overlong forms, surrogates, or code
 // points past U+10FFFF), else 0. ASCII runs are checked 32 bytes a step.
@@ -563,10 +563,6 @@ MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times);
 // "file9" sorts before "file10". Equal numbers with more leading zeros sort
 // after ("a1" < "a01"), only when nothing else differs. -1, 0 or 1.
 int mystr_cmp_natural(const MyStr* a, const MyStr* b);
-
-// 1 if all of `s` matches `pattern`, where '*' matches any run of bytes
-// (none too) and '?' any one byte; every other byte matches itself.
-uint32_t mystr_glob(const MyStr* s, const char* pattern);
 
 // --- Base64, URL encoding, edit distance, wrapping, reversing --------------
 
