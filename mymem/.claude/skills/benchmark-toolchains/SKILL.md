@@ -42,9 +42,12 @@ description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstrin
 
 1. Five whole runs into a folder: `run1.txt` .. `run5.txt`.
 2. `scripts/median_runs.py <folder> > runs.tsv`
-3. For each size: `scripts/worst_first_table.py runs.tsv std 5 64` (and `8`).
-   The table goes into the page: 64-byte table first, then 8-byte, each
-   worst first; losses bold, and a dagger on a loss some run won.
+3. `scripts/worst_first_table.py --losses runs.tsv std 5 64 8` gives the
+   page's opening losses table (largest loss first, a size column when more
+   than one size is named). Then for each size
+   `scripts/worst_first_table.py runs.tsv std 5 64` (and `8`): 64-byte table
+   first, then 8-byte, each worst first; losses bold, and a dagger on a loss
+   some run won.
 4. Update the page header (date, power state, compiler, library and harness
    commits) and its notes on every row that is not a clear win.
 5. Open each page as a markdown preview tab (`code -r <file>`; the workspace
