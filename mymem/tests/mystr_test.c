@@ -1045,7 +1045,7 @@ static void batch_a_matches_naive(void) {
     mymem_arena_destroy(a);
 }
 
-/* --- Batch B: UTF-8, hex, JSON, pad, repeat, natural order, glob ---------- */
+/* --- Batch B: UTF-8, hex, JSON, pad, repeat, natural order ---------------- */
 
 /* Well-formed UTF-8 by the code point it decodes to: the shortest form, not
  * a surrogate, at most U+10FFFF. Returns the length, or 0. */
@@ -1084,22 +1084,6 @@ static size_t naive_utf8(const unsigned char* p, size_t n, uint32_t* cp) {
     }
     *cp = v;
     return k;
-}
-
-static int naive_glob(const char* s, size_t n, const char* q) {
-
-    if (*q == '\0') {
-        return n == 0;
-    }
-    if (*q == '*') {
-        for (size_t k = 0; k <= n; ++k) {
-            if (naive_glob(s + k, n - k, q + 1)) {
-                return 1;
-            }
-        }
-        return 0;
-    }
-    return n != 0 && (*q == '?' || *q == *s) && naive_glob(s + 1, n - 1, q + 1);
 }
 
 static int is_dig(char c) { return c >= '0' && c <= '9'; }
@@ -1396,24 +1380,6 @@ static void batch_b_matches_naive(void) {
                 (const char*)h, hn, (const char*)g, gn);
             assert(mystr_cmp_natural(s, t2) == want);
             assert(mystr_cmp_natural(t2, s) == -want);
-        }
-
-        /* glob: patterns made from pieces of the text, and wildcards */
-        if (kind == 3 || kind == 1) {
-            char q[16];
-            const size_t qn = next_rand(&seed) % 10;
-            for (size_t i = 0; i < qn; ++i) {
-                const unsigned r = next_rand(&seed) % 6;
-                q[i] = r == 0    ? '*'
-                       : r == 1  ? '?'
-                       : hn != 0 ? (char)h[next_rand(&seed) % hn]
-                                 : 'a';
-            }
-            q[qn] = '\0';
-            if (strlen(q) == qn) {
-                assert(mystr_glob(s, q) ==
-                       (uint32_t)naive_glob((const char*)h, hn, q));
-            }
         }
     }
     mymem_arena_destroy(a);

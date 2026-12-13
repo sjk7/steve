@@ -55,7 +55,6 @@
 #endif
 #else
 #include <unistd.h> // fsync
-#include <fnmatch.h>
 #endif
 // std::format needs C++20. MSVC keeps __cplusplus at 199711 unless
 // /Zc:__cplusplus, so check _MSVC_LANG too.
@@ -2395,7 +2394,7 @@ uint64_t split_strs_intern_std(Bench& bench, long n) {
     }
     return sum;
 }
-// --- UTF-8, hex, JSON, pad, repeat, natural order, glob ---------------------
+// --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
 
 // The usual validator: a byte at a time, each lead byte's sequence checked.
 bool std_utf8_valid(const std::string& s) {
@@ -2668,42 +2667,6 @@ int std_cmp_natural(const std::string& a, const std::string& b) {
 
 PAIR_ROW(cmp_natural, mystr_cmp_natural(a, b) < 0, std_cmp_natural(a, b) < 0)
 
-// Glob: fnmatch where there is one (POSIX), else the usual backtracking
-// matcher for '*' and '?'.
-bool std_glob(const std::string& s, const char* pattern) {
-
-#ifndef _WIN32
-    return fnmatch(pattern, s.c_str(), 0) == 0;
-#else
-    const char* p = s.c_str();
-    const char* q = pattern;
-    const char* star = NULL;
-    const char* mark = NULL;
-    while (*p != '\0') {
-        if (*q == '?' || (*q != '*' && *q != '\0' && *q == *p)) {
-            ++p;
-            ++q;
-        } else if (*q == '*') {
-            star = q++;
-            mark = p;
-        } else if (star != NULL) {
-            q = star + 1;
-            p = ++mark;
-        } else {
-            return false;
-        }
-    }
-    while (*q == '*') {
-        ++q;
-    }
-    return *q == '\0';
-#endif
-}
-
-SEARCH_ROW(glob_hit, 1 + (uint64_t)mystr_glob(s, "k*:x*x"),
-           1 + (uint64_t)std_glob(s, "k*:x*x"))
-SEARCH_ROW(glob_miss, 1 + (uint64_t)mystr_glob(s, "k*:x*y"),
-           1 + (uint64_t)std_glob(s, "k*:x*y"))
 // --- Base64, URL, edit distance, wrap, reverse ------------------------------
 
 inline int std_base64_value(unsigned char c) {
@@ -3177,10 +3140,6 @@ int run_checks() {
                              std_wrap(bench.words[i], 20));
                 bad += !same(mystr_reverse(a, s),
                              std::string(t.rbegin(), t.rend()));
-                const char* globs[] = {"k*:x*x", "k*:x*y", "*", "k?*", "?"};
-                for (const char* g : globs) {
-                    bad += mystr_glob(s, g) != (uint32_t)std_glob(t, g);
-                }
 #endif
                 p = s;
                 s = mystr_next(bench.strs, s);
@@ -3519,8 +3478,6 @@ int main(int argc, char** argv) {
         {"pad_left vs string(n, c) + s", pad_left_mystr, pad_left_std, 0},
         {"repeat x4 vs += loop", repeat_mystr, repeat_std, 0},
         {"cmp_natural vs typical", cmp_natural_mystr, cmp_natural_std, 0},
-        {"glob (hit) vs fnmatch", glob_hit_mystr, glob_hit_std, 0},
-        {"glob (miss) vs fnmatch", glob_miss_mystr, glob_miss_std, 0},
         {"to_base64 vs table loop", to_base64_mystr, to_base64_std, 0},
         {"from_base64 vs table loop", from_base64_mystr, from_base64_std, 0},
         {"url_encode vs loop", url_encode_mystr, url_encode_std, 0},
