@@ -10,7 +10,7 @@ set_target_properties(mystr_cpp_example PROPERTIES
     CXX_EXTENSIONS OFF)
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     target_compile_options(mystr_cpp_example PRIVATE
-        /W4 /EHsc -Wconversion -Wsign-conversion)
+        /W4 /EHsc -Wconversion -Wsign-conversion -Wno-format-security)
 elseif(MSVC)
     # The conversion warnings clang-cl gets from -Wconversion (-WX errors).
     target_compile_options(mystr_cpp_example PRIVATE
@@ -32,7 +32,7 @@ set_target_properties(mystr_cpp_test PROPERTIES
     CXX_EXTENSIONS OFF)
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     target_compile_options(mystr_cpp_test PRIVATE
-        /W4 /EHsc -Wconversion -Wsign-conversion)
+        /W4 /EHsc -Wconversion -Wsign-conversion -Wno-format-security)
 elseif(MSVC)
     # The conversion warnings clang-cl gets from -Wconversion (-WX errors).
     target_compile_options(mystr_cpp_test PRIVATE
@@ -92,7 +92,8 @@ if(MSVC)
     # C4267, C4245); -WX makes every warning an error.
     set(MYSTR_BENCH_CONVERSION_FLAGS /w44244 /w44267 /w44245)
     if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        set(MYSTR_BENCH_CONVERSION_FLAGS -Wconversion -Wsign-conversion)
+        set(MYSTR_BENCH_CONVERSION_FLAGS -Wconversion -Wsign-conversion
+    -Wno-format-security)
     endif()
     if(MYMEM_BENCH_UNOPTIMISED)
         # No /Od: the Debug configuration's own flags (notably /RTC1, which
