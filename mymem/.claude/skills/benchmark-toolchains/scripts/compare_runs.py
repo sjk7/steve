@@ -98,14 +98,19 @@ after_ranges = {k: r for k, (_, _, _, r) in after.items()}
 out.sort()
 if args[:1] == ['--page']:
     print()
-print('| size | operation | mystr ns before | after | speedup before '
-      '| after | change | |')
-print('|---:|---|---:|---:|---:|---:|---:|---|')
+tbl = []
+tbl.append('| size | operation | mystr ns before | after | speedup before '
+           '| after | change | |')
+tbl.append('|---:|---|---:|---:|---:|---:|---:|---|')
 for _, k, m0, m1, x0, x1 in out:
     ch = x1 / x0
     note = ('FIXED' if x0 < 1 <= x1 else 'WORSE' if ch < 0.9 else '')
     # A "loss" needs the after runs to be under 1x too, not just the median.
     lost = x1 < 1 and best_after(after_ranges[k]) < 1.0
     sp = f'**{x1:.2f}x**' if lost else f'{x1:.2f}x'
-    print(f'| {k[0]} B | {k[1]} | {m0:,.1f} | {m1:,.1f} | {x0:.2f}x | '
-          f'{sp} | {ch:.2f}x | {note} |')
+    tbl.append(f'| {k[0]} B | {k[1]} | {m0:,.1f} | {m1:,.1f} | {x0:.2f}x | '
+               f'{sp} | {ch:.2f}x | {note} |')
+print('\n'.join(tbl))
+print()
+if any('†' in line for line in tbl):
+    print('**†**: the median is under 1x but some run reached it (noise).')
