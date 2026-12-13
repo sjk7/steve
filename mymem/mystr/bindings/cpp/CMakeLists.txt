@@ -33,7 +33,8 @@ endif()
 #   ./mystr/bindings/cpp/mystr_bench_test [--checks] [calls]
 # The benchmark harness lives next to this file, in perf/.
 add_executable(mystr_bench_test perf/mystr_bench_test.cpp)
-target_link_libraries(mystr_bench_test PRIVATE mystr::mystr)
+# mymem::cpp for "mymem.hpp" (the Str rows' arenas), as the example does.
+target_link_libraries(mystr_bench_test PRIVATE mystr::mystr mymem::cpp)
 target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Which standard the benchmark is built at. The reports compare C++17 and
 # C++23; C++20 and later add the std::format row, and C++11 is the floor (a

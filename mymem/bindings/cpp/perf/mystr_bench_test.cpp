@@ -41,6 +41,8 @@
 #endif
 
 #include "mystr.h"
+#include "mymem.hpp"
+#include "mystr.hpp" // mystr::Str, the C++ wrapper: the *_cpp rows
 
 #include <algorithm>
 #if defined(_WIN32)
@@ -2895,6 +2897,147 @@ MAKE_ROW(reverse, strs, bench.pieces, mystr_reverse(a, s),
          std::string(s.rbegin(), s.rend()))
 #endif // HAVE_STRING_VIEW
 
+// --- The C++ wrapper: the same rows through mystr::Str ----------------------
+//
+// mystr::Str is one pointer over the same MyStr (static_assert-ed in
+// mystr.hpp), so these rows must land on the C rows' own numbers: that is
+// what "no cost for the class" means, measured rather than claimed. Each
+// macro reads string i as the C row does; the std side is shared.
+
+// The C++ Pos gives the same never-0 checksum: the C pos_sum of its offset.
+inline uint64_t pos_sum(mystr::Pos at) { return pos_sum(at.offset()); }
+
+#define STR_SEARCH_ROW(name, expr)                                             \
+    uint64_t name##_cpp(Bench& bench, long n) {                                \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const mystr::Str s = bench.strs_at[i];                             \
+            sum += (expr);                                                     \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+STR_SEARCH_ROW(find_hit, pos_sum(s.find(":x")))
+STR_SEARCH_ROW(find_miss, pos_sum(s.find("xxy")))
+STR_SEARCH_ROW(find_from_hit,
+               pos_sum(s.find_from(mystr::Pos(mystr_pos(2)), ":x")))
+STR_SEARCH_ROW(find_from_miss,
+               pos_sum(s.find_from(mystr::Pos(mystr_pos(2)), "xxy")))
+STR_SEARCH_ROW(rfind_hit, pos_sum(s.rfind("k")))
+STR_SEARCH_ROW(rfind_miss, pos_sum(s.rfind("q")))
+STR_SEARCH_ROW(find_char_hit, pos_sum(s.find_char(':')))
+STR_SEARCH_ROW(find_char_miss, pos_sum(s.find_char('z')))
+STR_SEARCH_ROW(rfind_char_hit, pos_sum(s.rfind_char(':')))
+STR_SEARCH_ROW(rfind_char_miss, pos_sum(s.rfind_char('z')))
+STR_SEARCH_ROW(find_any_hit, pos_sum(s.find_any(":;")))
+STR_SEARCH_ROW(find_any_miss, pos_sum(s.find_any("#;")))
+STR_SEARCH_ROW(contains_hit, 1 + (uint64_t)s.contains(":x"))
+STR_SEARCH_ROW(contains_miss, 1 + (uint64_t)s.contains("xxy"))
+STR_SEARCH_ROW(starts_with_hit, 1 + (uint64_t)s.starts_with("k"))
+STR_SEARCH_ROW(starts_with_miss, 1 + (uint64_t)s.starts_with("q"))
+STR_SEARCH_ROW(ends_with_hit, 1 + (uint64_t)s.ends_with("xx"))
+STR_SEARCH_ROW(ends_with_miss, 1 + (uint64_t)s.ends_with("xy"))
+
+#undef STR_SEARCH_ROW
+
+// Length, equality and ordering, as their C rows.
+#define STR_COMPARE_ROW(name, expr)                                            \
+    uint64_t name##_cpp(Bench& bench, long n) {                                \
+                                                                               \
+        uint64_t sum = 0;                                                      \
+        for (long i = 0; i < n; ++i) {                                         \
+            const mystr::Str s = bench.strs_at[i];                             \
+            sum += (expr);                                                     \
+        }                                                                      \
+        return sum;                                                            \
+    }
+
+// The same neighbour pairs the eq and cmp rows compare.
+uint64_t eq_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        const mystr::Str a = bench.strs_at[i - 1];
+        const mystr::Str b = bench.strs_at[i];
+        sum += 1 + (uint64_t)(a == b); // never 0, as the C row's is not
+    }
+    return sum;
+}
+
+uint64_t cmp_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        const mystr::Str a = bench.strs_at[i - 1];
+        const mystr::Str b = bench.strs_at[i];
+        sum += (uint64_t)(a.compare(b) < 0);
+    }
+    return sum;
+}
+
+uint64_t hash_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += mystr::Str(bench.strs_at[i]).hash();
+    }
+    return sum;
+}
+
+#undef STR_COMPARE_ROW
+
+// The one row where the wrapper's shape differs: Str::size() reads the head
+// in place (mystr_len), while the C len row reads a pointer from an array
+// first. Both are the same one load once the pointer is in hand; the row
+// shows the pointer is the difference.
+uint64_t len_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const mystr::Str s = bench.strs_at[i & (kLenSpan - 1)];
+        sum += 1 + (uint64_t)s.size();
+    }
+    return sum;
+}
+
+// Making a string, reading a number, and a view.
+uint64_t news_cpp(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = bench.pieces[(std::size_t)i];
+        const mystr::Str s = mystr::Str::make_exact(
+            a, text.data(), text.size());
+        sum += s.valid() ? (uint64_t)s.size() : 1;
+    }
+    return sum;
+}
+
+uint64_t to_i64_from_chars_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        const mystr::Str s = bench.int_strs_at[i];
+        int64_t v = 0;
+        sum += 1 + (uint64_t)s.to_i64(&v) + (uint64_t)(v != 0);
+    }
+    return sum;
+}
+
+uint64_t sub_view_cpp(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    const uint32_t len = (uint32_t)bench.piece_size / 2;
+    for (long i = 0; i < n; ++i) {
+        const mystr::Str s = bench.strs_at[i];
+        const mystr::View v = s.sub(mystr::Pos(mystr_pos(2)), len);
+        sum += 1 + (uint64_t)v.size();
+    }
+    return sum;
+}
+
 // --- The table
 // ----------------------------------------------------------------
 
@@ -3297,6 +3440,7 @@ int main(int argc, char** argv) {
          appends_reserved_std,
          0},
         {"new vs std::string", news_mystr, news_std, 0},
+        {"new vs std::string [Str]", news_cpp, news_std, 0},
         {"push_str vs string()", from_cstr_mystr, from_cstr_std, 0},
         {"fmt vs snprintf", fmt_mystr, snprintf_std, 0},
 #ifdef HAVE_STD_FORMAT
@@ -3306,9 +3450,13 @@ int main(int argc, char** argv) {
         {"from_i32 vs to_string", to_string_i32_mystr, to_string_i32_std, 0},
         {"from_u32 vs to_string", to_string_u32_mystr, to_string_u32_std, 0},
         {"len vs size() (in cache)", len_mystr, len_std, 0},
+        {"len vs size() (in cache) [Str]", len_cpp, len_std, 0},
         {"eq vs ==", eq_mystr, eq_std, 0},
+        {"eq vs == [Str]", eq_cpp, eq_std, 0},
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
+        {"cmp vs compare [Str]", cmp_cpp, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
+        {"hash vs std::hash [Str]", hash_cpp, hash_std, 0},
         {"sort (std::sort+cmp) vs std::sort", sort_inline_mystr, sort_std, 0},
         {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
         {"sort (qsort) vs std::sort", sort_qsort_mystr, sort_std, 0},
@@ -3324,7 +3472,9 @@ int main(int argc, char** argv) {
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
         {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
+        {"find (hit) vs find [Str]", find_hit_cpp, find_hit_std, 0},
         {"find (miss) vs find", find_miss_mystr, find_miss_std, 0},
+        {"find (miss) vs find [Str]", find_miss_cpp, find_miss_std, 0},
         {"find_from (hit) vs find(pos)",
          find_from_hit_mystr,
          find_from_hit_std,
@@ -3403,6 +3553,10 @@ int main(int argc, char** argv) {
          to_i64_from_chars_mystr,
          to_i64_from_chars_std,
          0},
+        {"to_i64 vs from_chars [Str]",
+         to_i64_from_chars_cpp,
+         to_i64_from_chars_std,
+         0},
         {"to_u64 vs from_chars",
          to_u64_from_chars_mystr,
          to_u64_from_chars_std,
@@ -3420,6 +3574,7 @@ int main(int argc, char** argv) {
          0},
 #endif
         {"sub vs string_view::substr", sub_mystr, sub_std, 0},
+        {"sub vs string_view::substr [Str]", sub_view_cpp, sub_std, 0},
         {"trim vs string_view trim", trim_mystr, trim_std, 0},
         {"trim_left vs string_view trim", trim_left_mystr, trim_left_std, 0},
         {"trim_right vs string_view trim", trim_right_mystr, trim_right_std, 0},
