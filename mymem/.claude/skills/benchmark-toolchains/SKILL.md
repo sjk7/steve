@@ -1,0 +1,54 @@
+---
+name: benchmark-toolchains
+description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstring) on Mac clang and real MSVC under Wine, and turn the runs into the perf/*.md pages. Use for any benchmark rerun, table regeneration, or A/B timing of a mystr change.
+---
+
+# Benchmarking mystr
+
+## Before any timed run
+
+- **Mains power and Low Power Mode off**: `pmset -g batt | head -1` must say
+  `AC Power`, and `pmset -g | grep lowpowermode` must say `0`. On battery or
+  in Low Power Mode, say so and ask the user before timing anything. Every
+  page states the power state it was made in.
+- Never build anything while a timed run is going: it steals the cores.
+- Long runs go in the background (`run_in_background`), and you wait for the
+  notification; never sleep or poll.
+
+## Builds
+
+- Mac clang, C++23: `cmake --build build/bench-clang-release-23`, binary
+  `build/bench-clang-release-23/bindings/cpp/mystr_bench_test`.
+- MSVC (real cl.exe, never clang-cl), C++23: only through the windows-build
+  skill (`tools/build_windows.sh release ...`, one phase per command), tree
+  `build/msvc-wine-release` with `MYMEM_BENCH_CXX_STANDARD=23`. Binary
+  `build/msvc-wine-release/bindings/cpp/mystr_bench_test.exe`, run with
+  `scripts/bench.sh`'s `run_exe` settings: `WINEPREFIX=$HOME/msvc/wine-prefix
+  WINEDEBUG=-all wine <exe>` (a bare `wine` makes a second, slow server).
+  These are x64 code emulated on the M1, which the MSVC pages say.
+- `scripts/bench.sh [--release|--debug] <clang|msvc|mingw> <17|23>` builds and
+  runs one configuration end to end.
+
+## The bench program
+
+- `mystr_bench_test --checks` first: both sides must make the same bytes.
+- `mystr_bench_test --only TEXT` times just the rows whose label contains
+  TEXT: use it for A/B work on one function (alternate old and new binaries,
+  several runs each, and compare medians).
+- A full run prints, per piece size (8 B, then 64 B), one line per row:
+  `label  mystr-ns  std-ns  speedup`.
+
+## Making the pages
+
+1. Five whole runs into a folder: `run1.txt` .. `run5.txt`.
+2. `scripts/median_runs.py <folder> > runs.tsv`
+3. For each size: `scripts/worst_first_table.py runs.tsv std 5 64` (and `8`).
+   The table goes into the page: 64-byte table first, then 8-byte, each
+   worst first; losses bold, and a dagger on a loss some run won.
+4. Update the page header (date, power state, compiler, library and harness
+   commits) and its notes on every row that is not a clear win.
+5. Open each page as a markdown preview tab (`code -r <file>`; the workspace
+   maps perf/*.md to the preview editor).
+
+`scripts/gen_tables.py` is the older all-toolchains format (clang, MSVC and
+MinGW at 17 and 23 side by side); `scripts/md_to_html.py` renders a page.
