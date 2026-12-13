@@ -624,14 +624,21 @@ static void api_pushes(MyArena* a) {
                 for (int fn = 0; fn < 3; ++fn) {
                     void* p = NULL;
                     if (fn == 0) {
-                        p = mymem_arena_push(
-                            a, (size_t)size, (size_t)count, (size_t)align);
+                        p = mymem_arena_push(a,
+                                             (size_t)size,
+                                             mymem_count((size_t)count),
+                                             mymem_align((size_t)align));
                     } else if (fn == 1) {
-                        p = mymem_arena_push_zero(
-                            a, (size_t)size, (size_t)count, (size_t)align);
+                        p = mymem_arena_push_zero(a,
+                                                  (size_t)size,
+                                                  mymem_count((size_t)count),
+                                                  mymem_align((size_t)align));
                     } else {
-                        p = mymem_arena_push_copy(
-                            a, src, (size_t)size, (size_t)count, (size_t)align);
+                        p = mymem_arena_push_copy(a,
+                                                  src,
+                                                  (size_t)size,
+                                                  mymem_count((size_t)count),
+                                                  mymem_align((size_t)align));
                     }
                     if (fits) {
                         ++case_count;
@@ -681,7 +688,7 @@ static void api_create(void) {
                    big,
                    &after_one);
     expect_null("push 2^32 - 1 after 1",
-                mymem_arena_push(big, 1, MAX32, 1),
+                mymem_arena_push(big, 1, mymem_count(MAX32), mymem_align(1)),
                 0,
                 big,
                 &after_one);
@@ -692,13 +699,17 @@ static void api_create(void) {
                        1,
                        big,
                        &after_one);
-        expect_null(
-            "push 2^32", mymem_arena_push(big, 1, over, 1), 1, big, &after_one);
-        expect_null("push 2 x 2^31",
-                    mymem_arena_push(big, 2, 0x80000000u, 1),
+        expect_null("push 2^32",
+                    mymem_arena_push(big, 1, mymem_count(over), mymem_align(1)),
                     1,
                     big,
                     &after_one);
+        expect_null(
+            "push 2 x 2^31",
+            mymem_arena_push(big, 2, mymem_count(0x80000000u), mymem_align(1)),
+            1,
+            big,
+            &after_one);
     }
     /* Exactly the limit, from empty, is allowed by the arithmetic: the
      * model must agree that size * count == MAX32 is not over it. */

@@ -311,7 +311,8 @@ static void stack_builder_shares_arena(void) {
             other = mystr_new(a, "middle-string-xyz");
         } else if (mode == 2) { /* pushed and given back to the same mark */
             const MyMark mark = mymem_arena_mark(a);
-            assert(mymem_arena_push(a, 40, 1, 1) != NULL);
+            assert(mymem_arena_push(a, 40, mymem_count(1), mymem_align(1)) !=
+                   NULL);
             memset(mymem_arena_get_data(a) + mark.v, '#', 40);
             mymem_arena_pop_to(a, mark);
         } else if (mode == 3) { /* a nested builder, ended */

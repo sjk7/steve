@@ -179,58 +179,65 @@ int mymem_failure_test_main(void) {
     /* The message names what was wanted and what is available, and says what
      * to do, not just that it failed. */
     expect_null_saying("push 7 bytes, 6 free",
-                       mymem_arena_push(a, 1, 7, 1),
+                       mymem_arena_push(a, 1, mymem_count(7), mymem_align(1)),
                        "wanted 7 bytes",
                        "only 6 bytes are available",
                        "create a larger arena");
-    expect_null("push size * count overflowing",
-                mymem_arena_push(a, 0x10000, 0x10000, 1));
+    expect_null(
+        "push size * count overflowing",
+        mymem_arena_push(a, 0x10000, mymem_count(0x10000), mymem_align(1)));
     expect_null("push a negative count", MYMEM_PUSH_ARRAY(a, int, -1));
     /* Aligning to 4096 pads from the 10 used bytes to the next 4096 boundary,
      * which is past the 16-byte capacity: the message shows the padding. */
-    expect_null_saying("push aligned past the capacity",
-                       mymem_arena_push(a, 1, 1, 4096),
-                       "of padding",
-                       "only 6 bytes are available",
-                       "create a larger arena");
+    expect_null_saying(
+        "push aligned past the capacity",
+        mymem_arena_push(a, 1, mymem_count(1), mymem_align(4096)),
+        "of padding",
+        "only 6 bytes are available",
+        "create a larger arena");
     expect_null_saying("push aligned to 0",
-                       mymem_arena_push(a, 1, 1, 0),
+                       mymem_arena_push(a, 1, mymem_count(1), mymem_align(0)),
                        "cannot push 1 byte",
                        "alignment 0 is not a power of two",
                        NULL);
     expect_null_saying("push aligned to 3",
-                       mymem_arena_push(a, 1, 1, 3),
+                       mymem_arena_push(a, 1, mymem_count(1), mymem_align(3)),
                        "alignment 3 is not a power of two",
                        NULL,
                        NULL);
     expect_null_saying("push aligned to 6",
-                       mymem_arena_push(a, 1, 1, 6),
+                       mymem_arena_push(a, 1, mymem_count(1), mymem_align(6)),
                        "alignment 6 is not a power of two",
                        NULL,
                        NULL);
     expect_null_saying("push aligned to 12",
-                       mymem_arena_push(a, 1, 1, 12),
+                       mymem_arena_push(a, 1, mymem_count(1), mymem_align(12)),
                        "alignment 12 is not a power of two",
                        NULL,
                        NULL);
-    expect_null_saying("push aligned to 2^32 - 1",
-                       mymem_arena_push(a, 1, 1, 0xFFFFFFFFu),
-                       "alignment 4294967295 is not a power of two",
-                       NULL,
-                       NULL);
-    expect_null_saying("push_zero aligned to 3",
-                       mymem_arena_push_zero(a, 1, 1, 3),
-                       "alignment 3 is not a power of two",
-                       NULL,
-                       NULL);
-    expect_null_saying("push_copy aligned to 12",
-                       mymem_arena_push_copy(a, "x", 1, 1, 12),
-                       "alignment 12 is not a power of two",
-                       NULL,
-                       NULL);
-    expect_null("push_zero too big", mymem_arena_push_zero(a, 1, 7, 1));
-    expect_null("push_copy too big",
-                mymem_arena_push_copy(a, "abcdefg", 1, 7, 1));
+    expect_null_saying(
+        "push aligned to 2^32 - 1",
+        mymem_arena_push(a, 1, mymem_count(1), mymem_align(0xFFFFFFFFu)),
+        "alignment 4294967295 is not a power of two",
+        NULL,
+        NULL);
+    expect_null_saying(
+        "push_zero aligned to 3",
+        mymem_arena_push_zero(a, 1, mymem_count(1), mymem_align(3)),
+        "alignment 3 is not a power of two",
+        NULL,
+        NULL);
+    expect_null_saying(
+        "push_copy aligned to 12",
+        mymem_arena_push_copy(a, "x", 1, mymem_count(1), mymem_align(12)),
+        "alignment 12 is not a power of two",
+        NULL,
+        NULL);
+    expect_null("push_zero too big",
+                mymem_arena_push_zero(a, 1, mymem_count(7), mymem_align(1)));
+    expect_null(
+        "push_copy too big",
+        mymem_arena_push_copy(a, "abcdefg", 1, mymem_count(7), mymem_align(1)));
     expect_null("push_str too big", mymem_arena_push_str(a, "abcdef"));
     expect_null("push_strn too big", mymem_arena_push_strn(a, "abcdefgh", 6));
     expect_null("push_fmt too big", mymem_arena_push_fmt(a, "%d", 1234567));
@@ -414,7 +421,8 @@ int mymem_failure_test_main(void) {
                    "Arena full",
                    "cannot write 1 byte,",
                    "0 free");
-    expect_null("push 1 byte to a full arena", mymem_arena_push(a, 1, 1, 1));
+    expect_null("push 1 byte to a full arena",
+                mymem_arena_push(a, 1, mymem_count(1), mymem_align(1)));
     mymem_arena_pop(a, 6);
     expect_unchanged(a, &snap);
 
@@ -519,49 +527,63 @@ int mymem_overflow_test_main(void) {
     expect_unchanged(a, &snap);
 
     printf("push: used + bytes, size * count, truncation\n");
-    expect_null("push 2^32 - 6 bytes (sum wraps to 4)",
-                mymem_arena_push(a, 1, (size_t)max - 5, 1));
-    expect_null("push 2 * 2^31 (product is 2^32: uint32_t 0)",
-                mymem_arena_push(a, 2, 0x80000000u, 1));
-    expect_null("push (2^31 + 1) * 2 (uint32_t product 2)",
-                mymem_arena_push(a, 0x80000001u, 2, 1));
-    expect_null("push SIZE_MAX * 2 (size_t wraps)",
-                mymem_arena_push(a, (size_t)-1, 2, 1));
-    expect_null("push 2 * SIZE_MAX (size_t wraps)",
-                mymem_arena_push(a, 2, (size_t)-1, 1));
+    expect_null(
+        "push 2^32 - 6 bytes (sum wraps to 4)",
+        mymem_arena_push(a, 1, mymem_count((size_t)max - 5), mymem_align(1)));
+    expect_null(
+        "push 2 * 2^31 (product is 2^32: uint32_t 0)",
+        mymem_arena_push(a, 2, mymem_count(0x80000000u), mymem_align(1)));
+    expect_null(
+        "push (2^31 + 1) * 2 (uint32_t product 2)",
+        mymem_arena_push(a, 0x80000001u, mymem_count(2), mymem_align(1)));
+    expect_null(
+        "push SIZE_MAX * 2 (size_t wraps)",
+        mymem_arena_push(a, (size_t)-1, mymem_count(2), mymem_align(1)));
+    expect_null(
+        "push 2 * SIZE_MAX (size_t wraps)",
+        mymem_arena_push(a, 2, mymem_count((size_t)-1), mymem_align(1)));
     if (wide) {
         expect_null("push count 2^32 + 2 (uint32_t would be 2)",
-                    mymem_arena_push(a, 1, (size_t)max + 3, 1));
+                    mymem_arena_push(
+                        a, 1, mymem_count((size_t)max + 3), mymem_align(1)));
         expect_null("push size 2^32 + 2 (uint32_t would be 2)",
-                    mymem_arena_push(a, (size_t)max + 3, 1, 1));
+                    mymem_arena_push(
+                        a, (size_t)max + 3, mymem_count(1), mymem_align(1)));
         expect_null("MYMEM_PUSH_ARRAY count 2^32 + 2",
                     MYMEM_PUSH_ARRAY(a, char, (size_t)max + 3));
     }
-    expect_null("push aligned to 2^31", mymem_arena_push(a, 1, 1, 0x80000000u));
+    expect_null(
+        "push aligned to 2^31",
+        mymem_arena_push(a, 1, mymem_count(1), mymem_align(0x80000000u)));
     if (wide) {
         /* Alignments a uint32_t cannot hold. Cut to a uint32_t, 2^32 would be 0
          * and 2^32 + 8 a perfectly good 8: both must fail, naming the limit. */
         const size_t two_32 = (size_t)max + 1;
-        expect_null_saying("push aligned to 2^32 (uint32_t would be 0)",
-                           mymem_arena_push(a, 1, 1, two_32),
-                           "alignment 4294967296",
-                           "uint32 max is the maximum size: 4294967295 bytes",
-                           NULL);
-        expect_null_saying("push aligned to 2^32 + 8 (uint32_t would be 8)",
-                           mymem_arena_push(a, 1, 1, two_32 + 8),
-                           "alignment 4294967304",
-                           "uint32 max is the maximum size: 4294967295 bytes",
-                           NULL);
+        expect_null_saying(
+            "push aligned to 2^32 (uint32_t would be 0)",
+            mymem_arena_push(a, 1, mymem_count(1), mymem_align(two_32)),
+            "alignment 4294967296",
+            "uint32 max is the maximum size: 4294967295 bytes",
+            NULL);
+        expect_null_saying(
+            "push aligned to 2^32 + 8 (uint32_t would be 8)",
+            mymem_arena_push(a, 1, mymem_count(1), mymem_align(two_32 + 8)),
+            "alignment 4294967304",
+            "uint32 max is the maximum size: 4294967295 bytes",
+            NULL);
         expect_null_saying("push_zero aligned to 2^63",
-                           mymem_arena_push_zero(a, 1, 1, two_32 << 31),
+                           mymem_arena_push_zero(
+                               a, 1, mymem_count(1), mymem_align(two_32 << 31)),
                            "alignment 9223372036854775808",
                            "uint32 max is the maximum size: 4294967295 bytes",
                            NULL);
-        expect_null_saying("push_copy aligned to SIZE_MAX",
-                           mymem_arena_push_copy(a, "x", 1, 1, (size_t)-1),
-                           "alignment 18446744073709551615",
-                           "uint32 max is the maximum size: 4294967295 bytes",
-                           NULL);
+        expect_null_saying(
+            "push_copy aligned to SIZE_MAX",
+            mymem_arena_push_copy(
+                a, "x", 1, mymem_count(1), mymem_align((size_t)-1)),
+            "alignment 18446744073709551615",
+            "uint32 max is the maximum size: 4294967295 bytes",
+            NULL);
         expect_unchanged(a, &snap);
     }
     expect_unchanged(a, &snap);
@@ -614,11 +636,12 @@ int mymem_overflow_test_main(void) {
     /* This arena is already the largest a uint32_t size allows, so "create a
      * larger arena" would be useless advice: the message says so and offers
      * what does apply instead. */
-    expect_null_saying("push 2^32 - 1 bytes into 2^32 - 2 free",
-                       mymem_arena_push(big, 1, max, 1),
-                       "cannot be made any larger",
-                       "pop or clear it",
-                       "split the data across several");
+    expect_null_saying(
+        "push 2^32 - 1 bytes into 2^32 - 2 free",
+        mymem_arena_push(big, 1, mymem_count(max), mymem_align(1)),
+        "cannot be made any larger",
+        "pop or clear it",
+        "split the data across several");
     expect_failure("write 2^32 - 1 bytes into 2^32 - 2 free",
                    mymem_arena_write(big, "x", max),
                    "4294967295 bytes",
@@ -631,7 +654,8 @@ int mymem_overflow_test_main(void) {
      * just commits pages without touching them, so this costs no real
      * memory; debug builds would fill all 4 GiB with 0xCD. */
 #ifndef MYMEM_TEST_EXPECT_FILL
-    if (mymem_arena_push(big, 1, max - 1, 1) == NULL) {
+    if (mymem_arena_push(big, 1, mymem_count(max - 1), mymem_align(1)) ==
+        NULL) {
         fprintf(stderr,
                 "NOTE: the OS refused to commit 4 GiB: the top-end checks "
                 "were skipped\n");
@@ -655,7 +679,7 @@ int mymem_overflow_test_main(void) {
                        "0 free",
                        NULL);
         expect_null("push 1 byte into a full 4 GiB arena",
-                    mymem_arena_push(big, 1, 1, 1));
+                    mymem_arena_push(big, 1, mymem_count(1), mymem_align(1)));
         mymem_arena_pop_to(big, mymem_mark(1));
         assert(mymem_arena_get_used(big) == 1);
         assert(mymem_arena_get_committed(big) == max); /* kept for reuse */

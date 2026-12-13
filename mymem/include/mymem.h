@@ -330,19 +330,46 @@ int mymem_slice_cmp(const MySlice* a, const MySlice* b);
 // you forget to set reads CD CD CD CD instead of a harmless-looking 0.
 // `align` must be a power of two; any other value fails with a message
 // (NULL from the push, mymem_last_error says why), in every build.
-// The three sizes after `arena` are all size_t, so in this raw call they can
-// be written in the wrong order without a diagnostic. Prefer the typed macros
-// MYMEM_PUSH_ARRAY, MYMEM_PUSH_ARRAY_ZERO and MYMEM_PUSH_COPY below, which
-// take a type and a count and fill in size and alignment themselves.
-void* mymem_arena_push(MyArena* arena, size_t size, size_t count, size_t align);
+// `count` and `align` are types of their own (MyCount, MyAlign), so the
+// three numbers after `arena` cannot be written in the wrong order: the
+// compiler refuses (size, align, count) where it used to accept it. Build them
+// with mymem_count(n) and mymem_align(a). They hold a size_t, so a value too
+// large for an arena is still seen and refused with a message. The typed
+// macros MYMEM_PUSH_ARRAY, MYMEM_PUSH_ARRAY_ZERO and MYMEM_PUSH_COPY below
+// take a type and a count and fill in size and alignment themselves: prefer
+// them.
+typedef struct MyCount {
+    size_t v;
+} MyCount;
+
+typedef struct MyAlign {
+    size_t v;
+} MyAlign;
+
+static inline MyCount mymem_count(size_t n) {
+
+    MyCount c;
+    c.v = n;
+    return c;
+}
+
+static inline MyAlign mymem_align(size_t a) {
+
+    MyAlign r;
+    r.v = a;
+    return r;
+}
+
+void* mymem_arena_push(MyArena* arena, size_t size, MyCount count,
+                       MyAlign align);
 
 // As mymem_arena_push, but the memory is zeroed, in every build.
-void* mymem_arena_push_zero(MyArena* arena, size_t size, size_t count,
-                            size_t align);
+void* mymem_arena_push_zero(MyArena* arena, size_t size, MyCount count,
+                            MyAlign align);
 
 // As mymem_arena_push, then copies size * count bytes from `src` into it.
 void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
-                            size_t count, size_t align);
+                            MyCount count, MyAlign align);
 
 // Alignment of a type: C11 _Alignof where available, else the compiler's
 // own spelling (MSVC only defines __STDC_VERSION__ with /std:c11 or later).
@@ -371,13 +398,17 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 // array or function-pointer type, use a typedef.
 //   double* xs = MYMEM_PUSH_ARRAY(arena, double, 100);
 #define MYMEM_PUSH_ARRAY(arena, T, n)                                          \
-    ((T*)mymem_arena_push(                                                     \
-        (arena), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
+    ((T*)mymem_arena_push((arena),                                             \
+                          sizeof(T),                                           \
+                          mymem_count((size_t)(n)),                            \
+                          mymem_align((size_t)MYMEM_ALIGNOF(T))))
 
 // The same, zeroed.
 #define MYMEM_PUSH_ARRAY_ZERO(arena, T, n)                                     \
-    ((T*)mymem_arena_push_zero(                                                \
-        (arena), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
+    ((T*)mymem_arena_push_zero((arena),                                        \
+                               sizeof(T),                                      \
+                               mymem_count((size_t)(n)),                       \
+                               mymem_align((size_t)MYMEM_ALIGNOF(T))))
 
 // Push a copy of `n` elements of type T from `src`; evaluates to a T*.
 // The type is named, not taken from `src`, so the alignment is exactly T's
@@ -386,8 +417,11 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 //   int* saved = MYMEM_PUSH_COPY(arena, int, scores, MYMEM_COUNTOF(scores));
 #define MYMEM_PUSH_COPY(arena, T, src, n)                                      \
     ((void)sizeof(char[sizeof(*(src)) == sizeof(T) ? 1 : -1]),                 \
-     (T*)mymem_arena_push_copy(                                                \
-         (arena), (src), sizeof(T), (size_t)(n), (size_t)MYMEM_ALIGNOF(T)))
+     (T*)mymem_arena_push_copy((arena),                                        \
+                               (src),                                          \
+                               sizeof(T),                                      \
+                               mymem_count((size_t)(n)),                       \
+                               mymem_align((size_t)MYMEM_ALIGNOF(T))))
 
 // --- Strings -----------------------------------------------------------------
 //

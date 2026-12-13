@@ -17,8 +17,8 @@ template <typename T> T* push(MyArena* arena, std::size_t count = 1) {
 
     static_assert(std::is_trivially_destructible<T>::value,
                   "arenas never run destructors");
-    return static_cast<T*>(
-        mymem_arena_push(arena, sizeof(T), count, alignof(T)));
+    return static_cast<T*>(mymem_arena_push(
+        arena, sizeof(T), mymem_count(count), mymem_align(alignof(T))));
 }
 
 // Owns an arena and destroys it in the destructor. Move-only: a function
