@@ -28,13 +28,15 @@ namespace mystr {
 class Pos {
   public:
     Pos() : p(mystr_pos_none()) {}
-    Pos(MyPos p) : p(p) {} // NOLINT: a C result converts, by design
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    Pos(MyPos p) : p(p) {}
 
     bool found() const { return mystr_pos_found(p) != 0; }
     bool none() const { return !found(); }
     uint32_t offset() const { return p.v; }
 
-    operator MyPos() const { return p; } // NOLINT
+    // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
+    operator MyPos() const { return p; }
 
     friend bool operator==(Pos a, Pos b) { return a.p.v == b.p.v; }
     friend bool operator!=(Pos a, Pos b) { return a.p.v != b.p.v; }
@@ -49,7 +51,8 @@ class Pos {
 class View {
   public:
     View() : v{NULL, 0} {}
-    View(MyStrView v) : v(v) {} // NOLINT: a C result converts, by design
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    View(MyStrView v) : v(v) {}
 
     const uchar* data() const { return v.data; }
     uint32_t size() const { return v.len; }
@@ -57,7 +60,8 @@ class View {
     const uchar* begin() const { return v.data; }
     const uchar* end() const { return v.data + v.len; }
 
-    operator MyStrView() const { return v; } // NOLINT
+    // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
+    operator MyStrView() const { return v; }
 
   private:
     MyStrView v;
@@ -69,10 +73,13 @@ class View {
 class Str {
   public:
     Str() : s(NULL) {}
-    Str(const MyStr* s) : s(s) {} // NOLINT: a C result converts, by design
-    Str(MyInterned in) : s(in.s) {} // NOLINT: the C interned form
+    // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by design
+    Str(const MyStr* s) : s(s) {}
+    // NOLINTNEXTLINE(google-explicit-constructor): the C interned form
+    Str(MyInterned in) : s(in.s) {}
 
-    operator const MyStr*() const { return s; } // NOLINT
+    // NOLINTNEXTLINE(google-explicit-constructor): a C call takes it as is
+    operator const MyStr*() const { return s; }
 
     const MyStr* get() const { return s; }
     bool valid() const { return s != NULL; }
