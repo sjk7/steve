@@ -1944,8 +1944,8 @@ uint64_t split_next_mystr(Bench& bench, long n) {
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const MyStr* s = bench.csv_strs_at[i];
-        uint32_t pos = 0;
-        uint32_t start = 0;
+        MySplit pos = mystr_split_begin();
+        MyPos start = mystr_pos_none();
         uint32_t len = 0;
         while (mystr_split_next(s, ",", &pos, &start, &len)) {
             sum += 1 + (uint64_t)len;

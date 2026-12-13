@@ -766,11 +766,13 @@ static void search_matches_naive(void) {
         }
         MyStr* back = mystr_join(a, strs, n, nd);
         assert(back != NULL && mystr_eq(back, s));
-        uint32_t pos = 0, start = 0, len = 0, k = 0;
+        MySplit pos = mystr_split_begin();
+        MyPos start = mystr_pos_none();
+        uint32_t len = 0, k = 0;
         while (mystr_split_next(s, nd, &pos, &start, &len)) {
             assert(k < n);
             assert(len == parts[k].len);
-            assert(mystr_cstr(s) + start == (const char*)parts[k].data);
+            assert(mystr_cstr(s) + start.v == (const char*)parts[k].data);
             ++k;
         }
         assert(k == n);
@@ -1856,7 +1858,9 @@ static void string_functions(void) {
     assert(mystr_split(a, s, "", &n) == NULL);
     assert(strstr(mymem_last_error(), "empty separator") != NULL);
     {
-        uint32_t pos = 0, start = 0, len = 0;
+        MySplit pos = mystr_split_begin();
+        MyPos start = mystr_pos_none();
+        uint32_t len = 0;
         assert(!mystr_split_next(s, "", &pos, &start, &len));
     }
 

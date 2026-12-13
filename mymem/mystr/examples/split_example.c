@@ -145,15 +145,15 @@ static void split_one_at_a_time(MyArena* arena) {
     const MyStr* path = mystr_new(arena, "/usr/local/bin");
     const uint32_t used_before = mymem_arena_get_used(arena);
 
-    uint32_t pos = 0; /* 0 before the first call; leave it alone after */
-    uint32_t start = 0;
+    MySplit pos = mystr_split_begin(); /* leave it alone between calls */
+    MyPos start = mystr_pos_none();
     uint32_t len = 0;
     uint32_t count = 0;
     while (mystr_split_next(path, "/", &pos, &start, &len)) {
         printf("    piece %u: \"%.*s\"\n",
                count,
                (int)len,
-               mystr_cstr(path) + start);
+               mystr_cstr(path) + start.v);
         ++count;
     }
     /* "/usr/local/bin" starts with the separator: an empty first piece. */

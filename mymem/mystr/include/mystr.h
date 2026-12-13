@@ -355,16 +355,33 @@ MyStrView mystr_slice_trim(const MyStrView* slice);
 MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
                        uint32_t* count);
 
+// Where mystr_split_next is up to in a string. Opaque: make it with
+// mystr_split_begin and pass it back unchanged.
+typedef struct MySplit {
+    uint32_t pos;
+} MySplit;
+
+static inline MySplit mystr_split_begin(void) {
+
+    MySplit it;
+    it.pos = 0;
+    return it;
+}
+
 // The same pieces one at a time, with no allocation at all: each call gives
 // the next piece's start and length, and returns 0 when there are no more.
-// Set `*pos` to 0 before the first call, and leave it alone between them.
-// Returns 0 at once (see mymem_last_error) if `sep` is empty.
-//   uint32_t pos = 0, start = 0, len = 0;
-//   while (mystr_split_next(line, ",", &pos, &start, &len)) {
-//       printf("%.*s\n", (int)len, mystr_cstr(line) + start);
+// Start from a zeroed MySplit (mystr_split_begin()) and leave it alone
+// between calls. Its three out-parameters have three different types, so the
+// call cannot be written with them in the wrong order. Returns 0 at once (see
+// mymem_last_error) if `sep` is empty.
+//   MySplit it = mystr_split_begin();
+//   MyPos start;
+//   uint32_t len;
+//   while (mystr_split_next(line, ",", &it, &start, &len)) {
+//       printf("%.*s\n", (int)len, mystr_cstr(line) + start.v);
 //   }
-uint32_t mystr_split_next(const MyStr* s, const char* sep, uint32_t* pos,
-                          uint32_t* start, uint32_t* len);
+uint32_t mystr_split_next(const MyStr* s, const char* sep, MySplit* it,
+                          MyPos* start, uint32_t* len);
 
 // --- Making new strings from old ones ----------------------------------------
 

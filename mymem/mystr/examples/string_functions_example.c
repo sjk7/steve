@@ -149,13 +149,13 @@ static void pieces(MyArena* arena) {
     CHECK(fields[2].len == 0);
 
     /* split_next walks the same fields with no allocation at all. */
-    uint32_t pos = 0;
-    uint32_t start = 0;
+    MySplit pos = mystr_split_begin();
+    MyPos start = mystr_pos_none();
     uint32_t len = 0;
     uint32_t walked = 0;
     printf("    split_next:");
     while (mystr_split_next(csv, ",", &pos, &start, &len)) {
-        printf(" [%.*s]", (int)len, mystr_cstr(csv) + start);
+        printf(" [%.*s]", (int)len, mystr_cstr(csv) + start.v);
         ++walked;
     }
     printf("\n");
