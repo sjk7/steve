@@ -5051,7 +5051,13 @@ uint32_t mystr_glob(const MyStr* s, const char* pattern) {
             if (sn > end - at) {
                 return 0;
             }
+#if defined(_MSC_VER) && defined(__clang__)
+            // A short stretch to search: the plain loop below beats the call
+            // into the string search, whose setup is longer than the scan.
+            if (!any && end - at > 16) {
+#else
             if (!any) {
+#endif
                 const uint32_t f = find_in(
                     (const char*)p, end, at, (const char*)seg, sn);
                 if (f == MYSTR_NPOS) {
