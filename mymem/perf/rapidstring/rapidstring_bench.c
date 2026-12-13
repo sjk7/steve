@@ -637,8 +637,7 @@ static uint64_t cmp_lex_my(long n) {
 
     uint64_t sum = 0;
     for (long i = 1; i < n; ++i) {
-        sum += 1 +
-               (uint64_t)(mystr_cmp(my_pieces[i - 1], my_pieces[i]) < 0);
+        sum += 1 + (uint64_t)(mystr_cmp(my_pieces[i - 1], my_pieces[i]) < 0);
     }
     return sum;
 }
