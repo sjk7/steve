@@ -64,8 +64,12 @@ def make_page(d, page, title, env_lines):
     with open(tsv, 'w', encoding='utf-8', newline='\n') as f:
         f.write(py('median_runs.py', d))
 
+    legend = ('**†** a loss within noise: the median is under 1x but some '
+              'run reached it.\n')
+
     def wf(*a):
-        return py('worst_first_table.py', *a).rstrip('\n') + '\n'
+        text = py('worst_first_table.py', *a).rstrip('\n')
+        return text + '\n' + legend if '†' in text else text + '\n'
 
     st = os.stat(os.path.join(d, 'run1.txt')).st_mtime
     en = os.stat(os.path.join(d, 'run5.txt')).st_mtime
