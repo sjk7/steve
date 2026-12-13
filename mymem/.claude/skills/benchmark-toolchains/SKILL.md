@@ -48,6 +48,12 @@ description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstrin
    `scripts/worst_first_table.py runs.tsv std 5 64` (and `8`): 64-byte table
    first, then 8-byte, each worst first; losses bold, and a dagger on a loss
    some run won.
+   Or all of it in one go (Windows): `scripts/windows/run5.sh <exe> <runs-dir>
+   <page.md> <title> <compiler and machine lines>` does `--checks`, the five
+   runs and `scripts/windows/make_page.sh`, which writes the medians and the whole page,
+   with the operations std has no single call for (trim, split, replace_all,
+   cut, ...) as a section of their own (`worst_first_table.py --composed`). POSIX builds make the same scripts
+   under `scripts/posix/` (see `scripts/windows/README.md`).
 4. Update the page header (date, power state, compiler, library and harness
    commits) and its notes on every row that is not a clear win.
 5. Open each page as a markdown preview tab (`code -r <file>`; the workspace

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Rows of a median_runs.py TSV as a markdown table, worst first.
 
-    worst_first_table.py <tsv> <other-name> <runs> <size>
-    worst_first_table.py --losses <tsv> <other-name> <runs> <size> [<size>...]
+    worst_first_table.py [--composed] <tsv> <other-name> <runs> <size>
+    worst_first_table.py --losses [--composed] <tsv> <other-name> <runs> <size> [<size>...]
+
+--composed lists the operations std::string has no single call for (trim,
+split, replace_all, cut, ...), compared against the loop a caller would
+write; without it, only the direct comparisons are listed.
 
 The first form is one piece size's full table. A search timed as "(hit)" and
 "(miss)" stays together, hit first, the pair placed by the worse of its two
@@ -21,8 +25,17 @@ args = sys.argv[1:]
 losses = args[:1] == ['--losses']
 if losses:
     args = args[1:]
+composed = '--composed' in args
+args = [a for a in args if a != '--composed']
 tsv, other, nruns, sizes = args[0], args[1], args[2], args[3:]
 rows = [l.rstrip('\n').split('\t') for l in open(tsv)]
+# Operations std::string has no single call for: the std side is what a
+# caller would write (a find loop, a string_view trim, a split loop). They are
+# a section of their own, not mixed into the direct comparisons. By default
+# only the direct rows are listed; --composed lists only these.
+COMPOSED = ('trim', 'slice_trim', 'split', 'replace_all', 'replace_first',
+            'cut', 'rcut', 'fields', 'lines', 'count', 'join', 'intern')
+rows = [r for r in rows if r[1].startswith(COMPOSED) == composed]
 
 
 def sp(r): return float(r[4][:-1])

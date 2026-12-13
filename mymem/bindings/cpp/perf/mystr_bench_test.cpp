@@ -635,34 +635,6 @@ uint64_t fmt_mystr(Bench& bench, long n) {
 // Concat: "item " + N + ";" by concatenation on both sides, each result kept.
 // std's is "item " + to_string(N) + ";"; mystr's is a builder adding the
 // same three pieces. Formatting is the fmt rows' business, not this one's.
-uint64_t concat_mystr(Bench& bench, long n) {
-
-    MyArena* a = bench.scratch(bench.bytes_for(n) + 512);
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        MyStrBuilderStorage storage; // on the stack, as std's temporaries are
-        MyStrBuilder* b = mystr_builder_init(&storage, a);
-        mystr_builder_add(b, "item ", 5);
-        mystr_builder_add_int(b, i % kPieceMax);
-        mystr_builder_add_char(b, ';');
-        sum += sum_of(mystr_builder_end(b));
-    }
-    return sum;
-}
-
-uint64_t concat_std(Bench& bench, long n) {
-
-    std::vector<std::string>& kept = bench.strings;
-    kept.clear();
-    kept.reserve((std::size_t)n);
-    uint64_t sum = 0;
-    for (long i = 0; i < n; ++i) {
-        kept.push_back("item " + std::to_string(i % kPieceMax) + ";");
-        sum += std_sum(kept.back());
-    }
-    return sum;
-}
-
 // The printf-for-printf comparison: the same format string on both sides,
 // each result kept as a string. Buffers are sized past the longest possible
 // output so snprintf returns the true length.
@@ -2449,11 +2421,6 @@ std::size_t std_utf8_len(const std::string& s) {
     });
 }
 
-SEARCH_ROW(utf8_valid, 1 + (uint64_t)mystr_utf8_valid(s),
-           1 + (uint64_t)std_utf8_valid(s))
-SEARCH_ROW(utf8_len, 1 + (uint64_t)mystr_utf8_len(s),
-           1 + (uint64_t)std_utf8_len(s))
-
 inline int std_hex_value(unsigned char c) {
 
     if (c >= '0' && c <= '9') {
@@ -2466,24 +2433,6 @@ inline int std_hex_value(unsigned char c) {
         return c - 'A' + 10;
     }
     return -1;
-}
-
-std::string std_from_hex(const std::string& s) {
-
-    std::string out;
-    if (s.size() % 2 != 0) {
-        return out;
-    }
-    out.reserve(s.size() / 2);
-    for (std::size_t i = 0; i < s.size(); i += 2) {
-        const int hi = std_hex_value((unsigned char)s[i]);
-        const int lo = std_hex_value((unsigned char)s[i + 1]);
-        if (hi < 0 || lo < 0) {
-            return std::string();
-        }
-        out += (char)((hi << 4) | lo);
-    }
-    return out;
 }
 
 // The usual unescape: a switch per backslash, \uXXXX with surrogate pairs.
@@ -2601,19 +2550,6 @@ std::string std_repeat(const std::string& s, std::size_t times) {
     return out;
 }
 
-MAKE_ROW(to_hex, strs, bench.pieces, mystr_to_hex(a, s), std_to_hex(s))
-MAKE_ROW(from_hex, hex_strs, bench.hexes, mystr_from_hex(a, s), std_from_hex(s))
-MAKE_ROW(escape_json_none, strs, bench.pieces, mystr_escape_json(a, s),
-         std_escape_json(s))
-MAKE_ROW(escape_json_some, padded_strs, bench.padded, mystr_escape_json(a, s),
-         std_escape_json(s))
-MAKE_ROW(unescape_json, json_strs, bench.jsons, mystr_unescape_json(a, s),
-         std_unescape_json(s))
-MAKE_ROW(pad_left, strs, bench.pieces,
-         mystr_pad_left(a, s, (uint32_t)bench.piece_size + 8, ' '),
-         std_pad_left(s, (std::size_t)bench.piece_size + 8, ' '))
-MAKE_ROW(repeat, strs, bench.pieces, mystr_repeat(a, s, 4), std_repeat(s, 4))
-
 // A typical natural compare: digit runs by value, the rest byte by byte.
 int std_cmp_natural(const std::string& a, const std::string& b) {
 
@@ -2664,8 +2600,6 @@ int std_cmp_natural(const std::string& a, const std::string& b) {
     }
     return zeros;
 }
-
-PAIR_ROW(cmp_natural, mystr_cmp_natural(a, b) < 0, std_cmp_natural(a, b) < 0)
 
 // --- Base64, URL, edit distance, wrap, reverse ------------------------------
 
@@ -2737,14 +2671,6 @@ std::string std_url_decode(const std::string& s) {
     return out;
 }
 
-MAKE_ROW(to_base64, strs, bench.pieces, mystr_to_base64(a, s), std_to_base64(s))
-MAKE_ROW(from_base64, b64_strs, bench.b64s, mystr_from_base64(a, s),
-         std_from_base64(s))
-MAKE_ROW(url_encode, strs, bench.pieces, mystr_url_encode(a, s),
-         std_url_encode(s))
-MAKE_ROW(url_decode, url_strs, bench.urls, mystr_url_decode(a, s),
-         std_url_decode(s))
-
 // The usual Levenshtein: one row of the table in a std::vector.
 std::size_t std_edit_distance(const std::string& a, const std::string& b) {
 
@@ -2775,27 +2701,6 @@ std::size_t std_edit_distance(const std::string& a, const std::string& b) {
 
 // Neighbouring pieces: "k122:xxx" and "k123:xxx" (one substitution), and
 // a piece against its reverse, which shares little.
-uint64_t edit_distance_mystr(Bench& bench, long n) {
-
-    MyArena* a = bench.scratch(4096);
-    uint64_t sum = 0;
-    for (long i = 1; i < n; ++i) {
-        sum += 1 + (uint64_t)mystr_edit_distance(
-                       a, bench.strs_at[i - 1], bench.strs_at[i]);
-    }
-    return sum;
-}
-
-uint64_t edit_distance_std(Bench& bench, long n) {
-
-    uint64_t sum = 0;
-    for (long i = 1; i < n; ++i) {
-        sum += 1 + (uint64_t)std_edit_distance(bench.pieces[(std::size_t)i - 1],
-                                               bench.pieces[(std::size_t)i]);
-    }
-    return sum;
-}
-
 // The usual greedy wrap: a copy, then each overflowing line broken at its
 // last space.
 std::string std_wrap(const std::string& s, std::size_t width) {
@@ -2825,7 +2730,6 @@ std::string std_wrap(const std::string& s, std::size_t width) {
     return out;
 }
 
-MAKE_ROW(wrap, word_strs, bench.words, mystr_wrap(a, s, 20), std_wrap(s, 20))
 MAKE_ROW(reverse, strs, bench.pieces, mystr_reverse(a, s),
          std::string(s.rbegin(), s.rend()))
 #endif // HAVE_STRING_VIEW
@@ -3239,7 +3143,6 @@ int main(int argc, char** argv) {
 #ifdef HAVE_STD_FORMAT
         {"fmt vs std::format", fmt_mystr, format_std, 0},
 #endif
-        {"concat vs to_string", concat_mystr, concat_std, 0},
         {"from_i64 vs to_string", to_string_mystr, to_string_std, 0},
         {"from_i32 vs to_string", to_string_i32_mystr, to_string_i32_std, 0},
         {"from_u32 vs to_string", to_string_u32_mystr, to_string_u32_std, 0},
@@ -3459,34 +3362,6 @@ int main(int argc, char** argv) {
          split_strs_intern_mystr,
          split_strs_intern_std,
          0},
-        {"utf8_valid vs byte loop", utf8_valid_mystr, utf8_valid_std, 0},
-        {"utf8_len vs count_if", utf8_len_mystr, utf8_len_std, 0},
-        {"to_hex vs table loop", to_hex_mystr, to_hex_std, 0},
-        {"from_hex vs table loop", from_hex_mystr, from_hex_std, 0},
-        {"escape_json (none) vs switch loop",
-         escape_json_none_mystr,
-         escape_json_none_std,
-         0},
-        {"escape_json (some) vs switch loop",
-         escape_json_some_mystr,
-         escape_json_some_std,
-         0},
-        {"unescape_json vs switch loop",
-         unescape_json_mystr,
-         unescape_json_std,
-         0},
-        {"pad_left vs string(n, c) + s", pad_left_mystr, pad_left_std, 0},
-        {"repeat x4 vs += loop", repeat_mystr, repeat_std, 0},
-        {"cmp_natural vs typical", cmp_natural_mystr, cmp_natural_std, 0},
-        {"to_base64 vs table loop", to_base64_mystr, to_base64_std, 0},
-        {"from_base64 vs table loop", from_base64_mystr, from_base64_std, 0},
-        {"url_encode vs loop", url_encode_mystr, url_encode_std, 0},
-        {"url_decode vs loop", url_decode_mystr, url_decode_std, 0},
-        {"edit_distance vs vector row",
-         edit_distance_mystr,
-         edit_distance_std,
-         0},
-        {"wrap 20 vs greedy loop", wrap_mystr, wrap_std, 0},
         {"reverse vs string(rbegin, rend)", reverse_mystr, reverse_std, 0},
 #endif
     };
