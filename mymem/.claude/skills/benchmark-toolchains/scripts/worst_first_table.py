@@ -14,10 +14,9 @@ speedups, so the table is still worst first but a pair is never split.
 
 --losses prints only the rows under 1x, largest loss first, from every size
 named (with a size column when there is more than one), or "None." when
-there are none.
-
-Losses are in bold. A dagger after a loss means some of the runs won, so
-that loss is within noise. Times get thousands separators.
+there are none. A row whose 5-run range reaches 1x is within noise and is
+not a loss: it is left out of --losses, and listed unchanged in a full table
+(a dagger marks it). Times get thousands separators.
 """
 import re, sys
 
@@ -46,21 +45,31 @@ def best(r):
     if len(r) < 6:
         return sp(r)
     return max(float(x.rstrip('x')) for x in r[5].split('-'))
+
+
+def is_loss(r):
+    """Under 1x in the median and in every run, i.e. outside the noise."""
+
+    return sp(r) < 1.0 and best(r) < 1.0
+
+
 def base(name): return re.sub(r' \((hit|miss)\)', '', name)
 def ns(x): return f'{float(x):,.1f}'
 
 
 def cells(r):
     spc = r[4]
-    if sp(r) < 1.0:
-        spc = f'**{spc}**' + (' †' if best(r) >= 1.0 else '')
+    if is_loss(r) and not best(r) >= 1.0:
+        spc = f'**{spc}**'
+    elif sp(r) < 1.0:
+        spc = f'{spc} †'  # within noise: some run won
     return [r[1], ns(r[2]), ns(r[3]), spc, r[5] if len(r) > 5 else '']
 
 
 head = ['operation', 'mystr ns', f'{other} ns', 'speedup', f'range ({nruns} runs)']
 align = ['---', '---:', '---:', '---:', '---:']
 if losses:
-    sel = sorted((r for r in rows if r[0] in sizes and sp(r) < 1.0),
+    sel = sorted((r for r in rows if r[0] in sizes and is_loss(r)),
                  key=lambda r: (sp(r), r[1]))
     many = len(sizes) > 1
     if many:

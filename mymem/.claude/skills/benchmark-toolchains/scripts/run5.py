@@ -75,8 +75,10 @@ def make_page(d, page, title, env_lines):
            f'Runs made {stamp(st):%Y-%m-%d %H:%M:%S} to '
            f'{stamp(en):%Y-%m-%d %H:%M:%S}. Library and harness commit '
            f'{commit()}. Median of 5 whole runs.\n',
-           'Losses in bold; a dagger marks a loss that some run won '
-           '(within noise).\n',
+           'A loss is a row under 1x in all 5 runs: those are in bold and '
+           'listed first.\n'
+           'A row under 1x whose range reaches 1x is within noise, is not a '
+           'loss, and carries a dagger (†).\n',
            '\n## Losses, 64-byte pieces\n\n', wf('--losses', tsv, 'std', '5', '64'),
            '\n## Losses, 8-byte pieces (SSO)\n\n', wf('--losses', tsv, 'std', '5', '8'),
            '\n## 64-byte pieces\n\n', wf(tsv, 'std', '5', '64'),
