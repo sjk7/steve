@@ -89,6 +89,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_set>
@@ -982,6 +983,80 @@ uint64_t sort_std(Bench& bench, long n) {
     return (uint64_t)strs.front().size() + (uint64_t)n;
 }
 
+// mystr_sort_desc: largest first, against std::sort with std::greater (or
+// reverse iterators before C++14).
+uint64_t sort_desc_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * sizeof(MyStr*));
+    MyStr** strs = (MyStr**)mymem_arena_push(
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = bench.pieces[(std::size_t)i];
+        strs[i] = mystr_new_exact(a, text.data(), text.size());
+    }
+    mystr_sort_desc(strs, (std::size_t)n);
+    return mystr_len(strs[0]) + (uint64_t)n;
+}
+
+uint64_t sort_desc_std(Bench& bench, long n) {
+
+    std::vector<std::string>& strs = bench.strings;
+    strs.clear();
+    strs.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        strs.push_back(bench.pieces[(std::size_t)i]);
+    }
+    std::sort(strs.begin(), strs.end(), std::greater<std::string>());
+    return (uint64_t)strs.front().size() + (uint64_t)n;
+}
+
+// mystr_cmp_natural against a digit-run comparator written in C++ (defined
+// with the other std helpers, below).
+int std_cmp_natural(const std::string& a, const std::string& b);
+
+uint64_t cmp_natural_mystr(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += (uint64_t)(mystr_cmp_natural(bench.strs_at[i - 1],
+                                            bench.strs_at[i]) < 0);
+    }
+    return sum;
+}
+
+uint64_t cmp_natural_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 1; i < n; ++i) {
+        sum += (uint64_t)(std_cmp_natural(bench.pieces[(std::size_t)i - 1],
+                                          bench.pieces[(std::size_t)i]) < 0);
+    }
+    return sum;
+}
+
+// The same array of copies sorted with qsort and mystr_cmp_qsort, the other
+// way the library orders strings (two pointer loads and a call per compare).
+uint64_t sort_qsort_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n) +
+                               (std::size_t)n * sizeof(MyStr*));
+    MyStr** strs = (MyStr**)mymem_arena_push(
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    for (long i = 0; i < n; ++i) {
+        const std::string& text = bench.pieces[(std::size_t)i];
+        strs[i] = mystr_new_exact(a, text.data(), text.size());
+    }
+    std::qsort(strs, (std::size_t)n, sizeof(MyStr*), mystr_cmp_qsort);
+    return mystr_len(strs[0]) + (uint64_t)n;
+}
+
 // --- Push a C string: mystr_new vs std::string(const char*) ------------------
 
 uint64_t from_cstr_mystr(Bench& bench, long n) {
@@ -1643,8 +1718,58 @@ struct LowerChar {
     char operator()(char c) const { return (char)fold_ascii((unsigned char)c); }
 };
 
-CASE_ROW(to_upper, mystr_to_upper, UpperChar)
-CASE_ROW(to_lower, mystr_to_lower, LowerChar)
+// mystr_to_lower and mystr_to_upper are byte-copying: when the compiler sees
+// the result is never read it elides the whole call, so the result is summed,
+// as the std side's std_sum does (the like-for-like comparison).
+uint64_t to_lower_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_to_lower(a, bench.strs_at[i]));
+    }
+    return sum;
+}
+
+uint64_t to_upper_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(bench.bytes_for(n));
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += sum_of(mystr_to_upper(a, bench.strs_at[i]));
+    }
+    return sum;
+}
+
+uint64_t to_upper_std(Bench& bench, long n) {
+
+    std::vector<std::string>& kept = bench.strings;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        std::string r = bench.pieces[(std::size_t)i];
+        std::transform(r.begin(), r.end(), r.begin(), UpperChar());
+        kept.push_back(std::move(r));
+        sum += std_sum(kept.back());
+    }
+    return sum;
+}
+
+uint64_t to_lower_std(Bench& bench, long n) {
+
+    std::vector<std::string>& kept = bench.strings;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        std::string r = bench.pieces[(std::size_t)i];
+        std::transform(r.begin(), r.end(), r.begin(), LowerChar());
+        kept.push_back(std::move(r));
+        sum += std_sum(kept.back());
+    }
+    return sum;
+}
 
 // --- Reading numbers ---------------------------------------------------------
 //
@@ -3164,8 +3289,10 @@ int main(int argc, char** argv) {
         {"cmp vs compare", cmp_mystr, cmp_std, 0},
         {"hash vs std::hash", hash_mystr, hash_std, 0},
         {"hash cached vs std::hash", hash_hit_mystr, hash_hit_std, 0},
-        {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
         {"sort (std::sort+cmp) vs std::sort", sort_inline_mystr, sort_std, 0},
+        {"sort (mystr_sort) vs std::sort", sort_mystr, sort_std, 0},
+        {"sort (qsort) vs std::sort", sort_qsort_mystr, sort_std, 0},
+        {"sort_desc vs std::sort greater", sort_desc_mystr, sort_desc_std, 0},
         {"intern vs std::unordered_set",
          intern_multi_mystr,
          intern_multi_std,
@@ -3235,6 +3362,10 @@ int main(int argc, char** argv) {
         {"cmp_nocase vs lexicographical_compare",
          cmp_nocase_mystr,
          cmp_nocase_std,
+         0},
+        {"cmp_natural vs digit-run compare",
+         cmp_natural_mystr,
+         cmp_natural_std,
          0},
         {"substr vs substr", substr_mystr, substr_std, 0},
         {"join vs reserve+append", join_mystr, join_std, 0},
@@ -3400,6 +3531,8 @@ int main(int argc, char** argv) {
                 tries);
     for (std::size_t sz = 0; sz < sizeof sizes / sizeof sizes[0]; ++sz) {
         Bench bench(sizes[sz].bytes, reps);
+        // A filter that skips a size names no rows and only confuses: every
+        // size is timed for the named rows.
         std::printf("\n--- pieces of %ld bytes (%s) ---\n",
                     sizes[sz].bytes,
                     sizes[sz].label);

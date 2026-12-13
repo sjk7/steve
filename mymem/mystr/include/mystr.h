@@ -17,7 +17,8 @@
 //    it before mystr_len or mystr_cstr, which do not accept NULL (they assert
 //    in builds without NDEBUG). The searches and compares accept NULL as "".
 //  - mystr_cmp, mystr_sort and mystr_cmp_qsort are alphabetical by bytes, as
-//    strcmp is. Only mystr_cmp_len groups by length, and says so.
+//    strcmp is, and mystr_sort_desc is that order reversed. Only
+//    mystr_cmp_len groups by length, and says so.
 //  - A MyStrView (from mystr_slice, mystr_sub, mystr_trim, mystr_split, ...)
 //    points into its string and dies with it: when the arena is cleared,
 //    popped or destroyed. Keep the bytes with mystr_from_slice.
@@ -188,9 +189,13 @@ int mystr_cmp_len(const MyStr* a, const MyStr* b);
 //   qsort(strs, n, sizeof strs[0], mystr_cmp_qsort);
 int mystr_cmp_qsort(const void* a, const void* b);
 
+// The reverse of mystr_cmp: the order mystr_sort_desc sorts into. Fits
+// MyStrCmp, so mystr_sort_by takes it too.
+int mystr_cmp_desc(const MyStr* a, const MyStr* b);
+
 // A string order for mystr_sort_by: negative, 0 or positive as `a` sorts
-// before, equal to, or after `b`. mystr_cmp, mystr_cmp_len and
-// mystr_cmp_nocase are three.
+// before, equal to, or after `b`. mystr_cmp, mystr_cmp_len, mystr_cmp_nocase,
+// mystr_cmp_natural and mystr_cmp_desc are some.
 typedef int (*MyStrCmp)(const MyStr* a, const MyStr* b);
 
 // Sorts `n` strings in place into mystr_cmp order (alphabetical, as
@@ -208,6 +213,11 @@ void mystr_sort(MyStr** strs, size_t n);
 //   static int by_nocase(const MyStr* a, const MyStr* b) { ... }
 //   mystr_sort_by(strs, n, by_nocase);
 void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp);
+
+// The same sort into mystr_cmp order reversed: largest first ("b" < "abc" <
+// "", with "Z" before "a"). Sorts to order; nothing is sorted and then
+// reversed, so it costs what mystr_sort costs.
+void mystr_sort_desc(MyStr** strs, size_t n);
 
 // The string's hash, computed once and stored in it, so a repeat hash is a
 // load.

@@ -823,6 +823,17 @@ int mystr_cmp_qsort(const void* a, const void* b) {
     return mystr_cmp(*(const MyStr* const*)a, *(const MyStr* const*)b);
 }
 
+int mystr_cmp_desc(const MyStr* a, const MyStr* b) {
+
+    // Not -mystr_cmp: only its sign is meaningful, and INT_MIN cannot be
+    // negated. `a` after `b` is one compare.
+    const int c = mystr_cmp(a, b);
+    if (c < 0) {
+        return 1;
+    }
+    return c > 0 ? -1 : 0;
+}
+
 // --- mystr_sort and mystr_sort_by -----------------------------------------
 //
 // qsort reaches the compare through a function pointer on every step, which
@@ -861,6 +872,12 @@ static unsigned sort_depth(size_t n) {
 #undef SORT_FN
 #undef SORT_CMP
 
+#define SORT_FN(name) sort_desc_##name
+#define SORT_CMP(a, b) mystr_cmp_desc((a), (b))
+#include "mystr_sort_impl.h"
+#undef SORT_FN
+#undef SORT_CMP
+
 void mystr_sort(MyStr** strs, size_t n) {
 
     if (strs == NULL || n < 2) {
@@ -875,6 +892,14 @@ void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp) {
         return;
     }
     sort_by_intro(strs, n, sort_depth(n), cmp);
+}
+
+void mystr_sort_desc(MyStr** strs, size_t n) {
+
+    if (strs == NULL || n < 2) {
+        return;
+    }
+    sort_desc_intro(strs, n, sort_depth(n), NULL);
 }
 
 // The wyhash construction: each 16 bytes folded by one 64x64->128 multiply
