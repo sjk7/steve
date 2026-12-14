@@ -85,6 +85,14 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   the configure line in the script's header. A build command that prints
   nothing may be failing silently: check the exit code and the library
   timestamps, not just a count of warning lines.
+- **IntelliSense `cannot open source file "vcruntime.h"`.** The repo-root
+  `.vscode/c_cpp_properties.json` had pinned the old
+  `...\Visual Studio\18\BuildTools` MSVC folder, which is now empty, so the
+  C/C++ extension found neither `vcruntime.h` nor `vcruntime_string.h`. It now
+  names `E:\VS2026` (what `vswhere` returns); when VS moves or updates, take
+  the path from `vswhere` rather than the old folder. A file only loads the
+  extension's config when `compileCommands` is empty and no nearer `.vscode`
+  folder supplies one (none here).
 - **PVS-Studio triage (reports so far).** Fixed: self-comparisons in tests and
   examples (V501/V678), always-true/false terms (V547/V560), `n - skip <= 19`
   (V658), identical printf cases merged (V1037). **Not bugs, do not chase:**

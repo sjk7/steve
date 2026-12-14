@@ -4,8 +4,12 @@
             "name": "Win32",
             // Without a compiler, IntelliSense cannot find the system headers
             // (stdint.h); the cl.exe first on PATH here is the 1998 one, so name the
-            // current one. Update the version folder when Visual Studio updates.
-            "compilerPath": "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe",
+            // current one. When Visual Studio moves or updates, take the path
+            // from vswhere's installationPath, not the old folder:
+            //   "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+            //     -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+            //     -property installationPath
+            "compilerPath": "E:/VS2026/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe",
             "includePath": [
                 "${workspaceFolder}/mymem/include",
                 "${workspaceFolder}/mymem/mystr/include",
@@ -15,7 +19,7 @@
                 // Studio 6 tree whose <algorithm> and <cstring> are found
                 // first but which has no <string_view>. Update both version
                 // folders when Visual Studio or the Windows SDK updates.
-                "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.52.37025/include",
+                "E:/VS2026/VC/Tools/MSVC/14.52.37025/include",
                 "C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/ucrt"
             ],
             "defines": [],
