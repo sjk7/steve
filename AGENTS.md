@@ -36,6 +36,17 @@ Traps that have already cost time:
 - Files are CRLF in git, but some working-tree files are LF-only; git warns.
 - Do not run ctest here; run the test executables directly.
 
+## CI runs the tests on every commit
+
+`.github/workflows/tests.yml` builds and runs the CTest tests (never the
+comparison benches) on MSVC (Windows) and macOS, Debug and Release, on every
+push and pull request. Linux is out of the matrix until gcc builds clean.
+After a push, `gh run list --limit 1` and `gh run view <id>`; a red run is a
+failure like any warning. No gcc or POSIX clang on the Windows machine, so
+this is the only POSIX check: fix the cause, and push once per fix, not a
+guess per push. CI is the one place `ctest` is run; locally still run the
+executables.
+
 ## Never ignore a compiler error or warning
 
 Treat every compiler error and warning as a failure, from every compiler

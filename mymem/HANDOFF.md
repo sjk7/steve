@@ -1,6 +1,6 @@
 # Handoff
 
-State at `826af2d` (2026-12-14), checked against the repo, not remembered.
+State at `785ed7e` (2026-12-14), checked against the repo, not remembered.
 Read `AGENTS.md` first (repo rules), then this file.
 
 **The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
@@ -239,6 +239,26 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
 4. Mac/Linux: still never built. Everything here is MSVC/clang-cl only.
 
 ## Gotchas
+- **CI.** `.github/workflows/tests.yml`: MSVC (Visual Studio 2022 generator)
+  and macOS, Debug and Release, on every push and pull request; `ctest -E
+  "^format"` (36 tests), benches off (`-DMYMEM_BUILD_BENCHMARKS=OFF`, also
+  `MYMEM_BENCH_RAPIDSTRING=OFF`, `MYMEM_FORMAT_ON_BUILD=OFF`). Green at
+  `785ed7e`. **Linux is not in the matrix**: gcc 15 plus clang-tidy failed on
+  `-Wshadow` (ctor params, fixed), `-Wpedantic`, `-Wsign-conversion`, and more
+  may follow. Re-add `ubuntu-latest` (name `Linux`) when ready, and expect a
+  few rounds; there is no gcc here, so CI is the only check. Check a run
+  with `gh run list --limit 1`, `gh run view <id> --json jobs`, and
+  `gh run view --job <id> --log-failed`.
+- **What CI found that the Ninja trees here did not** (all fixed): the VS
+  generator has no `CMAKE_BUILD_TYPE`, so LTO is now tied to the configuration
+  (`$<NOT:$<CONFIG:Debug>>`); VS 2022 cl reports C4200 (flexible array, now
+  pragma'd in `mystr_private.h` and `mystr.c`) and C4127 (constant `if`; `PUN`
+  no longer has one); `_Static_assert` is a typedef below C11 (`-pedantic-errors`);
+  `-Wstatic-in-inline` is off in `mystr.c` for clang (the `MYSTR_HOT`
+  definitions are the external ones); `__int128` is behind `__extension__`
+  (typedef `MyU128`); clang-tidy rejects trailing underscores, so
+  `mystr_failed_storage` and `mystr_checked` lost theirs.
+- **Benches are optional in CMake**: `MYMEM_BUILD_BENCHMARKS` (default ON).
 - **Do not `robocopy` from Git Bash**: `/MIR` is read as a path and nothing is
   copied. `cp` the changed files to `C:\code\steve\...` one by one.
 - `git add -A mymem` once swept in an untracked `mystr/testdata/shakespeare.txt`
