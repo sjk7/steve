@@ -2650,16 +2650,18 @@ uint64_t shake_interned_std(const std::string& s,
     seen.clear();
     std::size_t pos = 0;
     uint64_t sum = 0;
+    uint64_t pieces = 0;
     for (;;) {
         const std::size_t at = s.find(' ', pos);
         const std::size_t end = at == std::string::npos ? s.size() : at;
         sum += std_sum(*seen.emplace(s, pos, end - pos).first);
+        ++pieces;
         if (at == std::string::npos) {
             break;
         }
         pos = at + 1;
     }
-    return sum + seen.size();
+    return sum + pieces; // as the other eight: pieces + their sums
 }
 
 uint64_t shake_load_split_mystr(Bench& bench, long n) {
@@ -2687,16 +2689,7 @@ uint64_t shake_load_split_cpp(Bench& bench, long n) {
         if (!text.ok()) {
             return 0;
         }
-        uint32_t count = 0;
-        MyStr** parts = mystr_split_strs(a, text, " ", &count, 0);
-        if (parts == NULL) {
-            return 0;
-        }
-        sum += count;
-        for (uint32_t k = 0; k < count; ++k) {
-            const mystr::Str piece = parts[k];
-            sum += 1 + (uint64_t)piece.size() + (uchar)piece.c_str()[0];
-        }
+        sum += shake_pieces_mystr(a, text, 0);
     }
     return sum;
 }
@@ -2789,6 +2782,38 @@ uint64_t shake_split_interned_std(Bench& bench, long n) {
         sum += shake_interned_std(shakespeare_text(), bench.set);
     }
     return sum;
+}
+
+// Every shakespeare row, on one call, must return the same number: the pieces
+// counted plus their content sums. So the C, C++ and std sides, plain and
+// interned, load+split and split only, all produced the same pieces.
+int shake_results_differ(Bench& bench) {
+
+    typedef uint64_t (*Fn)(Bench&, long);
+    static const Fn fns[] = {shake_load_split_mystr,
+                             shake_load_split_cpp,
+                             shake_load_split_std,
+                             shake_load_interned_mystr,
+                             shake_load_interned_std,
+                             shake_split_mystr,
+                             shake_split_std,
+                             shake_split_interned_mystr,
+                             shake_split_interned_std};
+    const uint64_t want = shake_load_split_std(bench, 1);
+    int bad = want == 0;
+    for (std::size_t k = 0; k < sizeof fns / sizeof fns[0]; ++k) {
+        const uint64_t got = fns[k](bench, 1);
+        if (got != want) {
+            std::fprintf(stderr,
+                         "  shakespeare row %zu: %llu, the std split gives "
+                         "%llu\n",
+                         k,
+                         (unsigned long long)got,
+                         (unsigned long long)want);
+            ++bad;
+        }
+    }
+    return bad;
 }
 
 // --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
@@ -3829,6 +3854,8 @@ int run_checks() {
             }
             mymem_arena_destroy(big);
         }
+        Bench bench(8, 1);
+        fails += shake_results_differ(bench);
     }
     mymem_arena_destroy(a);
     return fails;
@@ -4312,6 +4339,11 @@ int bench_main(int argc, char** argv) {
             // Each row as it lands: piped (to a log or tee) stdout is fully
             // buffered, so without this nothing shows until the program exits.
             std::fflush(stdout);
+            if (file_row && rows[r].mystr(bench, 1) != rows[r].std_(bench, 1)) {
+                std::fprintf(
+                    stderr, "  %s: the two sides disagree\n", rows[r].label);
+                ++fails;
+            }
             if (rows[r].mystr(bench, calls) == 0 ||
                 rows[r].std_(bench, calls) == 0 || sink == before) {
                 std::fprintf(

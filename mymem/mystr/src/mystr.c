@@ -4477,10 +4477,15 @@ static MYSTR_HOT uint32_t pos_find_nocase(const MyStr* s, const char* needle) {
         }
     }
 #endif
+    // The second byte folded once: most candidates fail there, and a needle
+    // of one or two bytes is then answered without calling equal_nocase.
+    const uchar second = n >= 2 ? fold_ascii((uchar)needle[1]) : 0;
     for (; i <= last; ++i) {
         const uchar c = (uchar)p[i];
         if ((c == lo || c == up) &&
-            equal_nocase(p + i + 1, needle + 1, n - 1)) {
+            (n == 1 ||
+             (fold_ascii((uchar)p[i + 1]) == second &&
+              (n == 2 || equal_nocase(p + i + 2, needle + 2, n - 2))))) {
             return i;
         }
     }
