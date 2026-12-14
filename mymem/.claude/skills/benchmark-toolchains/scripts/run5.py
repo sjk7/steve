@@ -73,7 +73,8 @@ def make_page(d, page, title, env_lines):
         return text + '\n' + legend if '†' in text else text + '\n'
 
     st = os.stat(os.path.join(d, 'run1.txt')).st_mtime
-    en = os.stat(os.path.join(d, 'run5.txt')).st_mtime
+    last = max(f for f in os.listdir(d) if f.startswith('run') and f.endswith('.txt'))
+    en = os.stat(os.path.join(d, last)).st_mtime
     stamp = datetime.datetime.fromtimestamp
     out = [f'# {title}\n\n',
            f'Date {datetime.datetime.now():%Y-%m-%d %H:%M}. {env_lines}\n',

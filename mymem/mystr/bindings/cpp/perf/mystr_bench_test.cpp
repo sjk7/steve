@@ -1107,8 +1107,42 @@ uint64_t from_cstr_std(Bench& bench, long n) {
 // Both sides use the C stdio FILE API on the same file, so the comparison is
 // arena-vs-owning-buffer, not one I/O API vs another. The file is written once
 // (binary, mixed bytes) and each op reads or writes the whole thing.
-const char* const kBigFile = "bench_big_in.bin";
-const char* const kOutFile = "bench_big_out.bin";
+// In the OS temp folder, never in the repo or the folder the bench runs from,
+// and named by process id so benches running at the same time (each on its own
+// core) do not read, overwrite and delete each other's files. Removed at exit.
+const char* bench_file_name(const char* stem, char* buf, std::size_t size) {
+
+#if defined(_MSC_VER)
+    const unsigned long pid = (unsigned long)GetCurrentProcessId();
+#else
+    const unsigned long pid = (unsigned long)getpid();
+#endif
+    const char* dir = std::getenv("TMPDIR");
+    if (dir == NULL) {
+        dir = std::getenv("TEMP");
+    }
+    if (dir == NULL) {
+        dir = std::getenv("TMP");
+    }
+    if (dir == NULL) {
+        dir = "/tmp";
+    }
+    std::snprintf(buf, size, "%s/%s_%lu.bin", dir, stem, pid);
+    return buf;
+}
+
+const char* big_file() {
+
+    static char name[512];
+    return bench_file_name("bench_big_in", name, sizeof name);
+}
+
+const char* out_file() {
+
+    static char name[512];
+    return bench_file_name("bench_big_out", name, sizeof name);
+}
+
 const long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
 
 void make_big_file() {
@@ -1118,7 +1152,7 @@ void make_big_file() {
     for (long i = 0; i < kBigFileBytes; ++i) {
         bytes[(std::size_t)i] = (char)((i * 7 + 3) & 0xFF);
     }
-    FILE* f = std::fopen(kBigFile, "wb");
+    FILE* f = std::fopen(big_file(), "wb");
     if (f != NULL) {
         if (kBigFileBytes != 0) {
             std::fwrite(bytes.data(), 1, (std::size_t)kBigFileBytes, f);
@@ -1170,7 +1204,7 @@ uint64_t readfile_mystr(Bench& bench, long n) {
     for (long i = 0; i < n; ++i) {
         mymem_arena_clear(a);
         MyOffset at = mymem_offset_none();
-        if (!mymem_arena_read_file(a, kBigFile, &at)) {
+        if (!mymem_arena_read_file(a, big_file(), &at)) {
             return 0;
         }
         sum += (uint64_t)mymem_arena_get_used(a) +
@@ -1184,7 +1218,7 @@ uint64_t readfile_std(Bench& bench, long n) {
     uint64_t sum = 0;
     std::string& s = bench.str;
     for (long i = 0; i < n; ++i) {
-        if (!read_whole_std(kBigFile, &s)) {
+        if (!read_whole_std(big_file(), &s)) {
             return 0;
         }
         sum += std_sum(s);
@@ -1196,12 +1230,12 @@ uint64_t writefile_mystr(Bench& bench, long n) {
 
     MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
     MyOffset at = mymem_offset_none();
-    if (!mymem_arena_read_file(a, kBigFile, &at)) {
+    if (!mymem_arena_read_file(a, big_file(), &at)) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        if (!mymem_arena_write_file(a, kOutFile)) {
+        if (!mymem_arena_write_file(a, out_file())) {
             return 0;
         }
         sum += (uint64_t)mymem_arena_get_used(a);
@@ -1212,12 +1246,12 @@ uint64_t writefile_mystr(Bench& bench, long n) {
 uint64_t writefile_std(Bench& bench, long n) {
 
     std::string& s = bench.str;
-    if (!read_whole_std(kBigFile, &s)) {
+    if (!read_whole_std(big_file(), &s)) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        FILE* f = std::fopen(kOutFile, "wb");
+        FILE* f = std::fopen(out_file(), "wb");
         if (f == NULL) {
             return 0;
         }
@@ -2784,6 +2818,61 @@ uint64_t shake_split_interned_std(Bench& bench, long n) {
     return sum;
 }
 
+// Split into views, no string made: mystr_split's array of MyStrView against a
+// std::string_view find loop. The checksum is the same as the string rows': the
+// pieces counted, plus each one's length and first byte (0 when empty).
+uint64_t shake_split_views_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
+    const MyStr* text = shakespeare_load(a);
+    if (text == NULL) {
+        return 0;
+    }
+    const uint32_t mark = mymem_arena_get_used(a);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_pop_to(a, mymem_mark(mark));
+        uint32_t count = 0;
+        const MyStrView* parts = mystr_split(a, text, " ", &count);
+        if (parts == NULL) {
+            return 0;
+        }
+        sum += count;
+        for (uint32_t k = 0; k < count; ++k) {
+            sum += parts[k].len +
+                   (parts[k].len != 0 ? ((const uchar*)parts[k].data)[0] : 0);
+        }
+    }
+    return sum;
+}
+
+uint64_t shake_split_views_std(Bench&, long n) {
+
+    const std::string& text = shakespeare_text();
+    std::vector<std::string_view> views;
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        views.clear();
+        const std::string_view all(text);
+        std::size_t pos = 0;
+        for (;;) {
+            const std::size_t at = all.find(' ', pos);
+            const std::size_t end = at == std::string_view::npos ? all.size()
+                                                                 : at;
+            views.push_back(all.substr(pos, end - pos));
+            if (at == std::string_view::npos) {
+                break;
+            }
+            pos = at + 1;
+        }
+        sum += views.size();
+        for (const std::string_view& v : views) {
+            sum += v.size() + (v.empty() ? 0 : (uchar)v[0]);
+        }
+    }
+    return sum;
+}
+
 // Every shakespeare row, on one call, must return the same number: the pieces
 // counted plus their content sums. So the C, C++ and std sides, plain and
 // interned, load+split and split only, all produced the same pieces.
@@ -2798,7 +2887,9 @@ int shake_results_differ(Bench& bench) {
                              shake_split_mystr,
                              shake_split_std,
                              shake_split_interned_mystr,
-                             shake_split_interned_std};
+                             shake_split_interned_std,
+                             shake_split_views_mystr,
+                             shake_split_views_std};
     const uint64_t want = shake_load_split_std(bench, 1);
     int bad = want == 0;
     for (std::size_t k = 0; k < sizeof fns / sizeof fns[0]; ++k) {
@@ -3976,23 +4067,27 @@ int bench_main(int argc, char** argv) {
         {"shakespeare load+split (space) vs std::string",
          shake_load_split_mystr,
          shake_load_split_std,
-         2},
+         1},
         {"shakespeare load+split (space) vs std::string [Str]",
          shake_load_split_cpp,
          shake_load_split_std,
-         2},
+         1},
         {"shakespeare load+split interned vs unordered_set",
          shake_load_interned_mystr,
          shake_load_interned_std,
-         2},
+         1},
+        {"shakespeare split to views (space) vs string_view find loop",
+         shake_split_views_mystr,
+         shake_split_views_std,
+         1},
         {"shakespeare split only (space) vs find loop",
          shake_split_mystr,
          shake_split_std,
-         2},
+         1},
         {"shakespeare split only interned vs unordered_set",
          shake_split_interned_mystr,
          shake_split_interned_std,
-         2},
+         1},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
         {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
         {"ends_with (hit) vs ends_with [Str]",
@@ -4293,14 +4388,14 @@ int bench_main(int argc, char** argv) {
             double m = 0;
             double s = 0;
             if (rows[r].calls != 0) {
-                // File rows: interleaved, ten times the runs (see
-                // ns_per_unit_paired).
+                // File rows: interleaved, one call a run (each is tens of ms)
+                // (see ns_per_unit_paired).
                 ns_per_unit_paired(
                     clock,
                     [&] { return rows[r].mystr(bench, calls); },
                     [&] { return rows[r].std_(bench, calls); },
                     calls,
-                    tries * 10,
+                    tries,
                     &m,
                     &s,
                     &sink);
@@ -4353,8 +4448,8 @@ int bench_main(int argc, char** argv) {
         }
     }
     std::printf("\n(sink %llu)\n", (unsigned long long)sink);
-    std::remove(kBigFile);
-    std::remove(kOutFile);
+    std::remove(big_file());
+    std::remove(out_file());
     return fails;
 }
 

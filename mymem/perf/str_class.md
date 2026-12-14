@@ -1,63 +1,73 @@
 # mystr::Str vs std::string - clang-cl and MSVC, C++23
 
-Date 2026-12-14 03:39. Release, C++23, native Windows, x64. 50,000 calls per row. Both pinned to core 2, run one after the other. Desktop on mains power, High performance plan.
-Library and harness commit e66bb86 + uncommitted edits. Median of 61 whole runs per toolchain.
+Date 2026-12-14 04:05. Release, C++23, native Windows, x64. 50,000 calls per row. Both pinned to core 2, run one after the other, while the full benches ran on cores 3 and 4. Desktop on mains power, High performance plan.
+Library and harness commit 1ef9895 + uncommitted edits. Median of 11 whole runs per toolchain.
 A loss is a row under 1x in all runs (bold, listed first). A row under 1x whose range reaches 1x is within noise and carries a dagger (†).
 
 ## Losses, 64-byte pieces
 
-None.
+| operation | clang-cl mystr ns | clang-cl std ns | clang-cl speedup | clang-cl range | MSVC mystr ns | MSVC std ns | MSVC speedup | MSVC range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| to_i64 vs from_chars [Str] | 10.1 | 10.2 | 1.01x | 0.91-1.08x | 10.6 | 10.2 | **0.96x** | 0.95-0.98x |
 
 ## 64-byte pieces
 
 | operation | clang-cl mystr ns | clang-cl std ns | clang-cl speedup | clang-cl range | MSVC mystr ns | MSVC std ns | MSVC speedup | MSVC range |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| to_i64 vs from_chars [Str] | 9.7 | 9.6 | 0.99x† | 0.94-1.03x | 10.5 | 10.2 | 0.97x† | 0.94-1.02x |
-| len vs size() (in cache) [Str] | 0.300 | 0.300 | 1.00x | 0.75-1.00x | 0.500 | 0.500 | 1.00x | 1.00-1.00x |
-| sub vs string_view::substr [Str] | 2.7 | 3.5 | 1.30x | 0.90-1.62x | 2.8 | 3.2 | 1.14x | 0.74-1.29x |
-| to_u64 vs from_chars [Str] | 9.1 | 11.1 | 1.22x | 1.17-1.33x | 9.6 | 13.2 | 1.38x | 1.18-1.43x |
-| find (miss) vs find [Str] | 38.2 | 74.3 | 1.95x | 1.87-2.03x | 22.6 | 74.0 | 3.27x | 3.14-3.43x |
-| ends_with (hit) vs ends_with [Str] | 3.4 | 8.1 | 2.38x | 1.91-3.00x | 3.6 | 8.6 | 2.39x | 1.75-2.73x |
-| ends_with (miss) vs ends_with [Str] | 3.1 | 7.4 | 2.39x | 2.06-3.68x | 3.2 | 7.9 | 2.47x | 2.12-2.88x |
-| cmp (operator<) vs compare [Str] | 5.3 | 16.7 | 3.15x | 2.98-3.53x | 5.9 | 17.0 | 2.88x | 2.75-3.17x |
-| cmp vs compare [Str] | 5.3 | 16.7 | 3.15x | 2.98-3.45x | 4.9 | 17.2 | 3.51x | 3.15-3.82x |
-| rfind_any (hit) vs find_last_of [Str] | 14.2 | 53.9 | 3.80x | 3.49-4.22x | 17.0 | 56.4 | 3.32x | 3.15-3.54x |
-| rfind_any (miss) vs find_last_of [Str] | 14.1 | 53.7 | 3.81x | 3.65-4.42x | 16.7 | 56.0 | 3.35x | 3.21-3.61x |
-| hash vs std::hash [Str] | 65.0 | 249.0 | 3.83x | 2.49-4.17x | 67.6 | 248.4 | 3.67x | 3.13-3.96x |
-| new vs std::string [Str] | 41.1 | 178.7 | 4.35x | 4.12-4.73x | 43.6 | 179.8 | 4.12x | 3.78-4.48x |
-| to_i64 vs stoll [Str] | 9.7 | 45.0 | 4.64x | 4.50-4.83x | 10.4 | 44.7 | 4.30x | 4.21-4.44x |
-| to_u64 vs stoull [Str] | 8.9 | 43.3 | 4.87x | 4.71-5.00x | 9.6 | 43.3 | 4.51x | 4.35-4.69x |
-| eq vs == [Str] | 3.9 | 18.2 | 4.67x | 3.87-5.16x | 3.8 | 18.7 | 4.92x | 3.85-5.56x |
-| find (hit) vs find [Str] | 4.9 | 34.1 | 6.96x | 6.56-9.59x | 5.3 | 34.8 | 6.57x | 5.89-7.67x |
-| trim_left vs string_view trim [Str] | 4.6 | 57.9 | 12.59x | 9.77-14.35x | 4.1 | 57.9 | 14.12x | 9.18-15.49x |
-| trim_right vs string_view trim [Str] | 5.3 | 66.9 | 12.62x | 11.73-13.90x | 4.9 | 71.5 | 14.59x | 12.20-16.33x |
-| trim vs string_view trim [Str] | 6.5 | 89.4 | 13.75x | 12.36-14.62x | 5.9 | 93.8 | 15.90x | 14.37-16.73x |
+| len vs size() (in cache) [Str] | 0.400 | 0.300 | 0.75x† | 0.75-1.20x | 0.500 | 0.500 | 1.00x | 1.00-1.00x |
+| to_u64 vs from_chars [Str] | 10.0 | 9.5 | 0.95x† | 0.90-1.11x | 9.4 | 11.9 | 1.27x | 1.27-1.36x |
+| to_i64 vs from_chars [Str] | 10.1 | 10.2 | 1.01x | 0.91-1.08x | 10.6 | 10.2 | **0.96x** | 0.95-0.98x |
+| sub vs string_view::substr [Str] | 3.3 | 3.7 | 1.12x | 0.88-1.50x | 2.8 | 3.2 | 1.14x | 0.83-1.24x |
+| find (miss) vs find [Str] | 38.8 | 75.3 | 1.94x | 1.77-2.04x | 22.7 | 74.8 | 3.30x | 3.19-3.45x |
+| ends_with (hit) vs ends_with [Str] | 3.5 | 8.4 | 2.40x | 2.04-2.66x | 3.7 | 9.3 | 2.51x | 2.27-3.11x |
+| ends_with (miss) vs ends_with [Str] | 3.3 | 8.4 | 2.55x | 2.37-4.61x | 3.3 | 8.5 | 2.58x | 2.31-2.72x |
+| cmp (operator<) vs compare [Str] | 5.6 | 17.5 | 3.12x | 3.00-3.29x | 6.2 | 18.6 | 3.00x | 2.81-4.18x |
+| cmp vs compare [Str] | 5.6 | 17.9 | 3.20x | 2.93-3.75x | 5.1 | 17.4 | 3.41x | 3.22-3.63x |
+| rfind_any (hit) vs find_last_of [Str] | 14.4 | 54.4 | 3.78x | 3.38-4.19x | 17.5 | 56.4 | 3.22x | 3.20-3.36x |
+| rfind_any (miss) vs find_last_of [Str] | 15.0 | 58.4 | 3.89x | 3.69-4.90x | 17.4 | 56.3 | 3.24x | 3.19-3.71x |
+| hash vs std::hash [Str] | 66.1 | 252.6 | 3.82x | 3.48-3.96x | 68.8 | 248.2 | 3.61x | 3.32-3.84x |
+| new vs std::string [Str] | 41.4 | 187.1 | 4.52x | 4.10-4.64x | 43.7 | 182.8 | 4.18x | 3.92-4.60x |
+| to_i64 vs stoll [Str] | 9.9 | 47.1 | 4.76x | 4.57-5.45x | 10.6 | 44.8 | 4.23x | 4.09-4.32x |
+| to_u64 vs stoull [Str] | 9.6 | 43.9 | 4.57x | 4.51-6.15x | 9.4 | 43.2 | 4.60x | 4.60-4.72x |
+| eq vs == [Str] | 4.1 | 20.5 | 5.00x | 4.29-6.20x | 3.7 | 18.9 | 5.11x | 4.42-6.43x |
+| find (hit) vs find [Str] | 5.1 | 34.1 | 6.69x | 6.41-7.08x | 5.4 | 35.0 | 6.48x | 6.31-6.77x |
+| trim_left vs string_view trim [Str] | 5.0 | 59.8 | 11.96x | 8.80-12.57x | 4.1 | 59.4 | 14.49x | 10.64-15.56x |
+| trim_right vs string_view trim [Str] | 5.6 | 68.3 | 12.20x | 11.25-12.87x | 5.0 | 72.3 | 14.46x | 9.83-15.30x |
+| trim vs string_view trim [Str] | 7.1 | 100.2 | 14.11x | 12.06-15.19x | 5.9 | 91.0 | 15.42x | 14.14-16.04x |
 
 ## Losses, 8-byte pieces (SSO)
 
-None.
+| operation | clang-cl mystr ns | clang-cl std ns | clang-cl speedup | clang-cl range | MSVC mystr ns | MSVC std ns | MSVC speedup | MSVC range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| to_i64 vs from_chars [Str] | 9.8 | 9.9 | 1.01x | 0.97-1.03x | 10.6 | 10.2 | **0.96x** | 0.95-0.98x |
 
 ## 8-byte pieces (SSO)
 
 | operation | clang-cl mystr ns | clang-cl std ns | clang-cl speedup | clang-cl range | MSVC mystr ns | MSVC std ns | MSVC speedup | MSVC range |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| to_i64 vs from_chars [Str] | 9.7 | 9.6 | 0.99x† | 0.95-1.04x | 10.5 | 10.2 | 0.97x† | 0.94-1.01x |
-| len vs size() (in cache) [Str] | 0.300 | 0.300 | 1.00x | 0.75-1.00x | 0.500 | 0.500 | 1.00x | 0.90-1.14x |
-| ends_with (hit) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 0.79-1.36x | 1.200 | 1.500 | 1.25x | 1.04-1.33x |
-| ends_with (miss) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 1.00-1.18x | 1.200 | 1.500 | 1.25x | 1.00-1.50x |
-| to_u64 vs from_chars [Str] | 9.3 | 11.4 | 1.23x | 0.79-1.30x | 9.6 | 13.2 | 1.38x | 1.09-1.45x |
-| new vs std::string [Str] | 3.8 | 6.6 | 1.74x | 1.66-2.08x | 5.8 | 8.1 | 1.40x | 1.25-1.57x |
-| cmp (operator<) vs compare [Str] | 2.9 | 6.3 | 2.17x | 1.91-2.69x | 4.4 | 7.1 | 1.61x | 1.53-1.84x |
-| hash vs std::hash [Str] | 6.2 | 10.4 | 1.68x | 1.65-1.79x | 8.3 | 13.4 | 1.61x | 1.34-1.68x |
-| sub vs string_view::substr [Str] | 1.2 | 3.4 | 2.83x | 2.32-3.09x | 1.4 | 2.7 | 1.93x | 1.75-2.43x |
-| rfind_any (hit) vs find_last_of [Str] | 2.9 | 6.0 | 2.07x | 2.00-2.24x | 3.1 | 11.4 | 3.68x | 3.39-4.03x |
-| cmp vs compare [Str] | 2.9 | 6.3 | 2.17x | 2.10-3.43x | 2.7 | 6.9 | 2.56x | 2.39-2.81x |
-| find (hit) vs find [Str] | 3.5 | 11.9 | 3.40x | 2.74-4.20x | 4.0 | 12.9 | 3.23x | 2.59-3.42x |
-| eq vs == [Str] | 1.8 | 6.5 | 3.61x | 3.24-4.25x | 1.9 | 7.9 | 4.16x | 3.90-4.61x |
-| find (miss) vs find [Str] | 3.2 | 13.1 | 4.09x | 3.17-4.42x | 3.4 | 14.7 | 4.32x | 2.92-4.92x |
-| to_i64 vs stoll [Str] | 9.7 | 45.1 | 4.65x | 4.56-5.66x | 10.4 | 44.7 | 4.30x | 4.17-5.61x |
-| rfind_any (miss) vs find_last_of [Str] | 2.0 | 8.7 | 4.35x | 3.58-4.65x | 2.4 | 14.6 | 6.08x | 5.59-7.64x |
-| to_u64 vs stoull [Str] | 8.9 | 43.3 | 4.87x | 4.82-5.76x | 9.6 | 43.3 | 4.51x | 4.45-4.68x |
-| trim_left vs string_view trim [Str] | 3.1 | 26.2 | 8.45x | 8.12-9.12x | 2.2 | 24.4 | 11.09x | 6.75-12.05x |
-| trim_right vs string_view trim [Str] | 2.6 | 25.2 | 9.69x | 8.69-10.46x | 2.3 | 26.0 | 11.30x | 9.46-11.91x |
-| trim vs string_view trim [Str] | 5.4 | 53.8 | 9.96x | 9.56-13.96x | 3.9 | 56.3 | 14.44x | 13.83-16.89x |
+| to_u64 vs from_chars [Str] | 9.7 | 9.2 | 0.95x† | 0.90-1.12x | 9.4 | 12.2 | 1.30x | 1.23-1.31x |
+| to_i64 vs from_chars [Str] | 9.8 | 9.9 | 1.01x | 0.97-1.03x | 10.6 | 10.2 | **0.96x** | 0.95-0.98x |
+| len vs size() (in cache) [Str] | 0.300 | 0.300 | 1.00x | 1.00-1.00x | 0.500 | 0.500 | 1.00x | 0.80-1.00x |
+| shakespeare split only (space) vs find loop | 25568300.0 | 27907800.0 | 1.09x | 1.01-1.31x | 25852000.0 | 27301100.0 | 1.06x | 1.04-1.09x |
+| ends_with (hit) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 1.05-1.20x | 1.200 | 1.500 | 1.25x | 1.07-1.25x |
+| ends_with (miss) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 1.05-1.38x | 1.200 | 1.500 | 1.25x | 1.12-1.25x |
+| shakespeare load+split (space) vs std::string | 25975100.0 | 29686800.0 | 1.14x | 1.09-1.20x | 25857100.0 | 29299100.0 | 1.13x | 1.10-1.17x |
+| shakespeare load+split (space) vs std::string [Str] | 26367200.0 | 30588500.0 | 1.16x | 1.11-1.25x | 25916700.0 | 29260700.0 | 1.13x | 1.11-1.19x |
+| new vs std::string [Str] | 3.9 | 6.7 | 1.72x | 1.57-1.79x | 6.0 | 8.2 | 1.37x | 1.25-1.43x |
+| shakespeare split to views (space) vs string_view find loop | 17024000.0 | 26581200.0 | 1.56x | 1.53-1.62x | 15388100.0 | 27020900.0 | 1.76x | 1.74-1.79x |
+| hash vs std::hash [Str] | 6.4 | 11.0 | 1.72x | 1.53-1.82x | 8.5 | 13.4 | 1.58x | 1.58-1.65x |
+| cmp (operator<) vs compare [Str] | 2.9 | 6.6 | 2.28x | 1.46-2.71x | 4.3 | 7.1 | 1.65x | 1.60-1.77x |
+| sub vs string_view::substr [Str] | 1.2 | 3.4 | 2.83x | 2.19-3.09x | 1.4 | 2.7 | 1.93x | 1.88-2.08x |
+| rfind_any (hit) vs find_last_of [Str] | 2.8 | 5.9 | 2.11x | 1.91-2.19x | 3.0 | 11.1 | 3.70x | 3.56-5.58x |
+| cmp vs compare [Str] | 3.0 | 6.8 | 2.27x | 2.06-2.34x | 2.8 | 7.3 | 2.61x | 2.05-2.79x |
+| shakespeare split only interned vs unordered_set | 45394700.0 | 133444500.0 | 2.94x | 2.74-3.08x | 45832700.0 | 128808300.0 | 2.81x | 2.74-2.86x |
+| shakespeare load+split interned vs unordered_set | 48100500.0 | 141365800.0 | 2.94x | 2.79-3.29x | 45907700.0 | 131114000.0 | 2.86x | 2.79-2.95x |
+| find (hit) vs find [Str] | 3.7 | 13.5 | 3.65x | 3.33-3.86x | 4.0 | 13.0 | 3.25x | 2.70-3.48x |
+| rfind_any (miss) vs find_last_of [Str] | 2.2 | 7.2 | 3.27x | 3.13-3.57x | 2.4 | 14.6 | 6.08x | 5.62-7.07x |
+| eq vs == [Str] | 2.0 | 6.7 | 3.35x | 2.14-3.56x | 1.9 | 8.1 | 4.26x | 3.82-4.63x |
+| to_i64 vs stoll [Str] | 9.6 | 45.5 | 4.74x | 4.63-6.10x | 10.6 | 44.9 | 4.24x | 4.11-4.36x |
+| find (miss) vs find [Str] | 3.3 | 15.0 | 4.55x | 3.43-4.56x | 3.3 | 14.3 | 4.33x | 3.88-4.52x |
+| to_u64 vs stoull [Str] | 9.6 | 44.7 | 4.66x | 4.58-6.44x | 9.4 | 43.4 | 4.62x | 4.60-5.50x |
+| trim_left vs string_view trim [Str] | 3.3 | 26.9 | 8.15x | 7.94-11.36x | 2.4 | 24.9 | 10.38x | 7.11-11.62x |
+| trim_right vs string_view trim [Str] | 2.9 | 25.9 | 8.93x | 8.35-11.10x | 2.4 | 26.7 | 11.12x | 9.52-11.61x |
+| trim vs string_view trim [Str] | 5.9 | 55.1 | 9.34x | 9.17-11.92x | 3.8 | 56.4 | 14.84x | 13.84-14.84x |

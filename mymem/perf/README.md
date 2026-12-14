@@ -13,9 +13,10 @@ class (`mystr::Str`), and the suffix is the machine or toolchain.
   15 bytes. Build tree `build/msvc-wine-release`.
 - [c_msvc.md](c_msvc.md) and [c_clangcli.md](c_clangcli.md) — the full table
   on native Windows, MSVC and clang-cl, C++23, median of five runs.
-- [str_msvc.md](str_msvc.md) — the `[Str]` rows only: `mystr::Str` against
-  `std::string`, native Windows MSVC, C++23, median of five runs, written by
-  `str_page.py` from a runs directory.
+- [str_class.md](str_class.md) � `mystr::Str` against `std::string` (the
+  `[Str]` rows plus the shakespeare split rows), clang-cl and MSVC as
+  columns, losses first, from `str_vs_std_bench` (same harness, its own
+  program, pinned to core 2), written by `two_toolchain_page.py`.
 - [rapid_mac.md](rapid_mac.md) — mystr against the rapidstring C library,
   from the separate, opt-in program `perf/rapidstring/rapidstring_bench.c`
   (target `rapidstring_bench`). Median of three runs.

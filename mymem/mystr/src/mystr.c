@@ -3175,6 +3175,16 @@ static MYMEM_COLD uint32_t out_of_range(const char* what, const char* p,
                       what);
 }
 
+// The value of eight digit bytes (each 0 to 9, the first in the lowest byte):
+// pairs, then fours, then the eight, in three multiplies instead of eight
+// dependent multiply-adds.
+static inline uint64_t eight_digits(uint64_t d) {
+
+    d = (d * 10 + (d >> 8)) & 0x00ff00ff00ff00ffull;
+    d = (d * 100 + (d >> 16)) & 0x0000ffff0000ffffull;
+    return (d * 10000 + (d >> 32)) & 0xffffffffull;
+}
+
 // The digits [p, p+n) as a value no larger than `max`: 1 if they are,
 // 0 if a byte is not a digit or there are none, -1 if the value is over max.
 // For n of 19 or fewer, which is most numbers read from text: every digit
@@ -3211,9 +3221,7 @@ static int parse_digits19(const char* p, size_t n, uint64_t max,
         if ((d & 0xf0f0f0f0f0f0f0f0ull) != 0) {
             return 0;
         }
-        for (unsigned k = 0; k < 64; k += 8) {
-            v = v * 10 + ((d >> k) & 0xffu);
-        }
+        v = v * 100000000u + eight_digits(d);
     }
     for (; i < n; ++i) {
         const unsigned d = (unsigned)(uchar)p[i] - '0';

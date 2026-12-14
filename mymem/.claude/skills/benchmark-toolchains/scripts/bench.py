@@ -81,13 +81,16 @@ say('checks: ok')
 for i in range(1, runs + 1):
     started = time.time()
     try:
-        r = subprocess.run([exe], capture_output=True, timeout=timeout)
+        r = subprocess.run([exe], capture_output=True, timeout=timeout)  # stderr kept for a failure
     except subprocess.TimeoutExpired:
         say(f'run {i}/{runs}: TIMED OUT after {timeout} s')
         sys.exit(1)
     took = time.time() - started
     if r.returncode != 0:
         say(f'run {i}/{runs}: FAILED (exit {r.returncode}, {took:.0f} s)')
+        err = r.stderr.decode('utf-8', 'replace').strip()
+        if err:
+            say(err)
         sys.exit(1)
     out = os.path.join(d, f'run{i}.txt')
     with open(out, 'wb') as f:
