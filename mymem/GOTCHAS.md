@@ -62,8 +62,8 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
 - `mystr_pos` is `mystr::Pos` in C++; `pos_sum` has an overload for it.
 - Files are CRLF in git. Editing with PowerShell `Set-Content` rewrites line
   endings and once produced a 144-line bogus diff; use binary mode.
-- **Size constants.** `mymem.h` defines `MYMEM_KIB` (1024u) and `MYMEM_MIB`
-  (1024u * `MYMEM_KIB`). Write arena and buffer sizes with them
+  - **Size constants.** `mymem.h` defines `MYMEM_KIB` (1024u), `MYMEM_MIB`
+  (1048576, 1 MiB) and `MYMEM_GIB` (1073741824, 1 GiB). Write arena and buffer sizes with them
   (`64u * MYMEM_KIB`, `4u * MYMEM_MIB`), never `1u << 20`. Bit positions
   (`1 << 63`) and scale factors (`mystr_test.c`'s `(double)(1u << 12)`) stay.
 - **Debug pages.** `perf/*_debug.md` hold the unoptimised numbers: the losses
