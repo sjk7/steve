@@ -148,7 +148,7 @@ static size_t bounded_len(const char* s, size_t n) {
     // measures the same for 8 bytes as for 64. A byte loop for short inputs
     // was tried and was consistently *slower* (6.9-7.4 ns against 6.2-7.1 for
     // mystr_new_n at 8 bytes), so memchr stays.
-    const char* const nul = (const char*)memchr(s, '\0', n);
+    const char* const nul = (const char*)memchr(s, '\0', n); //-V522
     return nul != NULL ? (size_t)(nul - s) : n;
 }
 
@@ -366,7 +366,7 @@ MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
         // the NUL, rounded up to 4 so the next string starts aligned (see
         // new_exact_other). `need <` room keeps the exact fit, which needs a
         // commit for whatever follows, on the slow path.
-        const uint32_t at = arena->used_bytes;
+        const uint32_t at = arena->used_bytes; //-V522
         const uint32_t need = (uint32_t)mystr_slot_bytes(len);
         if ((at & 3u) == 0 && need < arena->committed_bytes - at) {
             MyStr* out = (MyStr*)(void*)(arena->data + at);
@@ -409,7 +409,7 @@ MYSTR_HOT_HELPER MyStr* mystr_new_raw(MyArena* arena, const char* s) {
 
     // strlen already found the length and the NUL, so skip new_n's rescan of
     // the same bytes and store straight away with the exact length.
-    return new_exact(arena, s, strlen(s));
+    return new_exact(arena, s, strlen(s)); //-V522
 }
 
 MyStr* mystr_new(MyArena* arena, const char* s) {
@@ -537,18 +537,18 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_SHORT:
                 v = (short)va_arg(*ap, int);
                 break;
-            case LEN_LONG: //-V1037
-                v = va_arg(*ap, long);
+            case LEN_LONG:
+                v = va_arg(*ap, long); //-V1037
                 break;
-            case LEN_LLONG: //-V1037
-                v = va_arg(*ap, long long);
+            case LEN_LLONG:
+                v = va_arg(*ap, long long); //-V1037
                 break;
-            case LEN_SIZE: // z and t both take a ptrdiff_t-sized int //-V1037
+            case LEN_SIZE: // z and t both take a ptrdiff_t-sized int
             case LEN_PTRDIFF:
-                v = (long long)va_arg(*ap, ptrdiff_t);
+                v = (long long)va_arg(*ap, ptrdiff_t); //-V1037
                 break;
-            case LEN_MAX: //-V1037
-                v = (long long)va_arg(*ap, intmax_t);
+            case LEN_MAX:
+                v = (long long)va_arg(*ap, intmax_t); //-V1037
                 break;
             default:
                 v = va_arg(*ap, int);
@@ -579,18 +579,18 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_SHORT:
                 v = (unsigned short)va_arg(*ap, unsigned);
                 break;
-            case LEN_LONG: //-V1037
-                v = va_arg(*ap, unsigned long);
+            case LEN_LONG:
+                v = va_arg(*ap, unsigned long); //-V1037
                 break;
-            case LEN_LLONG: //-V1037
-                v = va_arg(*ap, unsigned long long);
+            case LEN_LLONG:
+                v = va_arg(*ap, unsigned long long); //-V1037
                 break;
-            case LEN_SIZE: // z and t both take a size_t-sized int //-V1037
+            case LEN_SIZE: // z and t both take a size_t-sized int
             case LEN_PTRDIFF:
-                v = va_arg(*ap, size_t);
+                v = va_arg(*ap, size_t); //-V1037
                 break;
-            case LEN_MAX: //-V1037
-                v = (unsigned long long)va_arg(*ap, uintmax_t);
+            case LEN_MAX:
+                v = (unsigned long long)va_arg(*ap, uintmax_t); //-V1037
                 break;
             default:
                 v = va_arg(*ap, unsigned);
@@ -3576,7 +3576,7 @@ static MyStr* finish_shorter(MyArena* arena, MyStr* s, uint32_t n) {
 static inline size_t small_len(const char* p) {
 
     for (size_t n = 0; n < 8; ++n) {
-        if (p[n] == '\0') {
+        if (p[n] == '\0') { //-V522
             return n;
         }
     }

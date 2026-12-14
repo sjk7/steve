@@ -109,11 +109,12 @@ int main(void) {
         walked += mystr_len(w);
     }
     printf("walked total: %llu\n", (unsigned long long)walked);
-    check(walked == want, "walking the arena sees every head"); //-V547
+    check(walked == want, "walking the arena sees every head");
 
     /* 5. The bytes sit right after the head, at a fixed offset. */
-    check(mystr_cstr(s) == (const char*)(const void*)s + MYSTR_HEADER_BYTES,
-          "the bytes follow the head");
+    const char* const after_head = (const char*)(const void*)s +
+                                   MYSTR_HEADER_BYTES;
+    check(mystr_cstr(s) == after_head, "the bytes follow the head"); //-V547
 
     mymem_arena_destroy(arena);
     if (failures == 0) {

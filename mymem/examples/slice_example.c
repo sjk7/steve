@@ -107,12 +107,12 @@ static void keep_offsets(MyArena* arena) {
     /* ... later, perhaps after mymem_arena_load into another arena ... */
     MySlice* again = mymem_slice_at(arena, offset, length);
     MySlice* past = mymem_slice_at(arena, offset, 100);
+    check(again != NULL && memcmp(mymem_slice_data(again), "payload", 7) == 0,
+          "slice_at rebuilds the view from offset and length");
     print_slice("again", again);
     printf("    slice_at past the used bytes: %s\n      why: %s\n",
            past == NULL ? "NULL" : "?",
            mymem_last_error());
-    check(again != NULL && memcmp(mymem_slice_data(again), "payload", 7) == 0,
-          "slice_at rebuilds the view from offset and length");
     check(past == NULL, "slice_at refuses bytes that are not used");
 }
 

@@ -1556,8 +1556,8 @@ SEARCH_ROW(rfind_char_miss, pos_sum(mystr_rfind_char(s, 'z').v),
            std_pos_sum(s.rfind('z')))
 SEARCH_ROW(find_any_hit, pos_sum(mystr_find_any(s, ":;").v),
            std_pos_sum(s.find_first_of(":;")))
-SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;").v),
-           std_pos_sum(s.find_first_of("#;"))) //-V1119
+SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;").v), //-V1119
+           std_pos_sum(s.find_first_of("#;")))
 #if defined(__cpp_lib_string_contains)
 SEARCH_ROW(contains_hit, 1 + (uint64_t)mystr_contains(s, ":x"),
            1 + (uint64_t)s.contains(":x"))
@@ -2495,8 +2495,8 @@ SEARCH_ROW(find_not_any_miss, pos_sum(mystr_find_not_any(s, "k:x0123456789").v),
            std_pos_sum(s.find_first_not_of("k:x0123456789")))
 SEARCH_ROW(rfind_any_hit, pos_sum(mystr_rfind_any(s, ":;").v),
            std_pos_sum(s.find_last_of(":;")))
-SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;").v),
-           std_pos_sum(s.find_last_of("#;"))) //-V1119
+SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;").v), //-V1119
+           std_pos_sum(s.find_last_of("#;")))
 SEARCH_ROW(rfind_not_any_hit, pos_sum(mystr_rfind_not_any(s, "x").v),
            std_pos_sum(s.find_last_not_of("x")))
 SEARCH_ROW(rfind_not_any_miss,

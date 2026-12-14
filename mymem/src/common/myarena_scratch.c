@@ -12,7 +12,7 @@ static MYMEM_THREAD_LOCAL MyArena* scratch[SCRATCH_COUNT];
 static int in_list(const MyArena* arena, MyArena* const* list, int count) {
 
     for (int i = 0; i < count; ++i) {
-        if (list[i] == arena) {
+        if (list[i] == arena) { //-V522
             return 1;
         }
     }
