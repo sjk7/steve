@@ -236,8 +236,12 @@ int mymem_failure_test_main(void) {
     expect_null("push_zero too big",
                 mymem_arena_push_zero(a, 1, mymem_count(7), mymem_align(1)));
     expect_null("push_copy too big",
-                mymem_arena_push_copy(
-                    a, "abcdefg", 1, mymem_count(7), mymem_align(1))); //-V666
+                mymem_arena_push_copy( //-V666
+                    a,
+                    "abcdefg",
+                    1,
+                    mymem_count(7),
+                    mymem_align(1)));
     expect_null("push_str too big", mymem_arena_push_str(a, "abcdef"));
     expect_null("push_strn too big", mymem_arena_push_strn(a, "abcdefgh", 6));
     expect_null("push_fmt too big", mymem_arena_push_fmt(a, "%d", 1234567));

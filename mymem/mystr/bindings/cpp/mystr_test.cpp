@@ -399,7 +399,10 @@ void check_failed(MyArena* a) {
         EXPECT(s.size() == 0 && s.length() == 0 && s.empty());
         EXPECT(s.c_str() != NULL && s.c_str()[0] == '\0');
         EXPECT(std::strcmp(s.c_str(), "") == 0);
-        EXPECT(s == "" && !(s != "") && s != "x");
+        EXPECT(s == "");
+        EXPECT(!(s != ""));
+        EXPECT(s != "x");
+        EXPECT(!(s == "x"));
         EXPECT(s.hash() == mystr::Str::make(a, "").hash());
         EXPECT(s.find("").offset() == 0 && s.find("").found());
         EXPECT(s.find("x").none() && s.rfind("x").none());

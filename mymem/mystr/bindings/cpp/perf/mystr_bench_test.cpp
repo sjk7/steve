@@ -102,6 +102,12 @@
 #if defined(_MSC_VER)
 #include <crtdbg.h>
 #include <windows.h>
+
+// Rows are made by macros, and rows that time the same mystr call against two
+// different std calls (or the same std call twice) have equal bodies on
+// purpose: PVS-Studio V524 is expected for them.
+//-V:SEARCH_ROW:524 //-V:STRING_VIEW_ROW:524 //-V:VIEW_ROW:524
+//-V:PARSE_ROW:524 //-V:PARSE_VIEW_ROW:524
 #endif
 
 namespace {
@@ -1551,7 +1557,7 @@ SEARCH_ROW(rfind_char_miss, pos_sum(mystr_rfind_char(s, 'z').v),
 SEARCH_ROW(find_any_hit, pos_sum(mystr_find_any(s, ":;").v),
            std_pos_sum(s.find_first_of(":;")))
 SEARCH_ROW(find_any_miss, pos_sum(mystr_find_any(s, "#;").v),
-           std_pos_sum(s.find_first_of("#;")))
+           std_pos_sum(s.find_first_of("#;"))) //-V1119
 #if defined(__cpp_lib_string_contains)
 SEARCH_ROW(contains_hit, 1 + (uint64_t)mystr_contains(s, ":x"),
            1 + (uint64_t)s.contains(":x"))
@@ -1759,14 +1765,14 @@ uint64_t join_std(Bench& bench, long n) {
 
     std::vector<std::string>& kept = bench.strings;
     kept.clear();
-    kept.reserve((std::size_t)(n / kJoinGroup + 1));
+    kept.reserve((std::size_t)(n / kJoinGroup + 1)); //-V1028
     const char* sep = ", ";
     uint64_t sum = 0;
     for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
         const std::size_t sep_len = std::strlen(sep);
         std::size_t total = sep_len * (std::size_t)(kJoinGroup - 1);
         for (long k = 0; k < kJoinGroup; ++k) {
-            total += bench.pieces[(std::size_t)(i + k)].size();
+            total += bench.pieces[(std::size_t)(i + k)].size(); //-V1028
         }
         std::string out;
         out.reserve(total);
@@ -1774,7 +1780,7 @@ uint64_t join_std(Bench& bench, long n) {
             if (k != 0) {
                 out.append(sep, sep_len);
             }
-            out += bench.pieces[(std::size_t)(i + k)];
+            out += bench.pieces[(std::size_t)(i + k)]; //-V1028
         }
         kept.push_back(std::move(out));
         sum += std_sum(kept.back());
@@ -2490,7 +2496,7 @@ SEARCH_ROW(find_not_any_miss, pos_sum(mystr_find_not_any(s, "k:x0123456789").v),
 SEARCH_ROW(rfind_any_hit, pos_sum(mystr_rfind_any(s, ":;").v),
            std_pos_sum(s.find_last_of(":;")))
 SEARCH_ROW(rfind_any_miss, pos_sum(mystr_rfind_any(s, "#;").v),
-           std_pos_sum(s.find_last_of("#;")))
+           std_pos_sum(s.find_last_of("#;"))) //-V1119
 SEARCH_ROW(rfind_not_any_hit, pos_sum(mystr_rfind_not_any(s, "x").v),
            std_pos_sum(s.find_last_not_of("x")))
 SEARCH_ROW(rfind_not_any_miss,
@@ -3228,7 +3234,7 @@ std::string std_url_decode(const std::string& s) {
             out += s[i];
             continue;
         }
-        if (s.size() - i < 3) {
+        if (s.size() - i < 3) { //-V658
             return std::string();
         }
         const int hi = std_hex_value((unsigned char)s[i + 1]);
@@ -3281,17 +3287,17 @@ std::string std_wrap(const std::string& s, std::size_t width) {
     std::size_t space = std::string::npos;
     for (std::size_t i = 0; i <= out.size(); ++i) {
         const bool end = i == out.size();
-        if (!end && out[i] != ' ' && out[i] != '\n') {
+        if (!end && out[i] != ' ' && out[i] != '\n') { //-V557
             continue;
         }
-        if (i - line > width && space != std::string::npos) {
+        if (i - line > width && space != std::string::npos) { //-V658
             out[space] = '\n';
             line = space + 1;
         }
         if (end) {
             break;
         }
-        if (out[i] == '\n') {
+        if (out[i] == '\n') { //-V557
             line = i + 1;
             space = std::string::npos;
         } else {
@@ -3566,8 +3572,9 @@ int run_checks() {
 
     // Fmt, against the same expression the std side uses.
     const long v = 42;
-    const MyStr* made = mystr_fmt(a, "item %ld;", v % kPieceMax);
-    const std::string fmt_ref = "item " + std::to_string(v % kPieceMax) + ";";
+    const long item = v % kPieceMax; //-V1064 (v is small on purpose)
+    const MyStr* made = mystr_fmt(a, "item %ld;", item);
+    const std::string fmt_ref = "item " + std::to_string(item) + ";";
     if (!mystr_ok(made) ||
         std::strcmp(mystr_cstr(made), fmt_ref.c_str()) != 0) {
         std::fprintf(stderr, "  fmt disagrees with std::to_string\n");
@@ -3961,11 +3968,11 @@ int run_checks() {
                         icount == kept.size();
             std::unordered_set<const MyStr*> distinct;
             for (uint32_t k = 0; same && k < count; ++k) {
-                same = mystr_len(plain[k]) == kept[k].size() &&
+                same = mystr_len(plain[k]) == kept[k].size() && //-V522
                        std::memcmp(mystr_cstr(plain[k]),
                                    kept[k].data(),
                                    kept[k].size()) == 0 &&
-                       mystr_eq(uniq[k], plain[k]) != 0;
+                       mystr_eq(uniq[k], plain[k]) != 0; //-V522
                 distinct.insert(uniq[k]);
             }
             if (!same || distinct.size() != seen.size()) {
@@ -4425,35 +4432,21 @@ int bench_main(int argc, char** argv) {
             const uint64_t before = sink;
             double m = 0;
             double s = 0;
-            if (rows[r].calls != 0) {
-                // File rows: interleaved, one call a run (each is tens of ms)
-                // (see ns_per_unit_paired).
-                ns_per_unit_paired(
-                    clock,
-                    [&] { return rows[r].mystr(bench, calls); },
-                    [&] { return rows[r].std_(bench, calls); },
-                    calls,
-                    tries,
-                    &m,
-                    &s,
-                    &sink);
-            } else {
-                // Interleaved, as the file rows already were: timing all the
-                // mystr runs and then all the std runs lets any drift over the
-                // row (a frequency step, the input warming in cache) land on
-                // one side. A pair per run puts both sides under the same
-                // conditions, which is what makes a 5% difference mean
-                // something.
-                ns_per_unit_paired(
-                    clock,
-                    [&] { return rows[r].mystr(bench, calls); },
-                    [&] { return rows[r].std_(bench, calls); },
-                    calls,
-                    tries,
-                    &m,
-                    &s,
-                    &sink);
-            }
+            // Interleaved for every row, the file rows (one call a run, each
+            // tens of ms) and the rest alike (see ns_per_unit_paired): timing
+            // all the mystr runs and then all the std runs lets any drift over
+            // the row (a frequency step, the input warming in cache) land on
+            // one side. A pair per run puts both sides under the same
+            // conditions, which is what makes a 5% difference mean something.
+            ns_per_unit_paired(
+                clock,
+                [&] { return rows[r].mystr(bench, calls); },
+                [&] { return rows[r].std_(bench, calls); },
+                calls,
+                tries,
+                &m,
+                &s,
+                &sink);
             std::printf("%-24s %12.1f %12.1f %9.2fx\n",
                         rows[r].label,
                         m,

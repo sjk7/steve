@@ -82,7 +82,7 @@ static void borrow(MyArena* arena) {
 static void intern(MyArena* arena) {
 
     const MyInterned first = mystr_intern(arena, "content-type");
-    const MyInterned again = mystr_intern(arena, "content-type");
+    const MyInterned again = mystr_intern(arena, "content-type"); //-V656
     const MyInterned other = mystr_intern(arena, "content-length");
 
     printf("    same bytes -> same pointer: %s\n",

@@ -214,7 +214,7 @@ static void when_it_fails(void) {
     const uint32_t short_add = mystr_builder_add_cstr(b,
                                                       "too long for 24 bytes");
     const MyStr* s = mystr_builder_end(b);
-    printf("    short: add -> %d, end -> %s\n",
+    printf("    short: add -> %u, end -> %s\n",
            short_add,
            !mystr_ok(s) ? "failed" : "a string");
     printf("    mymem_last_error(): %s\n", mymem_last_error());
@@ -228,7 +228,7 @@ static void when_it_fails(void) {
     const uint32_t first = mystr_builder_add_cstr(b, long_text);
     const uint32_t later = mystr_builder_add_cstr(b, "!");
     s = mystr_builder_end(b);
-    printf("    long:  add -> %d, a later add -> %d, end -> %s\n",
+    printf("    long:  add -> %u, a later add -> %u, end -> %s\n",
            first,
            later,
            !mystr_ok(s) ? "failed" : "a string");

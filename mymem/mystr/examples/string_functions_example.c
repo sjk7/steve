@@ -46,12 +46,12 @@ static void comparing(MyArena* arena) {
     MyStr* shout = mystr_new(arena, "QUIT");
 
     printf("  comparing\n");
-    printf("    eq_cstr(cmd, \"quit\")   %d\n", mystr_eq_cstr(cmd, "quit"));
+    printf("    eq_cstr(cmd, \"quit\")   %u\n", mystr_eq_cstr(cmd, "quit"));
     printf("    cmp(b, abc)            %s\n",
            mystr_cmp(b, abc) < 0 ? "b first" : "abc first (a < b)");
     printf("    cmp_len(b, abc)        %s\n",
            mystr_cmp_len(b, abc) < 0 ? "b first (shorter)" : "abc first");
-    printf("    eq_nocase(quit, QUIT)  %d\n", mystr_eq_nocase(cmd, shout));
+    printf("    eq_nocase(quit, QUIT)  %u\n", mystr_eq_nocase(cmd, shout));
     CHECK(mystr_eq_cstr(cmd, "quit"));
     CHECK(mystr_cmp(b, abc) > 0);
     CHECK(mystr_cmp_len(b, abc) < 0);
@@ -85,10 +85,10 @@ static void searching(MyArena* arena) {
     printf("    find_char('/')         %u\n", mystr_find_char(path, '/').v);
     printf("    rfind_char('/')        %u\n", mystr_rfind_char(path, '/').v);
     printf("    find_any(\"._\")         %u\n", mystr_find_any(path, "._").v);
-    printf("    contains(\"local\")      %d\n", mystr_contains(path, "local"));
-    printf("    starts_with(\"/usr\")    %d\n",
+    printf("    contains(\"local\")      %u\n", mystr_contains(path, "local"));
+    printf("    starts_with(\"/usr\")    %u\n",
            mystr_starts_with(path, "/usr"));
-    printf("    ends_with(\".a\")        %d\n", mystr_ends_with(path, ".a"));
+    printf("    ends_with(\".a\")        %u\n", mystr_ends_with(path, ".a"));
     printf("    count(\"l\")             %u\n", mystr_count(path, "l"));
     printf("    find(\"bin\") == NPOS    %d\n",
            mystr_find(path, "bin").v == MYSTR_NPOS);

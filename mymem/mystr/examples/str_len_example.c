@@ -20,6 +20,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/* mystr_len reads the head, and so does MYSTR_HEAD: the check compares the
+ * two on purpose. */
+//-V:MYSTR_HEAD:501
+
 static int failures = 0;
 
 static void check(int ok, const char* what) {
@@ -105,7 +109,7 @@ int main(void) {
         walked += mystr_len(w);
     }
     printf("walked total: %llu\n", (unsigned long long)walked);
-    check(walked == want, "walking the arena sees every head");
+    check(walked == want, "walking the arena sees every head"); //-V547
 
     /* 5. The bytes sit right after the head, at a fixed offset. */
     check(mystr_cstr(s) == (const char*)(const void*)s + MYSTR_HEADER_BYTES,

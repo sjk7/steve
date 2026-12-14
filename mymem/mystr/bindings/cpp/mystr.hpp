@@ -77,7 +77,7 @@ class View {
     uint32_t size() const noexcept { return v.len; }
     uint32_t length() const noexcept { return size(); }
     bool empty() const noexcept { return v.len == 0; }
-    const uchar* begin() const noexcept { return v.data; }
+    const uchar* begin() const noexcept { return v.data; } //-V524
     const uchar* end() const noexcept { return v.data + v.len; }
 
 #ifdef MYSTR_CPP_HAS_STRING_VIEW
