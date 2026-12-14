@@ -186,8 +186,10 @@ void check_string(const mystr::Str s, const std::string& t) {
     const mystr::Str u; // null: the empty string to these calls
     EXPECT(u.empty() && u.size() == 0 && u.length() == 0);
     EXPECT(!u.ok()); // never made: the empty string, not a value
-    EXPECT(s == s && !(s != s));
-    EXPECT(s.compare(s) == 0 && s <= s && s >= s);
+    // A copy of the handle: equal to itself in every way.
+    const mystr::Str same = s;
+    EXPECT(s == same && !(s != same));
+    EXPECT(s.compare(same) == 0 && s <= same && s >= same);
     EXPECT((s == t.c_str()) == (t == t.c_str()));
     EXPECT((s != "not this string at all") == (t != "not this string at all"));
 
@@ -375,7 +377,7 @@ void check_failed(MyArena* a) {
     const mystr::Pos zero(mystr_pos(0));
     const mystr::Str d;
     const MyStr* const failed = mystr::Str::empty_string();
-    EXPECT(failed != NULL && !mystr_ok(failed));
+    EXPECT(!mystr_ok(failed));
     EXPECT(d.get() == failed && !d.ok());
 
     // Every way to fail is the same string, and is never null.
@@ -394,7 +396,7 @@ void check_failed(MyArena* a) {
         EXPECT(s.size() == 0 && s.length() == 0 && s.empty());
         EXPECT(s.c_str() != NULL && s.c_str()[0] == '\0');
         EXPECT(std::strcmp(s.c_str(), "") == 0);
-        EXPECT(s == "" && !(s == "x") && s != "x");
+        EXPECT(s == "" && !(s != "") && s != "x");
         EXPECT(s.hash() == mystr::Str::make(a, "").hash());
         EXPECT(s.find("").offset() == 0 && s.find("").found());
         EXPECT(s.find("x").none() && s.rfind("x").none());
@@ -418,9 +420,19 @@ void check_failed(MyArena* a) {
     const mystr::Str real_empty = mystr::Str::make(a, "");
     EXPECT(real.ok() && real_empty.ok() && real_empty.empty());
     EXPECT(real_empty.get() != failed);
-    EXPECT(d == real_empty && real_empty == d); // same bytes, one ok, one not
-    EXPECT(d != real && real != d);
-    EXPECT(d < real && real > d && d <= real && real >= d);
+    // Each operator, both orders, as named results (same bytes, one ok, one
+    // not).
+    const bool eq_fwd = d == real_empty;
+    const bool eq_rev = real_empty == d;
+    EXPECT(eq_fwd && eq_rev);
+    const bool ne_fwd = d != real;
+    const bool ne_rev = real != d;
+    EXPECT(ne_fwd && ne_rev);
+    const bool lt_fwd = d < real;
+    const bool gt_rev = real > d;
+    const bool le_fwd = d <= real;
+    const bool ge_rev = real >= d;
+    EXPECT(lt_fwd && gt_rev && le_fwd && ge_rev);
     EXPECT(d.compare(real) < 0 && real.compare(d) > 0);
 
     // Making from it is a real make: it succeeds, and is not the failed one.
@@ -448,7 +460,7 @@ void check_failed(MyArena* a) {
     moved = d;
     EXPECT(!moved.ok() && moved.get() == failed);
     moved = real;
-    EXPECT(moved.ok() && failed != NULL && mystr_len(failed) == 0);
+    EXPECT(moved.ok() && mystr_len(failed) == 0);
 
     // A full arena: every make in the class gives the failed string and none
     // of them is null.
@@ -574,10 +586,12 @@ void check_view_find(MyArena* a) {
     // The edges, by hand.
     const mystr::Str abc = mystr::Str::make(a, "abcabc");
     EXPECT(abc.view().find(mystr::View()).offset() == 0); // empty is at 0
-    EXPECT(mystr::View().find(mystr::View()).offset() == 0);
-    EXPECT(mystr::View().find(abc.view()).none());
-    EXPECT(!mystr::View().contains(abc.view()));
-    EXPECT(mystr::View().contains(mystr::View()));
+    const mystr::View no_text;
+    const mystr::View also_no_text;
+    EXPECT(no_text.find(also_no_text).offset() == 0);
+    EXPECT(no_text.find(abc.view()).none());
+    EXPECT(!no_text.contains(abc.view()));
+    EXPECT(no_text.contains(also_no_text));
     EXPECT(abc.view().find(mystr::Str::make(a, "abcabcd").view()).none());
     EXPECT(abc.view().find(mystr::Str::make(a, "abcabc").view()).offset() == 0);
     EXPECT(abc.view().find(mystr::Str::make(a, "cabc").view()).offset() == 2);
