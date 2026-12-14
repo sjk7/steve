@@ -136,16 +136,22 @@ if(MYMEM_STRICT_WARNINGS)
     if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # clang-cl reads -Wall as /Wall, which is -Weverything; /W4 is
         # -Wall -Wextra.
-        set(MYMEM_WARNING_FLAGS /W4 -Wshadow -Wcast-align -Wconversion
-                                -Wsign-conversion)
+        # clang-cl ignores -pedantic-errors (unknown argument), so the same
+        # thing is spelled out.
+        set(MYMEM_WARNING_FLAGS /W4 -Wpedantic -Werror=pedantic -Wshadow
+                                -Wcast-align -Wconversion -Wsign-conversion)
     elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        set(MYMEM_WARNING_FLAGS -Wall -Wextra -Wshadow -Wcast-align
-                                -Wconversion -Wsign-conversion)
+        # -pedantic-errors: code that is not standard C is an error, as
+        # MSVC's /permissive- makes it below.
+        set(MYMEM_WARNING_FLAGS -Wall -Wextra -pedantic-errors -Wshadow
+                                -Wcast-align -Wconversion -Wsign-conversion)
     elseif(MSVC)
         # /W4 leaves the int-to-size_t class (C4267, a /W3 warning) off;
         # these three are the conversion warnings, named so the MSVC build
         # sees what clang-cl's -Wconversion sees. /WX makes them errors.
-        set(MYMEM_WARNING_FLAGS /W4 /w44244 /w44267 /w44245)
+        # /permissive- is MSVC's -Wpedantic: standard C/C++ only, none of
+        # Microsoft's non-conforming extensions.
+        set(MYMEM_WARNING_FLAGS /W4 /permissive- /w44244 /w44267 /w44245)
     else()
         set(MYMEM_WARNING_FLAGS "")
     endif()
