@@ -62,10 +62,34 @@ else()
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
+# The NULL-argument checks, in a program of their own built with NDEBUG in every
+# configuration: a Debug build of the class asserts on a NULL arena or text, so
+# those cases cannot run beside the rest of the tests there. This is what a
+# release caller sees.
+add_executable(mystr_cpp_null_test mystr_null_test.cpp)
+target_include_directories(mystr_cpp_null_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mystr_cpp_null_test PRIVATE mystr::mystr mymem::cpp)
+target_compile_definitions(mystr_cpp_null_test PRIVATE NDEBUG)
+set_target_properties(mystr_cpp_null_test PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(mystr_cpp_null_test PRIVATE
+        /W4 /EHsc -Wconversion -Wsign-conversion -Wno-format-security)
+elseif(MSVC)
+    target_compile_options(mystr_cpp_null_test PRIVATE
+        /W4 /EHsc /w44244 /w44267 /w44245)
+else()
+    target_compile_options(mystr_cpp_null_test PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+
 if(MYMEM_BUILD_TESTS)
     add_test(NAME example_cpp_mystr COMMAND mystr_cpp_example)
     add_test(NAME examples_cpp_mystr COMMAND mystr_examples)
     add_test(NAME test_cpp_mystr COMMAND mystr_cpp_test)
+    add_test(NAME test_cpp_mystr_null COMMAND mystr_cpp_null_test)
     if(CMAKE_CROSSCOMPILING_EMULATOR AND MYMEM_WINE AND MYMEM_WINE_ENSURE_SERVER)
         set_tests_properties(example_cpp_mystr test_cpp_mystr
             PROPERTIES FIXTURES_REQUIRED wine_server)
@@ -86,6 +110,16 @@ endif()
 # Two programs from one harness: mystr_bench_test (everything) and
 # str_vs_std_bench (only the mystr::Str rows against std::string, built from
 # its own file so it can be run alone, and pinned to its own core).
+# A Debug tree builds the benchmarks unoptimised, with symbols, to match its
+# Debug library (the harness refuses to time an optimised harness against an
+# unoptimised library, and MSVC will not take /O2 beside Debug's /RTC1). Any
+# other build type is optimised. Either can be forced with the option.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(MYMEM_BENCH_UNOPTIMISED_DEFAULT ON)
+else()
+    set(MYMEM_BENCH_UNOPTIMISED_DEFAULT OFF)
+endif()
+option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debug library" ${MYMEM_BENCH_UNOPTIMISED_DEFAULT})
 foreach(bench_tgt mystr_bench_test str_vs_std_bench)
     add_executable(${bench_tgt} perf/${bench_tgt}.cpp)
     # mymem::cpp for "mymem.hpp" (the Str rows' arenas), as the example does.
@@ -111,8 +145,7 @@ foreach(bench_tgt mystr_bench_test str_vs_std_bench)
     # timed is the unoptimised code a debugger would step through. That has to be
     # asked for explicitly, and MYSTR_BENCH_ALLOW_UNOPTIMISED then waives the
     # harness's own refusal to time an unoptimised library.
-    option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debug library" OFF)
-    if(MYMEM_BENCH_UNOPTIMISED)
+        if(MYMEM_BENCH_UNOPTIMISED)
         target_compile_definitions(${bench_tgt} PRIVATE MYSTR_BENCH_ALLOW_UNOPTIMISED)
     endif()
     if(MSVC)

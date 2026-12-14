@@ -250,6 +250,16 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
 - There are **two copies of `mystr_bench_test.cpp`**
   (`bindings/cpp/perf/` and `mystr/bindings/cpp/perf/`); some trees build one
   and some the other. Always sync both.
+- **Debug trees work now.** Library names: `mymem.lib`/`mystr.lib` (Release),
+  `mymemd.lib`/`mystrd.lib` (MSVC Debug, `DEBUG_POSTFIX d`), `libmymem.a`/
+  `libmystr.a` on POSIX (not built here: no gcc/clang on this machine's PATH).
+  A Debug tree builds the benches unoptimised with symbols
+  (`MYMEM_BENCH_UNOPTIMISED` defaults ON for Debug). Debug asserts on a NULL
+  arena or text in `mystr.hpp`, so every NULL case lives in
+  `mystr_null_test.cpp` (target `mystr_cpp_null_test`, built with `NDEBUG`);
+  `mystr_test.cpp`, the examples and the benches never pass a NULL. Verified:
+  `build\win-debug` (MSVC) builds with 0 warnings and every test, example and
+  bench `--checks` passes.
 - Do not start a build while a timed run holds the exe: `LNK1104` or
   "permission denied" on link is the symptom (a stale Str run did this).
 - `run5.py` once hard-coded `run5.txt`; it now uses the last run file, so any

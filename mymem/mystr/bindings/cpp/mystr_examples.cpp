@@ -226,18 +226,6 @@ void numbers(MyArena* a) {
          real.to_double(&d) ? std::to_string(d).c_str() : "failed");
 }
 
-void bad_pointers(MyArena* a) {
-
-    EXAMPLE("bad pointers come back as an empty Str, not a fault");
-
-    const mystr::Str no_arena = mystr::Str::make(NULL, "x");
-    SHOW("make(NULL, \"x\") ok()", no_arena.ok() ? "true" : "false");
-    SHOW("  its c_str()", no_arena.c_str());
-
-    const mystr::Str no_text = mystr::Str::make(a, NULL);
-    SHOW("make(a, NULL) ok()", no_text.ok() ? "true" : "false");
-}
-
 // Small self-check, so running the examples is also a test.
 void expect(bool cond, const char* what) {
 
@@ -269,7 +257,6 @@ int main() {
     views(a);
     rewriting(a);
     numbers(a);
-    bad_pointers(a);
     mymem_arena_clear(a);
 
     // The examples' claims, checked.
@@ -279,7 +266,6 @@ int main() {
     expect(!s.starts_with("fox") && s.ends_with("fox"), "prefix/suffix");
     expect(mystr::Str::make_exact(a, "ab\0cd", 5).size() == 5,
            "make_exact NUL");
-    expect(!mystr::Str::make(NULL, "x").ok(), "null arena is not ok");
     expect(mystr::Str().empty(), "default Str is empty");
 
     mymem_arena_destroy(a);
