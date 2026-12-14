@@ -17,7 +17,8 @@ elseif(MSVC)
         /W4 /EHsc /w44244 /w44267 /w44245)
 else()
     target_compile_options(mystr_cpp_example PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+        -Wno-format-security)
 endif()
 
 # mystr::Str by example: one function per task, printed and checked as it
@@ -37,7 +38,8 @@ elseif(MSVC)
         /W4 /EHsc /w44244 /w44267 /w44245)
 else()
     target_compile_options(mystr_examples PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+        -Wno-format-security)
 endif()
 
 # mystr::Str's members and rules, each against the C function and against
@@ -59,7 +61,8 @@ elseif(MSVC)
         /W4 /EHsc /w44244 /w44267 /w44245)
 else()
     target_compile_options(mystr_cpp_test PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+        -Wno-format-security)
 endif()
 
 # The NULL-argument checks, in a program of their own built with NDEBUG in every
@@ -82,7 +85,8 @@ elseif(MSVC)
         /W4 /EHsc /w44244 /w44267 /w44245)
 else()
     target_compile_options(mystr_cpp_null_test PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+        -Wno-format-security)
 endif()
 
 if(MYMEM_BUILD_TESTS)

@@ -5514,8 +5514,9 @@ MYSTR_HOT_HELPER MyStr* mystr_from_base64_raw(MyArena* arena, const MyStr* s) {
         return bad_base64(arena, NULL);
     }
     const uchar* p = (const uchar*)s->bytes;
-    const uint32_t pad = len == 0 ? 0
-                                  : (p[len - 1] == '=') + (p[len - 2] == '=');
+    const uint32_t pad = len == 0 ? 0u
+                                  : (uint32_t)((p[len - 1] == '=') +
+                                               (p[len - 2] == '='));
     if (pad == 1 && p[len - 2] == '=') {
         return bad_base64(arena, NULL);
     }
