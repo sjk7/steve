@@ -83,67 +83,75 @@ endif()
 # number is only meaningful on an idle machine. Run it directly:
 #   ./mystr/bindings/cpp/mystr_bench_test [--checks] [calls]
 # The benchmark harness lives next to this file, in perf/.
-add_executable(mystr_bench_test perf/mystr_bench_test.cpp)
-# mymem::cpp for "mymem.hpp" (the Str rows' arenas), as the example does.
-target_link_libraries(mystr_bench_test PRIVATE mystr::mystr mymem::cpp)
-target_include_directories(mystr_bench_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-# Which standard the benchmark is built at. The reports compare C++17 and
-# C++23; C++20 and later add the std::format row, and C++11 is the floor (a
-# build below 20 simply omits that row). A knob: -DMYMEM_BENCH_CXX_STANDARD=17
-# in a separate build tree produces the C++17 column. MSVC needs
-# /Zc:__cplusplus or __cplusplus stays 199711 and the std::format row vanishes
-# silently, so that is set below for the whole target.
-set(MYMEM_BENCH_CXX_STANDARD "23" CACHE STRING
-    "C++ standard to build the mystr benchmark at (11 or later: 11, 17, 20, 23)")
-set_target_properties(mystr_bench_test PROPERTIES
-    CXX_STANDARD ${MYMEM_BENCH_CXX_STANDARD}
-    CXX_STANDARD_REQUIRED ON)
-# The harness is normally optimised even in a Debug tree, because timing -O0
-# code measures the compiler. The debug results table is the deliberate
-# exception: it wants the harness and the library both at -O0, so that what is
-# timed is the unoptimised code a debugger would step through. That has to be
-# asked for explicitly, and MYSTR_BENCH_ALLOW_UNOPTIMISED then waives the
-# harness's own refusal to time an unoptimised library.
-option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debug library" OFF)
-if(MYMEM_BENCH_UNOPTIMISED)
-    target_compile_definitions(mystr_bench_test PRIVATE MYSTR_BENCH_ALLOW_UNOPTIMISED)
-endif()
-if(MSVC)
-    # Conversion warnings as clang-cl's -Wconversion gives them (C4244,
-    # C4267, C4245); -WX makes every warning an error.
-    set(MYSTR_BENCH_CONVERSION_FLAGS /w44244 /w44267 /w44245)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        set(MYSTR_BENCH_CONVERSION_FLAGS -Wconversion -Wsign-conversion
-    -Wno-format-security)
-    endif()
+# Two programs from one harness: mystr_bench_test (everything) and
+# str_vs_std_bench (only the mystr::Str rows against std::string, built from
+# its own file so it can be run alone, and pinned to its own core).
+foreach(bench_tgt mystr_bench_test str_vs_std_bench)
+    add_executable(${bench_tgt} perf/${bench_tgt}.cpp)
+    # mymem::cpp for "mymem.hpp" (the Str rows' arenas), as the example does.
+    target_link_libraries(${bench_tgt} PRIVATE mystr::mystr mymem::cpp)
+    # The text the shakespeare rows load and split.
+    target_compile_definitions(${bench_tgt} PRIVATE
+        MYSTR_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../testdata")
+    target_include_directories(${bench_tgt} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # Which standard the benchmark is built at. The reports compare C++17 and
+    # C++23; C++20 and later add the std::format row, and C++11 is the floor (a
+    # build below 20 simply omits that row). A knob: -DMYMEM_BENCH_CXX_STANDARD=17
+    # in a separate build tree produces the C++17 column. MSVC needs
+    # /Zc:__cplusplus or __cplusplus stays 199711 and the std::format row vanishes
+    # silently, so that is set below for the whole target.
+    set(MYMEM_BENCH_CXX_STANDARD "23" CACHE STRING
+        "C++ standard to build the mystr benchmark at (11 or later: 11, 17, 20, 23)")
+    set_target_properties(${bench_tgt} PROPERTIES
+        CXX_STANDARD ${MYMEM_BENCH_CXX_STANDARD}
+        CXX_STANDARD_REQUIRED ON)
+    # The harness is normally optimised even in a Debug tree, because timing -O0
+    # code measures the compiler. The debug results table is the deliberate
+    # exception: it wants the harness and the library both at -O0, so that what is
+    # timed is the unoptimised code a debugger would step through. That has to be
+    # asked for explicitly, and MYSTR_BENCH_ALLOW_UNOPTIMISED then waives the
+    # harness's own refusal to time an unoptimised library.
+    option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debug library" OFF)
     if(MYMEM_BENCH_UNOPTIMISED)
-        # No /Od: the Debug configuration's own flags (notably /RTC1, which
-        # conflicts with any /O switch) already give an unoptimised build. No
-        # debug-info switch either: the toolchain sets /Z7 on purpose (see
-        # msvc-wine-x64.cmake), and /Zi here would override it and start the
-        # mspdbsrv helper that hangs under Wine.
-        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc
-            /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
+        target_compile_definitions(${bench_tgt} PRIVATE MYSTR_BENCH_ALLOW_UNOPTIMISED)
+    endif()
+    if(MSVC)
+        # Conversion warnings as clang-cl's -Wconversion gives them (C4244,
+        # C4267, C4245); -WX makes every warning an error.
+        set(MYSTR_BENCH_CONVERSION_FLAGS /w44244 /w44267 /w44245)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            set(MYSTR_BENCH_CONVERSION_FLAGS -Wconversion -Wsign-conversion
+        -Wno-format-security)
+        endif()
+        if(MYMEM_BENCH_UNOPTIMISED)
+            # No /Od: the Debug configuration's own flags (notably /RTC1, which
+            # conflicts with any /O switch) already give an unoptimised build. No
+            # debug-info switch either: the toolchain sets /Z7 on purpose (see
+            # msvc-wine-x64.cmake), and /Zi here would override it and start the
+            # mspdbsrv helper that hangs under Wine.
+            target_compile_options(${bench_tgt} PRIVATE /W4 /EHsc
+                /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
+        else()
+            target_compile_options(${bench_tgt} PRIVATE /W4 /EHsc /O2
+                /DNDEBUG /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
+        endif()
+        if(MYMEM_LTO_ACTIVE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${bench_tgt} PRIVATE -flto) # clang-cl
+        elseif(MYMEM_LTO_ACTIVE)
+            target_compile_options(${bench_tgt} PRIVATE /GL)
+            target_link_options(${bench_tgt} PRIVATE /LTCG)
+        endif()
     else()
-        target_compile_options(mystr_bench_test PRIVATE /W4 /EHsc /O2
-            /DNDEBUG /Zc:__cplusplus ${MYSTR_BENCH_CONVERSION_FLAGS})
+        if(MYMEM_BENCH_UNOPTIMISED)
+            target_compile_options(${bench_tgt} PRIVATE -Wall -Wextra
+                -Wpedantic -Wconversion -Wsign-conversion -O0 -g)
+        else()
+            target_compile_options(${bench_tgt} PRIVATE -Wall -Wextra
+                -Wpedantic -Wconversion -Wsign-conversion -O2 -DNDEBUG)
+        endif()
+        if(MYMEM_LTO_ACTIVE)
+            target_compile_options(${bench_tgt} PRIVATE -flto)
+            target_link_options(${bench_tgt} PRIVATE -flto)
+        endif()
     endif()
-    if(MYMEM_LTO_ACTIVE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        target_compile_options(mystr_bench_test PRIVATE -flto) # clang-cl
-    elseif(MYMEM_LTO_ACTIVE)
-        target_compile_options(mystr_bench_test PRIVATE /GL)
-        target_link_options(mystr_bench_test PRIVATE /LTCG)
-    endif()
-else()
-    if(MYMEM_BENCH_UNOPTIMISED)
-        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra
-            -Wpedantic -Wconversion -Wsign-conversion -O0 -g)
-    else()
-        target_compile_options(mystr_bench_test PRIVATE -Wall -Wextra
-            -Wpedantic -Wconversion -Wsign-conversion -O2 -DNDEBUG)
-    endif()
-    if(MYMEM_LTO_ACTIVE)
-        target_compile_options(mystr_bench_test PRIVATE -flto)
-        target_link_options(mystr_bench_test PRIVATE -flto)
-    endif()
-endif()
+endforeach()

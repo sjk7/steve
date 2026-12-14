@@ -17,6 +17,7 @@ the repo (the page names the commit).
 import datetime, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+RUNS = os.environ.get('MYMEM_BENCH_RUNS', '5')   # more runs, a tighter median
 ENV = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
 
 
@@ -78,21 +79,21 @@ def make_page(d, page, title, env_lines):
            f'Date {datetime.datetime.now():%Y-%m-%d %H:%M}. {env_lines}\n',
            f'Runs made {stamp(st):%Y-%m-%d %H:%M:%S} to '
            f'{stamp(en):%Y-%m-%d %H:%M:%S}. Library and harness commit '
-           f'{commit()}. Median of 5 whole runs.\n',
-           'A loss is a row under 1x in all 5 runs: those are in bold and '
+           f'{commit()}. Median of {RUNS} whole runs.\n',
+           'A loss is a row under 1x in all runs: those are in bold and '
            'listed first.\n'
            'A row under 1x whose range reaches 1x is within noise, is not a '
            'loss, and carries a dagger (†).\n',
-           '\n## Losses, 64-byte pieces\n\n', wf('--losses', tsv, 'std', '5', '64'),
-           '\n## Losses, 8-byte pieces (SSO)\n\n', wf('--losses', tsv, 'std', '5', '8'),
-           '\n## 64-byte pieces\n\n', wf(tsv, 'std', '5', '64'),
-           '\n## 8-byte pieces (SSO)\n\n', wf(tsv, 'std', '5', '8'),
+           '\n## Losses, 64-byte pieces\n\n', wf('--losses', tsv, 'std', RUNS, '64'),
+           '\n## Losses, 8-byte pieces (SSO)\n\n', wf('--losses', tsv, 'std', RUNS, '8'),
+           '\n## 64-byte pieces\n\n', wf(tsv, 'std', RUNS, '64'),
+           '\n## 8-byte pieces (SSO)\n\n', wf(tsv, 'std', RUNS, '8'),
            '\n## Operations std::string has no single call for\n\n',
            'The std side is the loop a caller would write (a find loop, a '
            'string_view trim, a split loop).\n',
-           '\n### Losses\n\n', wf('--losses', '--composed', tsv, 'std', '5', '64', '8'),
-           '\n### 64-byte pieces\n\n', wf('--composed', tsv, 'std', '5', '64'),
-           '\n### 8-byte pieces (SSO)\n\n', wf('--composed', tsv, 'std', '5', '8')]
+           '\n### Losses\n\n', wf('--losses', '--composed', tsv, 'std', RUNS, '64', '8'),
+           '\n### 64-byte pieces\n\n', wf('--composed', tsv, 'std', RUNS, '64'),
+           '\n### 8-byte pieces (SSO)\n\n', wf('--composed', tsv, 'std', RUNS, '8')]
     with open(page, 'w', encoding='utf-8', newline='\n', errors='replace') as f:
         f.write(''.join(out))
 
@@ -114,7 +115,7 @@ def main():
             os.remove(os.path.join(d, name))
     # bench.py runs the five passes one at a time and prints a line per run,
     # so progress shows while the command is still going.
-    if subprocess.run([sys.executable, os.path.join(HERE, 'bench.py'), exe, d],
+    if subprocess.run([sys.executable, os.path.join(HERE, 'bench.py'), exe, d, RUNS],
                       text=True).returncode != 0:
         progress(d, 'a timed run failed')
         sys.exit(1)

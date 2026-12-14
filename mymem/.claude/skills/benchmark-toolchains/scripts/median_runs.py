@@ -17,6 +17,8 @@ for f in runs:
     for line in open(f):
         m=re.match(r'--- pieces of (\d+) bytes',line)
         if m: sec=m.group(1); continue
+        if line.startswith('(ns, 3 dp)'):
+            continue  # the companion of the row above, not an operation
         m=re.match(r'(.+?)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)x(?:\s+<-- slower)?\s*$',line)
         if m and sec:
             k=(sec,m.group(1).strip())
