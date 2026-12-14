@@ -18,9 +18,14 @@ Traps that have already cost time:
 
 - A `MyStr*` is never NULL. A failed make returns the shared failed string;
   test with `mystr_ok(s)`, never `!= NULL`.
-- Never build while a timed run is going (`LNK1104`, skewed numbers). Never
-  run two benches on the same core. Core 2 is for the Str-vs-std::string
-  bench; every other test and bench uses cores 0 and 1 (`bench.py --cores`).
+- Never build while a timed run is going (`LNK1104`, skewed numbers).
+- Benches may run in parallel, but each on its own core, never two on one:
+  Str-vs-std::string (`str_vs_std_bench`) on core 2, every other test and
+  bench on cores 0 and 1 (MSVC on 0, clang-cl on 1). Pin with
+  `MYMEM_BENCH_CORES=2` (or `bench.py --cores 2`); `bench.py` handles Linux
+  and Windows. macOS has no affinity API, so run benches one at a time there.
+  `MYMEM_BENCH_RUNS=N` raises the number of whole runs (default 5) for a
+  tighter median. Do not build while any of them is timing.
 - No scratch files: use inline heredocs, not helper scripts in the repo or
   the scratchpad.
 - Do not `git add -A`; add files by name (test data such as
