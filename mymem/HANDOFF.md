@@ -1,7 +1,17 @@
 # Handoff
 
-State at `d568d27` (2026-12-13). Read `AGENTS.md` first (repo rules), then
-this file. Everything below is pushed to `main`; the tree was clean.
+State at `32e2bff` (2026-12-14), checked against the repo, not remembered.
+Read `AGENTS.md` first (repo rules), then this file.
+
+**The tree is NOT clean.** `main` equals `origin/main`, but the working tree
+holds uncommitted work that is not mine to commit blindly: `mystr.c`,
+`mystr.h` (a new `mystr_ends_with_len`), `tests/mystr_test.c` (+34 lines, the
+ends_with length sweep), both `mystr_bench_test.cpp` copies, `perf/str_clangcli.md`,
+and two skill scripts (`median_runs.py`, `worst_first_table.py`). Loose
+scratch files at the repo root (`apply_ew.py`, `scratch_*.exe/.obj/.c/.cpp`)
+are untracked leftovers. Ask the user before committing any of it. The user
+was running two 5-run passes when this was written, so do not build or run
+anything timed until they say the machine is free.
 
 ## Standing instructions from the user
 - Do NOT run ctest. No full benchmark runs unless asked. `--checks` and small
@@ -14,7 +24,10 @@ this file. Everything below is pushed to `main`; the tree was clean.
   AGENTS.md) - the user has complained more than once that this was missed.
 - Open every generated `.md` in VS Code straight away: `code -r <file>`,
   not a browser.
-- Commit trailer: `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
+- Commit trailer: follow the attribution the current session was given (an
+  earlier session used `Co-authored-by: Copilot <...>`, a later one
+  `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; both are in the
+  log).
 
 ## How to build and check (Windows, this machine)
 - Source of truth: `e:\code\steve`. Build clone: `C:\code\steve`. Copy the
@@ -71,9 +84,11 @@ this file. Everything below is pushed to `main`; the tree was clean.
   `cmp_natural`, `sort (qsort)`.
 - `to_i64` parses magnitude against the unsigned limit, sign folded in with
   no branch: `to_i64`/`slice_to_i64 vs from_chars` went 0.8x -> 1.2x on MSVC.
-- `ends_with` compares 1-8 bytes with one 8-byte load per side, empty suffix
-  answered first: 0.91x -> 1.1x at 8 bytes (MSVC), no change on clang-cl.
-  Regression test sweeps lengths 1, 2, 7, 8, 9, 12 x every suffix length.
+- `ends_with`: 1-8 bytes with one 8-byte load per side. **Uncommitted** (in the
+  working tree), and the claim "0.91x -> 1.1x at 8 bytes" is NOT borne out:
+  the user's later tables still show 8 B at 0.92x. Reason (read from the
+  code): the fast path is guarded by `len - n >= 8`, which an 8-byte piece
+  never satisfies, so it falls to `memcmp`. See `slow_rows_ideas.md` idea 1.
 - Cached-hash row removed (`hash cached vs std::hash` was not like for like).
 - `bench.py` reports one line per timed run; `run5.py` uses it. Pages record
   date and time and the source repo commit. A dagger legend appears under
@@ -83,7 +98,29 @@ this file. Everything below is pushed to `main`; the tree was clean.
   C row, so "no cost" is measured: `len` identical (0.5 ns both), `eq`
   matches within noise; the C++ example passes `--checks`.
 
+## Since the first draft of this file (all pushed)
+- `mystr::Str` is never null; no public call faults on bad pointers; `size()`
+  and `length()` are one load; `[Str]` rows for len/find/eq/cmp/hash/new/
+  to_i64/sub run in the same loop as the C row.
+- Five-run `[Str]` pages exist for MSVC (`ad7abfd`: no losses at 8 or 64
+  bytes) and clang-cl (`014d83b`: `len` 0.97x, one loss, `to_i64` 0.92x).
+- `mystr_examples.cpp`: a worked C++ example per task, built and registered
+  as a ctest (`331aa84`, `4b3244a`).
+- IntelliSense: `.vscode/c_cpp_properties.json` now names the MSVC `cl.exe`
+  (`c6d42a0`) because the cl.exe first on PATH is the 1998 one and could not
+  find `stdint.h`. Update that path when Visual Studio updates.
+- `slow_rows_ideas.md`: untested ideas for the four slow 8-byte rows
+  (`ends_with`, `replace_first`, `ends_with_nocase`, `starts_with_nocase`).
+- `HANDOFF_NULL_PAGE.md` was added then removed (`1979736`); do not look for it.
+- The earlier session's one-member types are in the headers' rules blocks:
+  `MyOffset`, `MyPos`, `MyMark`, `MyCount`, `MyAlign`, `MySplit`, `MyCut`,
+  `MyInterned`.
+
 ## Open work (next session, in order)
+0. The four slow 8-byte rows. Read `slow_rows_ideas.md` first; re-read the
+   user's new tables (two 5-run passes) before changing anything, since the
+   list may have moved. Order there: `ends_with`, the nocase pair, then
+   `replace_first`.
 1. Produce the comparison page the user asked for: three columns per metric
    (C `mystr_*`, `mystr::Str`, `std::string`). The `[Str]` rows exist; a
    script or small table joining the three TSVs is the missing piece. Open
@@ -91,8 +128,12 @@ this file. Everything below is pushed to `main`; the tree was clean.
 2. Clang-cl build + 17/17 tests + `--checks`, then a five-run page on both
    toolchains with the new rows, and the before/after comparisons
    (`compare_runs.py --page <title> <old.tsv> <new.tsv>`) for both.
-3. The `[Str]` rows have not yet been in a five-run page (only the quick
-   checks above).
+3. (Done, kept for the record: the `[Str]` rows are in five-run pages for both
+   toolchains, see "Since the first draft".)
+3b. The unit tests (`tests/`, 17 of them) have not been run on the one-member
+   type changes by the session that made them (ctest was forbidden); run
+   `mymem_test.exe` and the other test exes once on current `main`, or ask the
+   user to.
 4. `thread_local_plan.md` unchanged, none done. See that file (A1 `strerror`
    in `fail()`; A2-A4 scratch/intern leaks; B1-B3 threading docs).
 5. Mac/Linux: still never built this session. Everything above is
