@@ -243,7 +243,8 @@ void check_string(const mystr::Str s, const std::string& t) {
 
     // Its hash is the C hash of the same bytes, and repeatable.
     EXPECT(s.hash() == mystr_hash(s));
-    EXPECT(s.hash() == s.hash());
+    const uint64_t first_hash = s.hash();
+    EXPECT(first_hash == s.hash());
 }
 
 void check_numbers(MyArena* a) {

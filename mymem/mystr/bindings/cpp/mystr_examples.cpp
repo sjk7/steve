@@ -103,7 +103,12 @@ void comparing(MyArena* a) {
     SHOW("compare < 0", apple.compare(banana) < 0 ? "true" : "false");
 
     // hash() is the C hash of the bytes: a stable key for a table you keep.
-    SHOW("hash() == hash()", apple.hash() == apple.hash() ? "true" : "false");
+    // Equal text hashes equal, even from two separate strings.
+    const mystr::Str apple_again = mystr::Str::make(a, "apple");
+    SHOW("hash(apple) == hash(second \"apple\")",
+         apple.hash() == apple_again.hash() ? "true" : "false");
+    SHOW("hash(apple) == hash(banana)",
+         apple.hash() == banana.hash() ? "true" : "false");
 }
 
 void searching(MyArena* a) {
