@@ -3712,8 +3712,8 @@ int run_checks() {
                 const auto same = [](const MyStr* m, const std::string& w) {
                     return m != NULL && mystr_sv(m) == w;
                 };
-                const auto sv = [](MyStrView v) {
-                    return std::string_view((const char*)v.data, v.len);
+                const auto sv = [](MyStrView vd) {
+                    return std::string_view((const char*)vd.data, vd.len);
                 };
 #ifdef HAVE_STRING_VIEW
                 // The C++ wrapper, on each set, against the same std code.
