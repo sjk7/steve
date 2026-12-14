@@ -1160,9 +1160,7 @@ void make_big_file() {
     }
     FILE* f = std::fopen(big_file(), "wb");
     if (f != NULL) {
-        if (kBigFileBytes != 0) {
-            std::fwrite(bytes.data(), 1, (std::size_t)kBigFileBytes, f);
-        }
+        std::fwrite(bytes.data(), 1, bytes.size(), f);
         std::fclose(f);
     }
 }
@@ -3633,14 +3631,24 @@ int run_checks() {
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
                     const std::size_t r = t.rfind(nd);
-                    bad += mystr_find(s, nd).v !=
-                           (f == std::string::npos ? MYSTR_NPOS : (uint32_t)f);
-                    bad += mystr_rfind(s, nd).v !=
-                           (r == std::string::npos ? MYSTR_NPOS : (uint32_t)r);
-                    bad += mystr_contains(s, nd) != (f != std::string::npos);
+                    const uint32_t want_f = f == std::string::npos
+                                                ? MYSTR_NPOS
+                                                : (uint32_t)f;
+                    const uint32_t want_r = r == std::string::npos
+                                                ? MYSTR_NPOS
+                                                : (uint32_t)r;
+                    bad += (uint32_t)mystr_find(s, nd).v != want_f;
+                    bad += (uint32_t)mystr_rfind(s, nd).v != want_r;
+                    bad += (int)mystr_contains(s, nd) !=
+                           (int)(f != std::string::npos);
+                    // count() returns uint32_t and caps at UINT32_MAX.
+                    const std::size_t have = std_count(t, nd);
+                    const uint32_t expected =
+                        have > UINT32_MAX ? UINT32_MAX : (uint32_t)have;
                     bad += *nd != '\0' &&
-                           mystr_count(s, nd) != (uint32_t)std_count(t, nd);
-                    bad += mystr_starts_with(s, nd) != (t.rfind(nd, 0) == 0);
+                           (uint32_t)mystr_count(s, nd) != expected;
+                    bad += (int)mystr_starts_with(s, nd) !=
+                           (int)(t.rfind(nd, 0) == 0);
                 }
                 bad += mystr_find_any(s, ":;").v !=
                        (uint32_t)t.find_first_of(":;");
