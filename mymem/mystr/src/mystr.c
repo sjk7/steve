@@ -11,6 +11,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The MYSTR_HOT functions below are `inline` only to carry always_inline;
+// mystr.h declares each without inline, so the definition here is the external
+// one and C99 6.7.4p3 (no internal-linkage names in an inline definition)
+// does not apply. clang still reports -Wstatic-in-inline for every helper
+// they use, under -pedantic-errors, so it is off for this file.
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wstatic-in-inline"
+#endif
+
 // A loaded arena holds copies of strings from the arena they were made in,
 // so their recorded id is the old one. The check that matters after a load
 // is that the pointer is inside this arena with room for the header and the
@@ -91,18 +100,18 @@ static inline void* push(MyArena* arena, size_t size, uint32_t align) {
 
 // The string a make that failed returns (see mystr_ok in mystr.h): empty,
 // never NULL, never written. 16 bytes: the 12-byte header and a NUL.
-uint32_t mystr_failed_storage_[4] = {0, 0, 0, 0};
+uint32_t mystr_failed_storage[4] = {0, 0, 0, 0};
 
 static inline const MyStr* or_failed_const(const MyStr* made) {
 
     return made != NULL ? made
-                        : (const MyStr*)(const void*)mystr_failed_storage_;
+                        : (const MyStr*)(const void*)mystr_failed_storage;
 }
 
 // A make's result, or the failed string where the make gave NULL.
 static inline MyStr* or_failed(MyStr* made) {
 
-    return made != NULL ? made : (MyStr*)(void*)mystr_failed_storage_;
+    return made != NULL ? made : (MyStr*)(void*)mystr_failed_storage;
 }
 
 // Room for the header, `n` bytes, and the NUL, aligned for the header.

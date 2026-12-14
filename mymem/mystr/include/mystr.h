@@ -105,10 +105,10 @@ typedef struct MyStrHead {
 // above). It is empty, never NULL, and must not be written. mystr_ok is 1 for
 // any other string, so `if (!mystr_ok(s))` is the check after a make that
 // can fail; code that does not care can use the result as it is.
-extern uint32_t mystr_failed_storage_[4]; // private: use mystr_ok
+extern uint32_t mystr_failed_storage[4]; // private: use mystr_ok
 static inline uint32_t mystr_ok(const MyStr* s) {
 
-    return (const void*)s != (const void*)mystr_failed_storage_;
+    return (const void*)s != (const void*)mystr_failed_storage;
 }
 
 // In a build without NDEBUG (debug, tests) mystr_len and mystr_cstr assert
@@ -118,12 +118,12 @@ static inline uint32_t mystr_ok(const MyStr* s) {
 #define MYSTR_CHECKED(s) (s)
 #else
 #include <assert.h>
-static inline const void* mystr_checked_(const void* s) {
+static inline const void* mystr_checked(const void* s) {
 
     assert(s != NULL && "mystr_len/mystr_cstr: NULL MyStr (a failed make?)");
     return s;
 }
-#define MYSTR_CHECKED(s) mystr_checked_(s)
+#define MYSTR_CHECKED(s) mystr_checked(s)
 #endif
 
 // The bytes of `s`, always followed by a NUL (s[len] == '\0'), so it can be
