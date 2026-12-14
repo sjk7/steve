@@ -69,7 +69,7 @@ static void fmt_matches_printf(void) {
     FMT_SAME("%zu %zx", (size_t)SIZE_MAX, (size_t)1234);
     FMT_SAME("%zd %td", (ptrdiff_t)-5, (ptrdiff_t)PTRDIFF_MIN);
     FMT_SAME("%jd %ju", (intmax_t)INTMAX_MIN, (uintmax_t)UINTMAX_MAX);
-    FMT_SAME("%hd %hu %hhd %hhu", 70000, 70000, 200, 300);
+    FMT_SAME("%hd %hu %hhd %hhu", 70000, 70000, 200, 300); //-V576
     FMT_SAME("[%c][%3c][%-3c]", 'a', 'b', 'c');
     FMT_SAME("[%s][%8s][%-8s][%2s]", "abc", "abc", "abc", "abcdef");
     FMT_SAME("100%% sure %%d");
@@ -396,7 +396,7 @@ static void stack_builder_in_place(void) {
         size_t at = 0;
         while (at < total) {
             size_t n = 1 + (at * 7 + total) % 7;
-            if (n > total - at) {
+            if (n > total - at) { //-V658
                 n = total - at;
             }
             assert(mystr_builder_add(b, text + at, n));
@@ -513,7 +513,7 @@ static void sort_matches_qsort(void) {
              * stand in any order, so only their groups have to line up. */
             mystr_sort_desc(got, n);
             for (size_t i = 0; i < n; ++i) {
-                assert(mystr_cmp(want[n - 1 - i], got[i]) == 0 ||
+                assert(mystr_cmp(want[n - 1 - i], got[i]) == 0 || //-V557
                        (i > 0 && mystr_cmp(got[i - 1], got[i]) == 0));
             }
             for (size_t i = 1; i < n; ++i) {

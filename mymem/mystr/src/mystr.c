@@ -665,7 +665,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
-    va_start(args, fmt);
+    va_start(args, fmt); //-V614
 
     // Fast path: one vsnprintf, straight into the arena. Reserve room for the
     // largest short result, format into it, then give back what was not used.
@@ -678,7 +678,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         char text[MYSTR_FMT_STACK];
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
         va_list own;
-        va_copy(own, args);
+        va_copy(own, args); //-V614
         const int n = fmt_fast(text, sizeof text, fmt, &own);
         va_end(own);
         if (n >= 0) {
@@ -694,7 +694,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     }
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list once;
-    va_copy(once, args);
+    va_copy(once, args); //-V614
     // A conversion fmt_fast leaves to the CRT, or longer than the room.
     const int short_len = vsnprintf(
         quick->bytes, (size_t)MYSTR_FMT_STACK + 1, fmt, once);
@@ -731,7 +731,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
     // straight into the arena. (Rare: only for output >= MYSTR_FMT_STACK.)
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list measure;
-    va_copy(measure, args);
+    va_copy(measure, args); //-V614
     const int len = vsnprintf(NULL, 0, fmt, measure);
     va_end(measure);
     if (len < 0) {
@@ -792,7 +792,7 @@ static MyStr* from_magnitude(MyArena* arena, uint64_t mag, int neg) {
     char* d = digits_before(end, mag, neg);
     // A call, not new_exact inline: with it inlined beside the 64-bit digit
     // loop, MSVC's from_i64 went from 11.8 to 14.4 ns.
-    return mystr_new_exact(arena, d, (size_t)(end - d));
+    return mystr_new_exact(arena, d, (size_t)(end - d)); //-V782
 }
 
 // The same, in 32-bit arithmetic: a 32-bit divide by a constant is a
@@ -820,7 +820,7 @@ static MyStr* from_magnitude32(MyArena* arena, uint32_t mag, int neg) {
     if (neg) {
         *--d = '-';
     }
-    return new_exact(arena, d, (size_t)(end - d));
+    return new_exact(arena, d, (size_t)(end - d)); //-V782
 }
 
 MYSTR_HOT_HELPER MyStr* mystr_from_i32_raw(MyArena* arena, int32_t v) {
@@ -1756,7 +1756,7 @@ uint32_t mystr_builder_add_int(MyStrBuilder* b, long long v) {
     const uint64_t mag = (unsigned long long)v;
     const char* d = v < 0 ? digits_before(end, 0ull - mag, 1)
                           : digits_before(end, mag, 0);
-    return mystr_builder_add(b, d, (size_t)(end - d));
+    return mystr_builder_add(b, d, (size_t)(end - d)); //-V782
 }
 
 uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
@@ -1764,7 +1764,7 @@ uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
     char digits[24];
     char* const end = digits + sizeof digits;
     const char* d = digits_before(end, v, 0);
-    return mystr_builder_add(b, d, (size_t)(end - d));
+    return mystr_builder_add(b, d, (size_t)(end - d)); //-V782
 }
 
 uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MyStrView* s) {
@@ -1808,10 +1808,10 @@ uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
     // inside the room, which the next add or end() overwrites.
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
-    va_start(args, fmt);
+    va_start(args, fmt); //-V614
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list once;
-    va_copy(once, args);
+    va_copy(once, args); //-V614
     const size_t room = (size_t)(b->end - b->cur);
     const int quick = fmt_fast(b->cur, room, fmt, &once);
     va_end(once);
@@ -1820,7 +1820,7 @@ uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...) {
         b->cur += quick;
         return 1;
     }
-    va_copy(once, args);
+    va_copy(once, args); //-V614
     const int len = vsnprintf(b->cur, room, fmt, once);
     va_end(once);
     if (len < 0) {
@@ -3496,7 +3496,7 @@ static uint32_t to_double(const char* p, size_t n, double* out) {
             memcpy(local, p, n);
         }
         local[n] = '\0';
-        return to_double_terminated(local, n, p, out);
+        return to_double_terminated(local, n, p, out); //-V614
     }
     char* heap = (char*)malloc(n + 1);
     if (heap == NULL) {
@@ -4408,7 +4408,7 @@ MYSTR_HOT_HELPER uint32_t starts_with_nocase_body(const MyStr* s,
                                                         n));
     }
 #endif
-    return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n));
+    return n <= len && (n == 0 || equal_nocase(s->bytes, prefix, n)); //-V560
 }
 
 MYSTR_HOT_HELPER uint32_t ends_with_nocase_body(const MyStr* s,

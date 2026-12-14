@@ -312,7 +312,7 @@ static uint64_t random_value(uint64_t max) {
         v = bits == 64 ? next_random()
                        : next_random() & (((uint64_t)1 << bits) - 1);
     }
-    return v <= max ? v : v % ((max == ~(uint64_t)0) ? max : max + 1);
+    return v <= max ? v : v % ((max == ~(uint64_t)0) ? max : max + 1); //-V547
 }
 
 static void random_cases(uint64_t n) {
@@ -377,7 +377,7 @@ static Snapshot take(const MyArena* a) {
 
 static int same(const MyArena* a, const Snapshot* s) {
 
-    return mymem_arena_get_used(a) == s->used &&
+    return mymem_arena_get_used(a) == s->used && //-V522
            mymem_arena_get_committed(a) == s->committed &&
            memcmp(mymem_arena_get_data(a), s->bytes, s->used) == 0;
 }
@@ -436,7 +436,7 @@ static void expect_null(const char* what, const void* p, int too_large,
 }
 
 /* A size_t can hold it (always on 64-bit; on 32-bit, only uint32_t values). */
-static int fits_size_t(uint64_t v) { return v <= (uint64_t)SIZE_MAX; }
+static int fits_size_t(uint64_t v) { return v <= (uint64_t)SIZE_MAX; } //-V547
 
 static void write_file(uint64_t length, size_t data_bytes) {
 
@@ -714,8 +714,9 @@ static void api_create(void) {
     /* Exactly the limit, from empty, is allowed by the arithmetic: the
      * model must agree that size * count == MAX32 is not over it. */
     ++case_count;
-    if (model_too_large(3, 0x55555555u) || model_too_large(0xFFFF, 0x10001u) ||
-        !model_too_large(0x10000, 0x10000u)) {
+    if (model_too_large(3, 0x55555555u) ||
+        model_too_large(0xFFFF, 0x10001u) ||   //-V560
+        !model_too_large(0x10000, 0x10000u)) { //-V560
         MISMATCH("model limits");
     }
     mymem_arena_destroy(big);

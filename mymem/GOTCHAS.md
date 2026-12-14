@@ -96,3 +96,9 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   `vcruntime.h`. `mypun_test.c`, `mymem_bounds_test.c`, `mymem_failure_test.c`
   and `mystr_test.c` (`%hd` with 70000, the sorted loops) do the odd things
   on purpose: they test the edge, so their V5xx/V1086/V575/V576 stay.
+- **PVS-Studio suppressions are in the source** (`//-Vnnn` at the end of the
+  line, `//-V:MACRO:nnn` for a macro such as `MYMEM_ALIGNOF` and `PUN`), so the
+  known false positives above are not reported again. Add one the same way
+  when a warning is judged harmless, and keep the line within 80 columns
+  (clang-format would move a longer comment). `.PVS-Studio/` is git-ignored.
+  Still reported: V677 on `vcruntime.h` (a system header, outside the repo).
