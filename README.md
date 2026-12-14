@@ -1,11 +1,11 @@
-# steve
+# Steve's Libs
 
 Two small libraries in C99 with C++ wrappers and no dependencies beyond the C standard library and the OS:
 
 - **mymem**: arena allocators (push, pop, mark, temp, scratch).
 - **mystr**: strings that live in an arena (`MyStr` in C, `mystr::Str` in C++).
 
-The aim is fast, simple memory and strings, with no per-object frees and no locks, benchmarked against `std::string` on MSVC and clang-cl (see `mymem/perf/`).
+The aim is fast, simple memory and strings, with no per-object frees and no locks. The goal is to outperform `std::string` with `MyStr`, and every row is benchmarked against it on MSVC and clang-cl (see `mymem/perf/`).
 
 ## Arena (C)
 

@@ -207,7 +207,7 @@ class Str {
     // The failed string every default or failed Str holds. Never null.
     static const MyStr* empty_string() noexcept {
 
-        return (const MyStr*)(const void*)mystr_failed_storage_;
+        return (const MyStr*)(const void*)mystr_failed_storage;
     }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length

@@ -12,7 +12,7 @@ standing rule is that `ctest` is not run; the test *executables* are.
 A make that cannot succeed (arena full, bad input) returns **the failed
 string**, not NULL: one shared, empty, never-written string. `mystr_ok(s)` is 0
 for it and 1 for any other. `mystr.h` documents this without saying how it is
-stored (it is `mystr_failed_storage_`, private). Consequences:
+stored (it is `mystr_failed_storage`, private). Consequences:
 - Every public maker keeps its body as `<name>_raw` and a thin wrapper turns
   its NULL into the failed string (`or_failed`). Interning does the same.
 - No function tests a MyStr argument for NULL any more; `mystr_len` and
