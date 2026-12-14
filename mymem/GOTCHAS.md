@@ -77,3 +77,11 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   arena API; free functions `push_str` and `push_strn`. All four trees
   (MSVC and clang-cl, Release and Debug) build with 0 warnings, and 22
   executables per tree pass.
+- **Visual Studio moves.** The Windows build scripts hard-coded
+  `...\Visual Studio\18\BuildTools`; that folder was emptied (VS now lives in
+  `E:\VS2026`) and every Ninja build then failed at "Re-running CMake" with no
+  `cl.exe`. The scripts now ask `vswhere` for the install. A tree configured
+  against an old compiler path cannot be reconfigured: delete the tree and run
+  the configure line in the script's header. A build command that prints
+  nothing may be failing silently: check the exit code and the library
+  timestamps, not just a count of warning lines.
