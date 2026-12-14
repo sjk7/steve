@@ -3836,6 +3836,23 @@ int run_checks() {
 
 } // namespace
 
+// True when `label` contains any of the `|`-separated pieces of `only`.
+static bool label_has_any(const char* label, const char* only) {
+
+    const char* piece = only;
+    while (*piece != '\0') {
+        const char* bar = std::strchr(piece, '|');
+        const size_t n = bar != NULL ? (size_t)(bar - piece)
+                                     : std::strlen(piece);
+        if (n > 0 && std::string(label).find(std::string(piece, n)) !=
+                         std::string::npos) {
+            return true;
+        }
+        piece += n + (bar != NULL ? 1 : 0);
+    }
+    return false;
+}
+
 // The whole benchmark. mystr_bench_test's main() calls it; str_vs_std_bench
 // includes this file with MYSTR_BENCH_LIB set and calls it with its own
 // arguments.
@@ -3878,10 +3895,10 @@ int bench_main(int argc, char** argv) {
         } else {
             reps = std::strtol(argv[i], (char**)NULL, 10);
             if (reps <= 0) {
-                std::fprintf(
-                    stderr,
-                    "usage: %s [--checks] [--quick] [--only TEXT] [reps]\n",
-                    argv[0]);
+                std::fprintf(stderr,
+                             "usage: %s [--checks] [--quick] [--only "
+                             "TEXT[|TEXT...]] [reps]\n",
+                             argv[0]);
                 return 2;
             }
         }
@@ -4236,7 +4253,7 @@ int bench_main(int argc, char** argv) {
         std::printf(
             "%-24s %12s %12s %10s\n", "operation", "mystr", "std", "speedup");
         for (std::size_t r = 0; r < nrow; ++r) {
-            if (only != NULL && std::strstr(rows[r].label, only) == NULL) {
+            if (only != NULL && !label_has_any(rows[r].label, only)) {
                 continue;
             }
             const bool file_row = std::strncmp(
