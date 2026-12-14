@@ -191,9 +191,6 @@ MYSTR_HOT uint32_t mystr_eq(const MyStr* a, const MyStr* b) {
     if (a == b) {
         return 1;
     }
-    if (a == NULL || b == NULL) {
-        return 0; // NULL (a failed allocation) is the empty string
-    }
     return a->head.len == b->head.len &&
            mystr_bytes_equal(a->bytes, b->bytes, a->head.len);
 }
@@ -1952,9 +1949,6 @@ uint32_t mystr_eq_nocase(const MyStr* a, const MyStr* b) {
     if (a == b) {
         return 1;
     }
-    if (a == NULL || b == NULL) {
-        return 0;
-    }
     if (a->head.len != b->head.len) {
         return 0;
     }
@@ -2050,9 +2044,6 @@ static inline uint64_t byte_matches(const char* p, uint64_t c8) {
 // rightly reports reading past a C string's NUL), strlen as before.
 MYSTR_HOT uint32_t mystr_eq_cstr(const MyStr* s, const char* t) {
 
-    if (s == NULL) {
-        return t[0] == '\0'; // NULL is the empty string
-    }
 #if defined(MYSTR_SWAR) && !defined(MYMEM_ASAN)
     const uint32_t len = s->head.len;
     if (len >= 7) {
@@ -2350,9 +2341,6 @@ MYSTR_HOT_HELPER uint32_t find_bytes(const char* hay, uint32_t hay_len,
 static MYSTR_HOT uint32_t pos_find(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
-    if (s == NULL) {
-        return n == 0 ? 0 : MYSTR_NPOS; // the empty string is in itself
-    }
     return find_bytes(s->bytes, s->head.len, 0, needle, n);
 }
 
@@ -2365,9 +2353,6 @@ static MYSTR_HOT uint32_t pos_find_from(const MyStr* s, uint32_t from,
                                         const char* needle) {
 
     const size_t n = strlen(needle);
-    if (s == NULL) {
-        return from == 0 && n == 0 ? 0 : MYSTR_NPOS;
-    }
     return find_bytes(s->bytes, s->head.len, from, needle, n);
 }
 
@@ -2427,9 +2412,6 @@ static MYSTR_NOINLINE uint32_t rfind_bytes_long(const char* hay,
 static MYSTR_HOT uint32_t pos_rfind(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
-    if (s == NULL) {
-        return n == 0 ? 0 : MYSTR_NPOS;
-    }
 #ifdef MYSTR_SWAR
     const uint32_t len = s->head.len;
     if (n >= 1 && len >= 8 && n <= len && len - n + 1 <= 8) {
@@ -2461,7 +2443,7 @@ MYSTR_HOT MyPos mystr_rfind(const MyStr* s, const char* needle) {
 
 static MYSTR_HOT uint32_t pos_find_char(const MyStr* s, char c) {
 
-    return s == NULL ? MYSTR_NPOS : find_byte(s->bytes, s->head.len, 0, c);
+    return find_byte(s->bytes, s->head.len, 0, c);
 }
 
 MYSTR_HOT MyPos mystr_find_char(const MyStr* s, char c) {
@@ -2471,7 +2453,7 @@ MYSTR_HOT MyPos mystr_find_char(const MyStr* s, char c) {
 
 static uint32_t pos_rfind_char(const MyStr* s, char c) {
 
-    return s == NULL ? MYSTR_NPOS : rfind_byte(s->bytes, s->head.len, c);
+    return rfind_byte(s->bytes, s->head.len, c);
 }
 
 MyPos mystr_rfind_char(const MyStr* s, char c) {
@@ -2537,7 +2519,7 @@ static MYSTR_NOINLINE uint32_t find_any_table(const char* bytes, uint32_t len,
 
 static MYSTR_HOT uint32_t pos_find_any(const MyStr* s, const char* set) {
 
-    if (s == NULL || set[0] == '\0') {
+    if (set[0] == '\0') {
         return MYSTR_NPOS;
     }
     if (set[1] == '\0') {
@@ -2564,9 +2546,6 @@ MYSTR_HOT uint32_t mystr_contains(const MyStr* s, const char* needle) {
 MYSTR_HOT uint32_t mystr_starts_with(const MyStr* s, const char* prefix) {
 
     const size_t n = strlen(prefix);
-    if (s == NULL) {
-        return n == 0; // a failed allocation is the empty string
-    }
     return n <= s->head.len && memcmp(s->bytes, prefix, n) == 0;
 }
 
@@ -2652,7 +2631,7 @@ static uint32_t count_byte(const char* p, uint32_t len, char c) {
 uint32_t mystr_count(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
-    if (n == 0 || s == NULL) {
+    if (n == 0) {
         return 0;
     }
     if (n == 1) {
@@ -2796,13 +2775,6 @@ uint32_t mystr_split_next(const MyStr* s, const char* sep, MySplit* it,
     if (n == 0) {
         return empty_separator();
     }
-    if (s == NULL) { // the empty string: one empty piece
-        start->v = 0;
-        *len = 0;
-        const uint32_t first = it->pos == 0 ? 1u : 0u;
-        it->pos = 1;
-        return first;
-    }
     // it->pos is s->len + 1 once the last piece is given (MYSTR_MAX_LEN
     // keeps that from wrapping).
     if (it->pos > s->head.len) {
@@ -2899,14 +2871,6 @@ MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
         return NULL;
     }
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
-    if (s == NULL) { // the empty string: one empty piece
-        MyStrView* one = (MyStrView*)push(arena, sizeof(MyStrView), align);
-        if (one != NULL) {
-            *one = view("", 0);
-            *count = 1;
-        }
-        return one;
-    }
     const uint64_t most = (uint64_t)(s->head.len / n) + 1;
     MyStrView* views = NULL;
     uint32_t pieces = 0;
@@ -3639,8 +3603,8 @@ static MYSTR_NOINLINE MyStr* replace_short(MyArena* arena, const char* src,
 static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
                          const char* to, uint32_t most) {
 
-    const char* src = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* src = s->bytes;
+    const uint32_t len = s->head.len;
     const size_t fn = small_len(from);
     const size_t tn = small_len(to);
 #if defined(_MSC_VER) && defined(__clang__)
@@ -3772,12 +3736,12 @@ MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
 MYSTR_HOT_HELPER MyStr* mystr_replace_char_raw(MyArena* arena, const MyStr* s,
                                                char from, char to) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     MyStr* out = alloc(arena, len);
     if (out == NULL) {
         return NULL;
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     uchar* d = (uchar*)out->bytes;
     const uchar f = (uchar)from;
     const uchar t = (uchar)to;
@@ -3812,8 +3776,8 @@ MYSTR_HOT uint32_t mystr_cut(const MyStr* s, const char* sep, MyCut* out) {
 
     MyStrView* const before = &out->before;
     MyStrView* const after = &out->after;
-    const char* b = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* b = s->bytes;
+    const uint32_t len = s->head.len;
     // A one-byte separator is the common case, and find_in's dispatch for it
     // was an out-of-line call (the compiler left find_in a call, not inline):
     // at 8 bytes that call was most of the row's time. Take the byte path
@@ -3830,15 +3794,15 @@ MYSTR_HOT uint32_t mystr_rcut(const MyStr* s, const char* sep, MyCut* out) {
 
     MyStrView* const before = &out->before;
     MyStrView* const after = &out->after;
-    const char* b = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* b = s->bytes;
+    const uint32_t len = s->head.len;
     const size_t n = strlen(sep);
     uint32_t at = MYSTR_NPOS;
     if (n == 0) {
         at = len;
     } else if (n == 1) {
         at = rfind_byte(b, len, sep[0]);
-    } else if (s != NULL) {
+    } else {
         at = mystr_rfind(s, sep).v;
     }
     return cut_at(b, len, at, n, before, after);
@@ -3965,8 +3929,8 @@ static MYSTR_NOINLINE MyStrView* fields_counted(MyArena* arena, const char* p,
 
 MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
     const uint64_t most = (uint64_t)len / 2 + 1; // fields need a space between
     MyStrView* views = NULL;
@@ -4043,8 +4007,8 @@ MYSTR_HOT_HELPER uint32_t lines_into(MyStrView* views, const char* p,
 
 MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint32_t align = (uint32_t)MYMEM_ALIGNOF(MyStrView);
     const uint64_t most = (uint64_t)len + 1;
     MyStrView* views = NULL;
@@ -4075,8 +4039,8 @@ MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
 
 MYSTR_HOT MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
 
-    const char* b = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* b = s->bytes;
+    const uint32_t len = s->head.len;
     const size_t n = strlen(prefix);
     if (n <= len && memcmp(b, prefix, n) == 0) {
         return view(b + n, len - (uint32_t)n);
@@ -4086,8 +4050,8 @@ MYSTR_HOT MyStrView mystr_trim_prefix(const MyStr* s, const char* prefix) {
 
 MYSTR_HOT MyStrView mystr_trim_suffix(const MyStr* s, const char* suffix) {
 
-    const char* b = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* b = s->bytes;
+    const uint32_t len = s->head.len;
     const size_t n = strlen(suffix);
     if (n <= len && memcmp(b + len - n, suffix, n) == 0) {
         return view(b, len - (uint32_t)n);
@@ -4174,8 +4138,8 @@ MYSTR_HOT_HELPER int is_few(const char* set) {
 
 MYSTR_HOT MyStrView mystr_trim_chars(const MyStr* s, const char* set) {
 
-    const uchar* b = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
-    uint32_t end = s != NULL ? s->head.len : 0;
+    const uchar* b = (const uchar*)s->bytes;
+    uint32_t end = s->head.len;
     const MyStrByteSet in = byte_set(set);
     uint32_t start = 0;
     while (start < end && in_byte_set(in, b[start])) {
@@ -4292,7 +4256,7 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
 
 static MYSTR_HOT uint32_t pos_find_not_any(const MyStr* s, const char* set) {
 
-    return s == NULL ? MYSTR_NPOS : find_set(s->bytes, s->head.len, set, 0);
+    return find_set(s->bytes, s->head.len, set, 0);
 }
 
 MYSTR_HOT MyPos mystr_find_not_any(const MyStr* s, const char* set) {
@@ -4302,9 +4266,8 @@ MYSTR_HOT MyPos mystr_find_not_any(const MyStr* s, const char* set) {
 
 static MYSTR_HOT uint32_t pos_rfind_any(const MyStr* s, const char* set) {
 
-    return s == NULL || set[0] == '\0'
-               ? MYSTR_NPOS
-               : rfind_set(s->bytes, s->head.len, set, 1);
+    return set[0] == '\0' ? MYSTR_NPOS
+                          : rfind_set(s->bytes, s->head.len, set, 1);
 }
 
 MYSTR_HOT MyPos mystr_rfind_any(const MyStr* s, const char* set) {
@@ -4314,7 +4277,7 @@ MYSTR_HOT MyPos mystr_rfind_any(const MyStr* s, const char* set) {
 
 static MYSTR_HOT uint32_t pos_rfind_not_any(const MyStr* s, const char* set) {
 
-    return s == NULL ? MYSTR_NPOS : rfind_set(s->bytes, s->head.len, set, 0);
+    return rfind_set(s->bytes, s->head.len, set, 0);
 }
 
 MYSTR_HOT MyPos mystr_rfind_not_any(const MyStr* s, const char* set) {
@@ -4405,7 +4368,7 @@ MYSTR_HOT_HELPER uint32_t starts_with_nocase_body(const MyStr* s,
                                                   const char* prefix) {
 
     const size_t n = strlen(prefix);
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
 #if defined(_MSC_VER)
     if (n <= 8) { // a short prefix, as most are: see equal_nocase_msvc
         return n == 0 || (n <= len && equal_nocase_msvc((const uchar*)s->bytes,
@@ -4420,7 +4383,7 @@ MYSTR_HOT_HELPER uint32_t ends_with_nocase_body(const MyStr* s,
                                                 const char* suffix) {
 
     const size_t n = strlen(suffix);
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
 #if defined(_MSC_VER)
     // equal_nocase_msvc: unrolled for a constant n, the suffix folded at
     // compile time. A word from each side measured 0.46x against
@@ -4469,7 +4432,7 @@ MYSTR_HOT uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix) {
 static MYSTR_HOT uint32_t pos_find_nocase(const MyStr* s, const char* needle) {
 
     const size_t n = strlen(needle);
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     if (n == 0) {
         return 0;
     }
@@ -4593,10 +4556,10 @@ MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
         (void)empty_separator();
         return NULL;
     }
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint32_t pieces = (n == 1 ? count_byte(p, len, sep[0])
-                                    : (s != NULL ? mystr_count(s, sep) : 0)) +
+                                    : mystr_count(s, sep)) +
                             1;
 #ifdef MYSTR_SWAR
     if (n == 1 && (flags & MYSTR_SPLIT_INTERN) == 0) {
@@ -4683,9 +4646,6 @@ static inline uint32_t utf8_decode(const uchar* p, uint32_t avail,
 // bits), and each other sequence decoded and checked.
 uint32_t mystr_utf8_valid(const MyStr* s) {
 
-    if (s == NULL) {
-        return 1;
-    }
     const uchar* p = (const uchar*)s->bytes;
     const uint32_t len = s->head.len;
     uint32_t i = 0;
@@ -4722,9 +4682,6 @@ uint32_t mystr_utf8_valid(const MyStr* s) {
 // count, which compilers vectorise.
 uint32_t mystr_utf8_len(const MyStr* s) {
 
-    if (s == NULL) {
-        return 0;
-    }
     const uchar* p = (const uchar*)s->bytes;
     const uint32_t len = s->head.len;
     uint32_t n = 0;
@@ -4736,7 +4693,7 @@ uint32_t mystr_utf8_len(const MyStr* s) {
 
 uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     const uint32_t i = *pos;
     if (i >= len) {
         return 0;
@@ -4778,12 +4735,12 @@ static inline uint64_t hex8(uint32_t x) {
 
 MYSTR_HOT_HELPER MyStr* mystr_to_hex_raw(MyArena* arena, const MyStr* s) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     MyStr* out = alloc(arena, (size_t)len * 2);
     if (out == NULL) {
         return NULL;
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     char* d = out->bytes;
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
@@ -4824,7 +4781,7 @@ static inline uint32_t hex_value(uchar c) {
 
 MYSTR_HOT_HELPER MyStr* mystr_from_hex_raw(MyArena* arena, const MyStr* s) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     if ((len & 1u) != 0) {
         return bad_hex();
     }
@@ -4832,7 +4789,7 @@ MYSTR_HOT_HELPER MyStr* mystr_from_hex_raw(MyArena* arena, const MyStr* s) {
     if (out == NULL) {
         return NULL;
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     uchar* d = (uchar*)out->bytes;
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
@@ -4960,8 +4917,8 @@ static inline uint32_t json_escape_byte(char* d, uchar c) {
 // the first special byte on, then one pass that copies the runs between.
 MYSTR_HOT_HELPER MyStr* mystr_escape_json_raw(MyArena* arena, const MyStr* s) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint32_t first = next_json_special(p, len, 0);
     if (first == len) {
         return new_exact(arena, p, len);
@@ -5047,8 +5004,8 @@ static inline uint32_t utf8_encode(char* d, uint32_t cp) {
 MYSTR_HOT_HELPER MyStr* mystr_unescape_json_raw(MyArena* arena,
                                                 const MyStr* s) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     uint32_t at = find_byte(p, len, 0, '\\');
     if (at == MYSTR_NPOS) {
         return new_exact(arena, p, len);
@@ -5136,8 +5093,8 @@ MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s) {
 static MyStr* pad(MyArena* arena, const MyStr* s, uint32_t width, char fill,
                   int left) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     if (len >= width) {
         return new_exact(arena, p, len);
     }
@@ -5181,8 +5138,8 @@ MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
 MYSTR_HOT_HELPER MyStr* mystr_repeat_raw(MyArena* arena, const MyStr* s,
                                          uint32_t times) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint64_t total = (uint64_t)len * times;
     if (total > MYSTR_MAX_LEN) {
         return too_long((size_t)total);
@@ -5343,10 +5300,10 @@ static inline int natural_word(const uchar* a, const uchar* b) {
 // the text read run by run.
 MYSTR_HOT int mystr_cmp_natural(const MyStr* a, const MyStr* b) {
 
-    const uchar* ap = a != NULL ? (const uchar*)a->bytes : (const uchar*)"";
-    const uchar* bp = b != NULL ? (const uchar*)b->bytes : (const uchar*)"";
-    const uint32_t an = a != NULL ? a->head.len : 0;
-    const uint32_t bn = b != NULL ? b->head.len : 0;
+    const uchar* ap = (const uchar*)a->bytes;
+    const uchar* bp = (const uchar*)b->bytes;
+    const uint32_t an = a->head.len;
+    const uint32_t bn = b->head.len;
     const uint32_t n = an < bn ? an : bn;
     uint32_t k = 0;
 #ifdef MYSTR_SWAR
@@ -5429,7 +5386,7 @@ static inline uint64_t base64_split(const uchar* p) {
 
 MYSTR_HOT_HELPER MyStr* mystr_to_base64_raw(MyArena* arena, const MyStr* s) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     const uint64_t out_len = ((uint64_t)len + 2) / 3 * 4;
     if (out_len > MYSTR_MAX_LEN) {
         return too_long((size_t)out_len);
@@ -5438,7 +5395,7 @@ MYSTR_HOT_HELPER MyStr* mystr_to_base64_raw(MyArena* arena, const MyStr* s) {
     if (out == NULL) {
         return NULL;
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     char* d = out->bytes;
     const char chars[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -5512,11 +5469,11 @@ static MYMEM_COLD MyStr* bad_base64(MyArena* arena, MyStr* out) {
 // the bits past the data zero), so each text has one reading.
 MYSTR_HOT_HELPER MyStr* mystr_from_base64_raw(MyArena* arena, const MyStr* s) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     if (len % 4 != 0) {
         return bad_base64(arena, NULL);
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     const uint32_t pad = len == 0 ? 0
                                   : (p[len - 1] == '=') + (p[len - 2] == '=');
     if (pad == 1 && p[len - 2] == '=') {
@@ -5617,8 +5574,8 @@ static inline uint32_t next_url_special(const char* p, uint32_t len,
 // between copied whole.
 MYSTR_HOT_HELPER MyStr* mystr_url_encode_raw(MyArena* arena, const MyStr* s) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     const uint32_t first = next_url_special(p, len, 0);
     if (first == len) {
         return new_exact(arena, p, len);
@@ -5660,8 +5617,8 @@ MyStr* mystr_url_encode(MyArena* arena, const MyStr* s) {
 // digits after it.
 MYSTR_HOT_HELPER MyStr* mystr_url_decode_raw(MyArena* arena, const MyStr* s) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     uint32_t at = find_byte(p, len, 0, '%');
     if (at == MYSTR_NPOS) {
         return new_exact(arena, p, len);
@@ -5777,10 +5734,10 @@ static uint32_t edit_rows(MyArena* arena, const uchar* a, uint32_t m,
 // bytes a step); then Myers' bits when the shorter rest fits a word.
 uint32_t mystr_edit_distance(MyArena* arena, const MyStr* a, const MyStr* b) {
 
-    const uchar* ap = a != NULL ? (const uchar*)a->bytes : (const uchar*)"";
-    const uchar* bp = b != NULL ? (const uchar*)b->bytes : (const uchar*)"";
-    uint32_t an = a != NULL ? a->head.len : 0;
-    uint32_t bn = b != NULL ? b->head.len : 0;
+    const uchar* ap = (const uchar*)a->bytes;
+    const uchar* bp = (const uchar*)b->bytes;
+    uint32_t an = a->head.len;
+    uint32_t bn = b->head.len;
     uint32_t k = 0;
     const uint32_t n = an < bn ? an : bn;
 #ifdef MYSTR_SWAR
@@ -5825,8 +5782,8 @@ prefix_done:
 MYSTR_HOT_HELPER MyStr* mystr_wrap_raw(MyArena* arena, const MyStr* s,
                                        uint32_t width) {
 
-    const char* p = s != NULL ? s->bytes : "";
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const char* p = s->bytes;
+    const uint32_t len = s->head.len;
     MyStr* out = new_exact(arena, p, len);
     if (out == NULL || len <= width) {
         return out;
@@ -5901,12 +5858,12 @@ static inline uint64_t reverse_word(uint64_t x) {
 // at a time from the end, each word byte-swapped.
 MYSTR_HOT_HELPER MyStr* mystr_reverse_raw(MyArena* arena, const MyStr* s) {
 
-    const uint32_t len = s != NULL ? s->head.len : 0;
+    const uint32_t len = s->head.len;
     MyStr* out = alloc(arena, len);
     if (out == NULL) {
         return NULL;
     }
-    const uchar* p = s != NULL ? (const uchar*)s->bytes : (const uchar*)"";
+    const uchar* p = (const uchar*)s->bytes;
     uchar* d = (uchar*)out->bytes;
     uint32_t i = 0;
 #ifdef MYSTR_SWAR

@@ -885,7 +885,7 @@ static void batch_a_matches_naive(void) {
             to[i] = (char)('0' + next_rand(&seed) % 10);
         }
         to[tn] = '\0';
-        MyStr* s = hn != 0 || (round & 1) ? mystr_new(a, h) : NULL;
+        MyStr* s = hn != 0 || (round & 1) ? mystr_new(a, h) : mystr_new(a, "");
         assert(hn == 0 || s != NULL);
 
         /* replace_all / replace_first / replace_char */
@@ -1231,7 +1231,7 @@ static void batch_b_matches_naive(void) {
         }
         MyStr* s = hn != 0 || (round & 1)
                        ? mystr_new_exact(a, (const char*)h, hn)
-                       : NULL;
+                       : mystr_new_exact(a, "", 0);
 
         /* UTF-8: valid, len, next */
         {
@@ -1484,7 +1484,7 @@ static void batch_c_matches_naive(void) {
         }
         MyStr* s = hn != 0 || (round & 1)
                        ? mystr_new_exact(a, (const char*)h, hn)
-                       : NULL;
+                       : mystr_new_exact(a, "", 0);
 
         /* base64 */
         {

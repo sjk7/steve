@@ -736,7 +736,6 @@ MyStr* mystr_reverse(MyArena* arena, const MyStr* s);
 #include <string_view>
 inline std::string_view mystr_sv(const MyStr* s) {
 
-    return s == NULL ? std::string_view()
-                     : std::string_view(mystr_cstr(s), MYSTR_HEAD(s)->len);
+    return std::string_view(mystr_cstr(s), MYSTR_HEAD(s)->len);
 }
 #endif
