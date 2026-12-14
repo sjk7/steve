@@ -3267,7 +3267,7 @@ int run_checks() {
                 for (char& c : want) {
                     c = (char)upper_ascii((unsigned char)c);
                 }
-                bad += up == NULL || want != mystr_sv(up);
+                bad += !mystr_ok(up) || want != mystr_sv(up);
                 bad += !mystr_eq_nocase(up, s);
                 bad += mystr_cmp_nocase(up, s) != 0;
                 int64_t iv = 0;
@@ -3540,7 +3540,7 @@ int run_checks() {
             for (std::size_t k = 0; k < 8; ++k) {
                 jw += (k != 0 ? ", " : "") + bench.pieces[k];
             }
-            bad += j == NULL || jw != mystr_sv(j);
+            bad += !mystr_ok(j) || jw != mystr_sv(j);
             if (bad != 0) {
                 std::fprintf(stderr,
                              "  string functions disagree with std (%d, "

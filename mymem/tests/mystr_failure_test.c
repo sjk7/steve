@@ -209,7 +209,7 @@ int mystr_failure_test_main(void) {
     const MyStr* one_key = mystr_intern(one, "key").s;
     /* same bytes, other arena */
     const MyStr* two_key = mystr_intern(two, "key").s;
-    assert(one_key != NULL && two_key != NULL);
+    assert(mystr_ok(one_key) && mystr_ok(two_key));
     assert(one_key != two_key);
     assert(mystr_len(two_key) == 3 &&
            memcmp(mystr_cstr(two_key), "key", 3) == 0);
@@ -304,7 +304,7 @@ int mystr_failure_test_main(void) {
     MyArena* three = mymem_arena_create(4096);
     assert(three != NULL);
     const MyStr* three_key = mystr_intern(three, "key").s;
-    assert(three_key != NULL && three_key != one_key);
+    assert(mystr_ok(three_key) && three_key != one_key);
     printf("  a new arena after one is destroyed -> ** AS EXPECTED: no crash "
            "**\n");
     mymem_arena_destroy(three);
@@ -317,7 +317,7 @@ int mystr_failure_test_main(void) {
     MyArena* source = mymem_arena_create(4096);
     assert(source != NULL);
     const MyStr* saved = mystr_intern(source, "saved").s;
-    assert(saved != NULL);
+    assert(mystr_ok(saved));
     const MyOffset saved_at = mystr_offset_of(source, saved);
     assert(mymem_offset_valid(saved_at));
     assert(mymem_arena_save(source, "mystr_fail_reload.bin"));

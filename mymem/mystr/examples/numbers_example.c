@@ -34,7 +34,7 @@ static void check(int ok, const char* what) {
 static void show(const char* call, const MyStr* s, const char* want) {
 
     printf("    %-34s \"%s\"\n", call, mystr_cstr(s));
-    check(s != NULL && strcmp(mystr_cstr(s), want) == 0, call);
+    check(mystr_ok(s) && strcmp(mystr_cstr(s), want) == 0, call);
 }
 
 /* --- 1. Each width and sign, including the extremes ------------------------
