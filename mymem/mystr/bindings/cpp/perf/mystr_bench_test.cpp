@@ -3665,11 +3665,11 @@ int run_checks() {
                        iv != std::stoll(bench.ints[i]);
                 bad += !mystr_to_u64(us, &uv) ||
                        uv != std::stoull(bench.uints[i]);
-                bad += !mystr_to_double(ds, &dv) || //-V550
-                       dv != std::stod(bench.doubles[i]);
+                bad += !mystr_to_double(ds, &dv) ||                   //-V550
+                       dv != std::stod(bench.doubles[i]);             //-V550
                 bad += !mystr_slice_to_double(&bench.double_views[i], //-V550
                                               &dv) ||                 //-V550
-                       dv != std::stod(bench.doubles[i]);
+                       dv != std::stod(bench.doubles[i]);             //-V550
                 const MyStrView tr = mystr_trim(ps);
                 const std::string_view tv = std_trim(
                     bench.padded[i], true, true);
@@ -3723,8 +3723,8 @@ int run_checks() {
                     bad += !cis.to_i64(&cv) || cv != std::stoll(bench.ints[i]);
                     bad += !cus.to_u64(&cuv) ||
                            cuv != std::stoull(bench.uints[i]);
-                    bad += !cds.to_double(&cdv) || //-V550
-                           cdv != std::stod(bench.doubles[i]);
+                    bad += !cds.to_double(&cdv) ||             //-V550
+                           cdv != std::stod(bench.doubles[i]); //-V550
                     for (const char* nd : needles) {
                         const std::size_t f = t.find(nd);
                         const std::size_t r = t.rfind(nd);
