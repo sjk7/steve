@@ -1,32 +1,42 @@
 # Handoff
 
-State at `94f2224` + the working commit below (2026-12-14), checked against
-the repo, not remembered. Read `AGENTS.md` first (repo rules), then this file.
+State at `54bdce4` (2026-12-14), checked against the repo, not remembered.
+Read `AGENTS.md` first (repo rules), then this file.
 
-**The tree is clean** (scratch files deleted, sources formatted, 17/17 C tests
-and 643 C++ checks green on clang-cl). Note the user's standing rule that
-`ctest` is not to be run; the test *executables* were run directly instead.
+**The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
+tests, 936 C++ checks and the bench `--checks` pass on both. The user's
+standing rule is that `ctest` is not run; the test *executables* are.
 
-## What is slow, and on which compiler (measured, current binary)
+## The contract changed: a MyStr* is never NULL
 
-The losses are **clang-cl only**. On MSVC every one of these rows wins, and
-several win big. Both columns are 8-byte pieces unless marked:
+A make that cannot succeed (arena full, bad input) returns **the failed
+string**, not NULL: one shared, empty, never-written string. `mystr_ok(s)` is 0
+for it and 1 for any other. `mystr.h` documents this without saying how it is
+stored (it is `mystr_failed_storage_`, private). Consequences:
+- Every public maker keeps its body as `<name>_raw` and a thin wrapper turns
+  its NULL into the failed string (`or_failed`). Interning does the same.
+- No function tests a MyStr argument for NULL any more; `mystr_len` and
+  `mystr_cstr` assert in builds without NDEBUG. Passing NULL is a caller bug.
+- `mystr_first`/`mystr_next`/`mystr_at` still return NULL: "no such string".
+- `mystr::Str` has no NULL test in its constructors (asserts only) and
+  `Str::ok()` is `mystr_ok`. All of `mystr.hpp` is `noexcept`.
+- Tests: `failed_string` in `tests/mystr_test.c` and `check_failed` plus the
+  `noexcept`/const `static_assert`s in `mystr/bindings/cpp/mystr_test.cpp`.
+- About 150 `assert(x != NULL)` on maker results in the C tests are now always
+  true (the content checks beside them still catch a failure). Converting them
+  to `mystr_ok` is mechanical and not done.
 
-| row | clang-cl | MSVC |
-|---|---|---|
-| `ends_with (hit)` | **0.92x** (1.50 vs 1.38 ns) | 1.13x |
-| `ends_with (miss)` | **0.91x** | 1.10x |
-| `replace_first` | **0.91x** (17.7 vs 16.3) | 1.14x |
-| `ends_with_nocase` | 0.95-0.96x | 1.24-1.32x |
-| `starts_with_nocase` | 0.97x | 1.13-1.23x |
-| `len vs size()` | 0.96-0.97x (0.33 vs 0.32 ns) | 1.02x |
-| `to_i64 / to_u64 vs from_chars` | 0.97-1.01x | **1.23-1.60x** |
+## 8-byte rows on clang-cl, now (best of 5, A/B against the previous build)
 
-The cause is the baseline, not the library: clang-cl's `std::string` is much
-better at these than MSVC's (16.3 vs 35.0 ns for `replace_first`, 10.2 vs
-13.2 ns for `from_chars`), while mystr costs about the same on both. The
-remaining clang-cl losses are out-of-line calls that `std::string` inlines;
-fixing that would need C++ in the headers, which this repo forbids.
+`replace_first` 1.23x (was 0.91x; MSVC 1.79x), `ends_with` about 1.2x (was
+0.91x), `ends_with_nocase` 1.5x (was 0.96x), `starts_with_nocase` 1.2x (was
+1.0x), `trim_prefix`/`trim_suffix` 2.5x (was 1.8x). `len vs size()` stays at
+0.96-0.98x (0.3 ns, noise) and `to_i64 vs from_chars` at 1.00x. What worked:
+a one-byte-for-one-byte `replace_first` path; clang-cl using the MSVC pointer
+loop for short nocase compares; a 1-8 byte `ends_with` as two exact loads per
+side; and dropping the NULL tests. What lost and was reverted: the 8-byte word
+that ends at the string's end, a byte loop for `ends_with`, a select against a
+static string, a cold-path hint.
 
 ## Timing methodology - read before believing any number
 
@@ -150,25 +160,25 @@ fixing that would need C++ in the headers, which this repo forbids.
   `MyCount`, `MyAlign`, `MySplit`, `MyCut`, `MyInterned`.
 
 ## Open work (next session, in order)
-0. **Re-run the timed pages.** `perf/str_clangcli.md` in the repo was written
-   by an interrupted run and does not describe the current binary; there is
-   no MSVC five-run page at all. Run `run5.py` on both toolchains (clang-cl
-   and MSVC), one at a time, on a free machine, then open both with `code -r`.
-   Set `MYMEM_SOURCE_REPO=E:\code\steve` so the page names the source commit.
-1. The clang-cl 8-byte `ends_with` (0.92x) and `replace_first` (0.91x). Both
-   are out-of-line calls against a baseline that inlines. `slow_rows_ideas.md`
-   has untested ideas; read the numbers above first, since only clang-cl is
-   actually behind.
-2. The three-column comparison page the user asked for (C `mystr_*`,
-   `mystr::Str`, `std::string`). The `[Str]` rows exist; joining the TSVs into
-   one table is the missing piece.
-3. `thread_local_plan.md` unchanged, none done. See that file (A1 `strerror`
-   in `fail()`; A2-A4 scratch/intern leaks; B1-B3 threading docs).
-4. Mac/Linux: still never built. Everything above is MSVC/clang-cl only.
-5. `perf/` published pages are stale; regenerate only when the user asks for
-   a full run.
+0. **Re-run the timed pages.** `perf/*.md` do not describe the current binary
+   (and there is no MSVC five-run page). Run `run5.py` on both toolchains, one
+   at a time, on a free machine, then open both with `code -r`. Set
+   `MYMEM_SOURCE_REPO=E:\code\steve`. Only when the user asks for a full run.
+1. Convert the always-true `assert(x != NULL)` on maker results in
+   `tests/mystr_test.c` (and the C++ bench) to `mystr_ok`.
+2. The three-column comparison page (C `mystr_*`, `mystr::Str`, `std::string`).
+   The `[Str]` rows exist (including `ends_with`); joining the TSVs is missing.
+3. `thread_local_plan.md` unchanged, none done (A1 `strerror` in `fail()`;
+   A2-A4 scratch/intern leaks; B1-B3 threading docs).
+4. Mac/Linux: still never built. Everything here is MSVC/clang-cl only.
 
 ## Gotchas
+- **Do not `robocopy` from Git Bash**: `/MIR` is read as a path and nothing is
+  copied. `cp` the changed files to `C:\code\steve\...` one by one.
+- `git add -A mymem` once swept in an untracked `mystr/testdata/shakespeare.txt`
+  (the user's test data, now tracked on purpose). Add files by name.
+- `.vscode/c_cpp_properties.json` names the MSVC and UCRT include folders
+  because the INCLUDE variable here points at a Visual Studio 6 tree.
 - **Two trees.** Source of truth is `E:\code\steve` (this session's working
   copy); `C:\code\steve` is the build clone. Edit in `E:`, **byte-copy to
   `C:`**, then build. I edited `E:` and built `C:` for several steps and

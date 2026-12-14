@@ -10,23 +10,26 @@
                 "${workspaceFolder}/mymem/include",
                 "${workspaceFolder}/mymem/mystr/include",
                 "${workspaceFolder}/mymem/bindings/cpp",
-                "${workspaceFolder}/mymem/mystr/bindings/cpp"
+                "${workspaceFolder}/mymem/mystr/bindings/cpp",
+                // Named, because the INCLUDE variable here points at a Visual
+                // Studio 6 tree whose <algorithm> and <cstring> are found
+                // first but which has no <string_view>. Update both version
+                // folders when Visual Studio or the Windows SDK updates.
+                "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.52.37025/include",
+                "C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/ucrt"
             ],
             "defines": [],
             "cppStandard": "c++23",
             "cStandard": "c11",
             "intelliSenseMode": "windows-msvc-x64",
-            "compileCommands": "",
-            // mytypes.h defines `uchar` and the headers declare their functions
-            // with `_MSC_VER`, so IntelliSense must parse them as C. A C
-            // compilerArgs line makes it use MSVC's C mode; without it it
-            // drops ms_extensions and reports the headers as broken.
-            //
-            // Deliberately not compileCommands: a CMake tree here is configured
-            // with the VC98 cl.exe that is first on PATH, whose command lines
-            // cannot find stdint.h, and the extension prefers that file over
-            // this configuration.
-            "compilerArgs": ["/TC"]
+            "compileCommands": ""
+            // No compilerArgs: a forced /TC parsed every file as C, so the
+            // C++ standard headers (<string_view>) could not be found in
+            // mystr.hpp. Each file is now parsed as its extension says: .c as
+            // C, .hpp and .cpp as C++. Deliberately not compileCommands: a
+            // CMake tree here is configured with the VC98 cl.exe that is first
+            // on PATH, whose command lines cannot find stdint.h, and the
+            // extension prefers that file over this configuration.
         }
     ],
     "version": 4
