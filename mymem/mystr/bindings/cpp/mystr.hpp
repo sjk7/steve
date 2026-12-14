@@ -40,7 +40,7 @@ class Pos {
     Pos() noexcept : p(mystr_pos_none()) {}
     // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
     // design
-    Pos(MyPos p) noexcept : p(p) {}
+    Pos(MyPos pos) noexcept : p(pos) {}
 
     bool found() const noexcept { return mystr_pos_found(p) != 0; }
     bool none() const noexcept { return !found(); }
@@ -69,7 +69,7 @@ class View {
     View() noexcept : v{NULL, 0} {}
     // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
     // design
-    View(MyStrView v) noexcept : v(v) {}
+    View(MyStrView view) noexcept : v(view) {}
 
     const uchar* data() const noexcept { return v.data; }
     // size() is the length, as std::string_view: one load. length() is the
