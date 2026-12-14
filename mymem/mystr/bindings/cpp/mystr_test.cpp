@@ -66,6 +66,105 @@ static_assert(std::is_convertible<MyPos, mystr::Pos>::value, "C gives");
 static_assert(std::is_convertible<mystr::View, MyStrView>::value, "C takes");
 static_assert(std::is_convertible<MyStrView, mystr::View>::value, "C gives");
 
+// Nothing here throws: every member of every class is noexcept, so a caller's
+// own noexcept function can use them. Checked on a const object, which also
+// proves each one is callable through a const reference (const-correct).
+template <typename T> using Cr = const T&;
+static_assert(std::is_nothrow_default_constructible<mystr::Str>::value, "");
+static_assert(std::is_nothrow_copy_constructible<mystr::Str>::value, "");
+static_assert(std::is_nothrow_copy_assignable<mystr::Str>::value, "");
+static_assert(std::is_nothrow_constructible<mystr::Str, const MyStr*>::value,
+              "");
+static_assert(std::is_nothrow_constructible<mystr::Str, MyInterned>::value, "");
+static_assert(std::is_nothrow_default_constructible<mystr::View>::value, "");
+static_assert(std::is_nothrow_constructible<mystr::View, MyStrView>::value, "");
+static_assert(std::is_nothrow_copy_constructible<mystr::View>::value, "");
+static_assert(std::is_nothrow_default_constructible<mystr::Pos>::value, "");
+static_assert(std::is_nothrow_constructible<mystr::Pos, MyPos>::value, "");
+static_assert(std::is_nothrow_copy_constructible<mystr::Pos>::value, "");
+
+// A const Str, View and Pos are enough for every reader; the types they hand
+// back are const (a string is immutable once made).
+static_assert(std::is_same<decltype(std::declval<Cr<mystr::Str>>().get()),
+                           const MyStr*>::value,
+              "get() is const MyStr*");
+static_assert(std::is_same<decltype(std::declval<Cr<mystr::Str>>().c_str()),
+                           const char*>::value,
+              "c_str() is const char*");
+static_assert(std::is_same<decltype(std::declval<Cr<mystr::View>>().data()),
+                           const uchar*>::value,
+              "data() is const uchar*");
+static_assert(std::is_same<decltype(std::declval<Cr<mystr::View>>().begin()),
+                           const uchar*>::value,
+              "begin() is const uchar*");
+static_assert(
+    std::is_same<decltype(mystr::Str::empty_string()), const MyStr*>::value,
+    "the failed string is const");
+
+#define NX(expr) static_assert(noexcept(expr), "not noexcept: " #expr)
+NX(std::declval<Cr<mystr::Str>>().get());
+NX(std::declval<Cr<mystr::Str>>().ok());
+NX(std::declval<Cr<mystr::Str>>().size());
+NX(std::declval<Cr<mystr::Str>>().length());
+NX(std::declval<Cr<mystr::Str>>().empty());
+NX(std::declval<Cr<mystr::Str>>().c_str());
+NX(std::declval<Cr<mystr::Str>>().hash());
+NX(std::declval<Cr<mystr::Str>>().compare(mystr::Str()));
+NX(std::declval<Cr<mystr::Str>>() == mystr::Str());
+NX(std::declval<Cr<mystr::Str>>() != "x");
+NX(std::declval<Cr<mystr::Str>>() < mystr::Str());
+NX(std::declval<Cr<mystr::Str>>().find("x"));
+NX(std::declval<Cr<mystr::Str>>().find_from(mystr::Pos(), "x"));
+NX(std::declval<Cr<mystr::Str>>().rfind("x"));
+NX(std::declval<Cr<mystr::Str>>().find_char('x'));
+NX(std::declval<Cr<mystr::Str>>().rfind_char('x'));
+NX(std::declval<Cr<mystr::Str>>().find_any("x"));
+NX(std::declval<Cr<mystr::Str>>().rfind_any("x"));
+NX(std::declval<Cr<mystr::Str>>().contains("x"));
+NX(std::declval<Cr<mystr::Str>>().starts_with("x"));
+NX(std::declval<Cr<mystr::Str>>().ends_with("x"));
+NX(std::declval<Cr<mystr::Str>>().view());
+NX(std::declval<Cr<mystr::Str>>().sub(mystr::Pos(), 1));
+NX(std::declval<Cr<mystr::Str>>().trim());
+NX(std::declval<Cr<mystr::Str>>().trim_left());
+NX(std::declval<Cr<mystr::Str>>().trim_right());
+NX(std::declval<Cr<mystr::Str>>().substr(nullptr, mystr::Pos(), 1));
+NX(std::declval<Cr<mystr::Str>>().replace_all(nullptr, "a", "b"));
+NX(std::declval<Cr<mystr::Str>>().to_i64(nullptr));
+NX(std::declval<Cr<mystr::Str>>().to_u64(nullptr));
+NX(std::declval<Cr<mystr::Str>>().to_double(nullptr));
+NX(mystr::Str::make(nullptr, "x"));
+NX(mystr::Str::make_n(nullptr, "x", 1));
+NX(mystr::Str::make_exact(nullptr, "x", 1));
+NX(mystr::Str::from_i64(nullptr, 1));
+NX(mystr::Str::from_u64(nullptr, 1));
+NX(mystr::Str::format(nullptr, "%d", 1));
+NX(mystr::Str::empty_string());
+NX(mystr::concat(nullptr, mystr::Str(), mystr::Str()));
+NX(std::declval<Cr<mystr::View>>().data());
+NX(std::declval<Cr<mystr::View>>().size());
+NX(std::declval<Cr<mystr::View>>().length());
+NX(std::declval<Cr<mystr::View>>().empty());
+NX(std::declval<Cr<mystr::View>>().begin());
+NX(std::declval<Cr<mystr::View>>().end());
+NX(std::declval<Cr<mystr::View>>().substr(1));
+NX(std::declval<Cr<mystr::View>>() == mystr::View());
+NX(std::declval<Cr<mystr::View>>() != mystr::View());
+NX(std::declval<Cr<mystr::View>>().compare(mystr::View()));
+NX(std::declval<Cr<mystr::View>>() < mystr::View());
+NX(std::declval<Cr<mystr::View>>().starts_with(mystr::View()));
+NX(std::declval<Cr<mystr::View>>().ends_with(mystr::View()));
+NX(std::declval<Cr<mystr::View>>().contains(mystr::View()));
+NX(std::declval<Cr<mystr::View>>().make_copy(nullptr));
+NX(static_cast<MyStrView>(std::declval<Cr<mystr::View>>()));
+NX(std::declval<Cr<mystr::Pos>>().found());
+NX(std::declval<Cr<mystr::Pos>>().none());
+NX(std::declval<Cr<mystr::Pos>>().offset());
+NX(std::declval<Cr<mystr::Pos>>() == mystr::Pos());
+NX(std::declval<Cr<mystr::Pos>>() != mystr::Pos());
+NX(static_cast<MyPos>(std::declval<Cr<mystr::Pos>>()));
+#undef NX
+
 std::string_view sv(mystr::View v) {
 
     return std::string_view((const char*)v.data(), v.size());
@@ -246,8 +345,7 @@ void check_null(MyArena* a) {
     // The header's NULL rules: null is the empty string to the predicates
     // and searches, and size()/empty()/valid() answer without a string.
     const mystr::Str z;
-    EXPECT(!z.ok() && z.get() == mystr::Str::empty_string() &&
-           z.get() != NULL);
+    EXPECT(!z.ok() && z.get() == mystr::Str::empty_string() && z.get() != NULL);
     // A default Str is the empty string to every member.
     EXPECT(z.empty() && z.size() == 0 && z.length() == 0);
     EXPECT(!z.ok());
@@ -264,6 +362,124 @@ void check_null(MyArena* a) {
     // A make that does not fit is invalid, and says so.
     const mystr::Str none = mystr::Str::make_exact(a, "x", (std::size_t)-1);
     EXPECT(!none.ok());
+}
+
+// The failed string, as a Str holds it: one shared, empty, never-null string.
+// A default Str, every kind of failed make, a NULL-free C failure and a full
+// arena all hold the same pointer; ok() is the one way to tell; and every
+// member reads it as the empty string without a branch on null.
+void check_failed(MyArena* a) {
+
+    const mystr::Pos zero(mystr_pos(0));
+    const mystr::Str d;
+    const MyStr* const failed = mystr::Str::empty_string();
+    EXPECT(failed != NULL && !mystr_ok(failed));
+    EXPECT(d.get() == failed && !d.ok());
+
+    // Every way to fail is the same string, and is never null.
+    const mystr::Str fails[] = {
+        mystr::Str::make(NULL, "x"),
+        mystr::Str::make(a, NULL),
+        mystr::Str::make_n(a, NULL, 2),
+        mystr::Str::make_exact(a, NULL, 2),
+        mystr::Str::make_exact(a, "x", (std::size_t)-1),
+        mystr::Str::from_i64(NULL, 1),
+        mystr::Str::from_u64(NULL, 1),
+        mystr::Str::format(NULL, "%d", 1),
+        mystr::Str(mystr_from_hex(a, mystr_new(a, "zz"))),
+        mystr::Str(mystr_from_base64(a, mystr_new(a, "!!!!"))),
+        mystr::Str(mystr_substr(a, mystr_new(a, "abc"), mystr_pos(9), 1)),
+        mystr::Str(MyInterned{failed}),
+        mystr::Str(failed),
+    };
+    for (const mystr::Str& s : fails) {
+        EXPECT(s.get() == failed && s.get() != NULL);
+        EXPECT(!s.ok());
+        EXPECT(s == d && !(s != d) && s.compare(d) == 0);
+        EXPECT(s.size() == 0 && s.length() == 0 && s.empty());
+        EXPECT(s.c_str() != NULL && s.c_str()[0] == '\0');
+        EXPECT(std::strcmp(s.c_str(), "") == 0);
+        EXPECT(s == "" && !(s == "x") && s != "x");
+        EXPECT(s.hash() == mystr::Str::make(a, "").hash());
+        EXPECT(s.find("").offset() == 0 && s.find("").found());
+        EXPECT(s.find("x").none() && s.rfind("x").none());
+        EXPECT(s.find_char('x').none() && s.rfind_char('x').none());
+        EXPECT(s.find_any("xy").none() && s.rfind_any("xy").none());
+        EXPECT(s.find_from(zero, "x").none());
+        EXPECT(s.contains("") && !s.contains("x"));
+        EXPECT(s.starts_with("") && !s.starts_with("x"));
+        EXPECT(s.ends_with("") && !s.ends_with("x"));
+        EXPECT(s.view().empty() && s.trim().empty());
+        EXPECT(s.trim_left().empty() && s.trim_right().empty());
+        EXPECT(s.sub(zero, 3).empty());
+        int64_t i = 5;
+        uint64_t u = 5;
+        double x = 5;
+        EXPECT(!s.to_i64(&i) && !s.to_u64(&u) && !s.to_double(&x));
+    }
+
+    // It is empty to the comparisons against real strings, in both orders.
+    const mystr::Str real = mystr::Str::make(a, "real");
+    const mystr::Str real_empty = mystr::Str::make(a, "");
+    EXPECT(real.ok() && real_empty.ok() && real_empty.empty());
+    EXPECT(real_empty.get() != failed);
+    EXPECT(d == real_empty && real_empty == d); // same bytes, one ok, one not
+    EXPECT(d != real && real != d);
+    EXPECT(d < real && real > d && d <= real && real >= d);
+    EXPECT(d.compare(real) < 0 && real.compare(d) > 0);
+
+    // Making from it is a real make: it succeeds, and is not the failed one.
+    const mystr::Str copy = mystr::Str::make(a, d.c_str());
+    EXPECT(copy.ok() && copy.get() != failed && copy.empty());
+    EXPECT(mystr::Str::make_exact(a, d.c_str(), d.size()).ok());
+    EXPECT(mystr::concat(a, d, d).ok());
+    EXPECT(mystr::concat(a, d, real) == "real" &&
+           mystr::concat(a, real, d) == "real");
+    EXPECT(d.replace_all(a, "a", "b").ok() && d.substr(a, zero, 1).ok());
+    EXPECT(!real.substr(a, zero, 1).empty());
+    EXPECT(!real.substr(a, mystr::Pos(mystr_pos(99)), 1)
+                .ok()); // past the end: failed
+
+    // A View of it is empty and a copy of that is a real string.
+    const mystr::View v = d.view();
+    EXPECT(v.size() == 0 && v.empty() && v.begin() == v.end());
+    EXPECT(v == mystr::View() && v.starts_with(mystr::View()));
+    EXPECT(v.make_copy(a).ok());
+
+    // Copying and assigning one keeps it the failed one (a pointer copy), and
+    // assigning a real string over it does not change the failed string.
+    mystr::Str moved = real;
+    EXPECT(moved.ok());
+    moved = d;
+    EXPECT(!moved.ok() && moved.get() == failed);
+    moved = real;
+    EXPECT(moved.ok() && failed != NULL && mystr_len(failed) == 0);
+
+    // A full arena: every make in the class gives the failed string and none
+    // of them is null.
+    MyArena* full = mymem_arena_create(256);
+    EXPECT(full != NULL);
+    for (int n = 0; n < 1000 && mystr::Str::make(full, "fill fill fill").ok();
+         ++n) {
+    }
+    const mystr::Str in_full[] = {
+        mystr::Str::make(full, "x"),
+        mystr::Str::make_n(full, "xy", 2),
+        mystr::Str::make_exact(full, "xy", 2),
+        mystr::Str::from_i64(full, 1),
+        mystr::Str::from_u64(full, 1),
+        mystr::Str::format(full, "%d", 1),
+        real.substr(full, zero, 2),
+        real.replace_all(full, "r", "R"),
+        real.view().make_copy(full),
+        mystr::concat(full, real, real),
+    };
+    for (const mystr::Str& s : in_full) {
+        EXPECT(!s.ok() && s.get() == failed && s.empty());
+    }
+    EXPECT(mymem_arena_get_used(full) <= mymem_arena_get_capacity(full));
+    mymem_arena_destroy(full);
+    mymem_arena_clear(a);
 }
 
 // The ordinal predicates and the views over a set of strings, each against
@@ -440,6 +656,7 @@ int main() {
     check_numbers(a);
     check_making(a);
     check_null(a);
+    check_failed(a);
     check_ordering(a);
     check_bad_pointers(a);
     check_view(a);

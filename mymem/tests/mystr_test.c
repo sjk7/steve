@@ -2039,8 +2039,155 @@ static void string_functions(void) {
     mymem_arena_destroy(a);
 }
 
+/* The failed string: what a make that could not succeed returns. It is a
+ * real, empty, never-NULL string that is the same one everywhere, reads like
+ * the empty string, and is never written. mystr_ok tells it from the rest. */
+static void failed_string(void) {
+
+    MyArena* a = mymem_arena_create(4096);
+    assert(a != NULL);
+
+    /* Three different failures give one and the same string. */
+    const MyStr* bad_hex = mystr_from_hex(a, mystr_new(a, "zz"));
+    const MyStr* bad_b64 = mystr_from_base64(a, mystr_new(a, "!!!!"));
+    const MyStr* no_text = mystr_substr(
+        a, mystr_new(a, "abc"), mystr_pos(99), 1);
+    assert(bad_hex != NULL && bad_b64 != NULL && no_text != NULL);
+    assert(bad_hex == bad_b64 && bad_b64 == no_text);
+    assert(!mystr_ok(bad_hex));
+    const MyStr* const f = bad_hex;
+
+    /* ...and it is the same in another arena, and after a clear. */
+    MyArena* other = mymem_arena_create(4096);
+    assert(other != NULL);
+    assert(mystr_from_hex(other, mystr_new(other, "q")) == f);
+    mymem_arena_clear(a);
+    assert(mystr_from_hex(a, mystr_new(a, "q")) == f);
+    mymem_arena_destroy(other);
+
+    /* A string that worked is ok, the empty one included; a copy of the
+     * failed string is a real string. */
+    const MyStr* real_empty = mystr_new(a, "");
+    const MyStr* real_x = mystr_new(a, "x");
+    assert(mystr_ok(real_empty) && mystr_ok(real_x));
+    assert(real_empty != f && mystr_len(real_empty) == 0);
+    assert(mystr_ok(mystr_new_exact(a, mystr_cstr(f), mystr_len(f))));
+    assert(mystr_ok(mystr_to_upper(a, f)) && mystr_ok(mystr_reverse(a, f)));
+    assert(mystr_ok(mystr_replace_all(a, f, "a", "b")));
+    assert(mystr_ok(mystr_repeat(a, f, 5)) &&
+           mystr_len(mystr_repeat(a, f, 5)) == 0);
+
+    /* It reads as empty, and is never written by being read. */
+    assert(mystr_len(f) == 0);
+    assert(mystr_cstr(f)[0] == '\0');
+    assert(MYSTR_HEAD(f)->len == 0);
+    const uint64_t h = mystr_hash(f);
+    assert(h == mystr_hash(real_empty) && h == mystr_hash(f));
+    assert(mystr_len(f) == 0 && mystr_cstr(f)[0] == '\0');
+    assert(mystr_eq(f, f) && mystr_eq(f, real_empty) &&
+           mystr_eq(real_empty, f));
+    assert(!mystr_eq(f, real_x) && !mystr_eq(real_x, f));
+    assert(mystr_eq_cstr(f, "") && !mystr_eq_cstr(f, "x"));
+    assert(mystr_cmp(f, real_empty) == 0 && mystr_cmp(f, real_x) < 0);
+    assert(mystr_cmp(real_x, f) > 0 && mystr_cmp(f, f) == 0);
+    assert(mystr_eq_nocase(f, real_empty) && !mystr_eq_nocase(f, real_x));
+
+    /* Every search treats it as the empty string. */
+    assert(mystr_starts_with(f, "") && !mystr_starts_with(f, "x"));
+    assert(mystr_ends_with(f, "") && !mystr_ends_with(f, "x"));
+    assert(mystr_ends_with_len(f, "", 0) && !mystr_ends_with_len(f, "xy", 2));
+    assert(mystr_contains(f, "") && !mystr_contains(f, "x"));
+    assert(mystr_find(f, "").v == 0 && mystr_find(f, "x").v == MYSTR_NPOS);
+    assert(mystr_rfind(f, "x").v == MYSTR_NPOS);
+    assert(mystr_find_char(f, 'x').v == MYSTR_NPOS);
+    assert(mystr_count(f, "x") == 0 && mystr_count(f, "") == 0);
+    assert(mystr_slice(f).len == 0 && mystr_trim(f).len == 0);
+    assert(mystr_sub(f, mystr_pos(0), 5).len == 0);
+    int64_t i = 7;
+    assert(!mystr_to_i64(f, &i));
+
+    /* Every maker given it as input makes a real string from the empty one. */
+    const MyStr* up = mystr_to_upper(a, f);
+    assert(mystr_ok(up) && up != f && mystr_len(up) == 0);
+    const MyStrPiece parts[] = {{"a", 1}, {mystr_cstr(f), 0}, {"b", 1}};
+    const MyStr* joined = mystr_concat(a, parts, 3);
+    assert(mystr_ok(joined) && mystr_eq_cstr(joined, "ab"));
+    MyStr* strs[] = {(MyStr*)(void*)(uintptr_t)real_x,
+                     (MyStr*)(void*)(uintptr_t)f};
+    const MyStr* sep_joined = mystr_join(a, strs, 2, ",");
+    assert(mystr_ok(sep_joined) && mystr_eq_cstr(sep_joined, "x,"));
+    mystr_sort(strs, 2); /* the failed string sorts as the empty one: first */
+    assert(strs[0] == f && strs[1] == real_x);
+
+    /* It is what interning gives back when the string does not fit, too. */
+    MyArena* tiny = mymem_arena_create(256);
+    assert(tiny != NULL);
+    int made = 0;
+    char key[24];
+    MyInterned in = {NULL};
+    for (; made < 1000; ++made) {
+        snprintf(key, sizeof key, "intern%d", made);
+        in = mystr_intern(tiny, key);
+        if (!mystr_ok(in.s)) {
+            break;
+        }
+    }
+    assert(made > 0 && made < 1000 && in.s == f);
+    assert(mystr_interned_eq(in, mystr_intern(tiny, "another-new-string-xx")));
+    mymem_arena_destroy(tiny);
+
+    /* A full arena: every maker returns it, never NULL, and the arena is
+     * left as it was (nothing half-made). */
+    MyArena* full = mymem_arena_create(256);
+    assert(full != NULL);
+    for (int n = 0; n < 1000 && mystr_ok(mystr_new(full, "fill fill fill"));
+         ++n) {
+    }
+    const uint32_t used = mymem_arena_get_used(full);
+    const MyStr* big = mystr_new(a, "some text to work on");
+    assert(!mystr_ok(mystr_new(full, "x")));
+    assert(mystr_new(full, "x") == f);
+    assert(mystr_new_n(full, "xyz", 2) == f);
+    assert(mystr_new_exact(full, "xyz", 3) == f);
+    assert(mystr_fmt(full, "%d", 42) == f);
+    assert(mystr_fmt(full,
+                     "%s",
+                     "a rather long string that overflows the stack buffer "
+                     "of the formatter, which is two hundred and fifty "
+                     "six bytes, so this one takes the long path "
+                     "through the arena as well: 0123456789 0123456789 "
+                     "0123456789 0123456789 0123456789 0123456789") == f);
+    assert(mystr_from_i64(full, -42) == f && mystr_from_u64(full, 42) == f);
+    assert(mystr_from_i32(full, -42) == f && mystr_from_u32(full, 42) == f);
+    assert(mystr_from_float(full, 1.5) == f);
+    assert(mystr_substr(full, big, mystr_pos(0), 4) == f);
+    assert(mystr_to_upper(full, big) == f && mystr_to_lower(full, big) == f);
+    assert(mystr_replace_all(full, big, "o", "0") == f);
+    assert(mystr_replace_first(full, big, "o", "0") == f);
+    assert(mystr_replace_first(full, big, "text", "TEXT") == f);
+    assert(mystr_replace_char(full, big, 'o', '0') == f);
+    assert(mystr_repeat(full, big, 3) == f && mystr_reverse(full, big) == f);
+    assert(mystr_to_hex(full, big) == f && mystr_to_base64(full, big) == f);
+    assert(mystr_escape_json(full, big) == f &&
+           mystr_url_encode(full, big) == f);
+    assert(mystr_join(full, strs, 2, ",") == f);
+    assert(mystr_concat(full, parts, 3) == f);
+    assert(mymem_arena_get_used(full) == used);
+    assert(strlen(mymem_last_error()) > 0);
+    /* A failed builder ends in it as well. */
+    MyStrBuilder* bld = mystr_builder_begin(full);
+    if (bld != NULL) {
+        (void)mystr_builder_add_cstr(bld, "more than there is room for here");
+        assert(mystr_builder_end(bld) == f);
+    }
+    mymem_arena_destroy(full);
+
+    mymem_arena_destroy(a);
+}
+
 int mystr_test_main(void) {
 
+    failed_string();
     walk_matches_made();
     search_matches_naive();
     batch_a_matches_naive();
