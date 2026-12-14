@@ -1,10 +1,10 @@
 # Handoff
 
-State at `54bdce4` (2026-12-14), checked against the repo, not remembered.
+State at `795852a` (2026-12-14), checked against the repo, not remembered.
 Read `AGENTS.md` first (repo rules), then this file.
 
 **The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
-tests, 936 C++ checks and the bench `--checks` pass on both. The user's
+tests, 11,490 C++ checks and the bench `--checks` pass on both. The user's
 standing rule is that `ctest` is not run; the test *executables* are.
 
 ## The contract changed: a MyStr* is never NULL
@@ -38,6 +38,49 @@ side; and dropping the NULL tests. What lost and was reverted: the 8-byte word
 that ends at the string's end, a byte loop for `ends_with`, a select against a
 static string, a cold-path hint.
 
+## Bench layout (read this before running anything)
+
+Three timed programs/pages, each pinned to **its own core** so they run at the
+same time. Core map (also in `AGENTS.md`): tests 0-1, Str-vs-std 2, full
+clang-cl bench 3, full MSVC bench 4.
+
+| program | what | page | core |
+|---|---|---|---|
+| `mystr_bench_test` (MSVC build) | whole harness, C API vs `std::string` | `perf/c_msvc.md` | 4 |
+| `mystr_bench_test` (clang-cl build) | same | `perf/c_clangcli.md` | 3 |
+| `str_vs_std_bench` (both builds, one after the other) | only the `[Str]` rows plus the shakespeare rows | `perf/str_class.md` (clang-cl and MSVC as columns, losses first, shakespeare in its own section in ms) | 2 |
+
+- `str_vs_std_bench.cpp` is a thin file: `#define MYSTR_BENCH_LIB`, include
+  `mystr_bench_test.cpp`, call `bench_main` with `--only "[Str]|shakespeare"`.
+  `--only` takes `A|B` alternatives. Both targets come from one `foreach` in
+  `mystr/bindings/cpp/CMakeLists.txt`.
+- Pinning: `MYMEM_BENCH_CORES=3` (or `bench.py --cores 3`); Linux
+  `sched_setaffinity`, Windows `SetProcessAffinityMask`; macOS has no affinity,
+  run one at a time there. `MYMEM_BENCH_RUNS=N` sets the number of whole runs
+  (default 5; Str page used 11).
+- Pages: `run5.py` makes the `c_` pages. `two_toolchain_page.py <dirA> <nameA>
+  <dirB> <nameB> <page> <title> <env>` makes the two-column Str page from two
+  runs directories.
+- Typical full set, all at once (each its own command, background):
+  MSVC on core 4 -> `c_msvc.md`; clang-cl on core 3 -> `c_clangcli.md`; Str on
+  core 2 (clang-cl then MSVC, `two_toolchain_page.py` last). About 20 s a pass
+  for the full benches, 7 s for Str. Open each page with `code -r`.
+- **Shakespeare rows** (`mystr/testdata/shakespeare.txt`, 5.5 MB; the build
+  clone needs a copy in its own `mystr/testdata/` or the rows are silently
+  skipped): load+split, `[Str]` load+split, interned load+split, split to
+  views, split only, interned split only. All nine row functions must return
+  the same checksum (pieces plus content sums); `--checks` and every timed run
+  fail if one differs. Timed as 5 interleaved pairs of 1 call.
+- **Same-loop rows**: `count (same find loop on mystr)` and
+  `trim (same find_first_not_of loop on mystr)` run the identical loop on both
+  sides, to separate the library's search from the one-call API.
+- The bench's scratch files (`bench_big_in/out`) live in the OS temp folder,
+  named by process id, so concurrent benches never collide and nothing is
+  written into the repo.
+- Before a long run, smoke the exact timed path once (`--only <row>` or
+  `--quick`). `--checks` does not exercise the timed loop. `bench.py` now
+  prints a failed run's stderr.
+
 ## Timing methodology - read before believing any number
 
 - Rows are timed with `ns_per_unit_paired`: both sides interleaved, **best of
@@ -53,7 +96,8 @@ static string, a cold-path hint.
   1x, i.e. within noise.
 
 ## Standing instructions from the user
-- Do NOT run ctest. No full benchmark runs unless asked. `--checks` and small
+- Do NOT run ctest. No full benchmark runs unless asked (when asked, run all
+  three in parallel, one core each; see "Bench layout"). `--checks` and small
   custom tests are fine; A/B only the rows you touched (`ab_rows.py`).
 - Never ignore a compiler warning. Build MSVC and clang-cl clean (0 warnings),
   `--checks` green, then commit and push to `main` after every clean build.
@@ -160,12 +204,11 @@ static string, a cold-path hint.
   `MyCount`, `MyAlign`, `MySplit`, `MyCut`, `MyInterned`.
 
 ## Open work (next session, in order)
-0. **Re-run the timed pages.** `perf/*.md` do not describe the current binary
-   (and there is no MSVC five-run page). Run `run5.py` on both toolchains, one
-   at a time, on a free machine, then open both with `code -r`. Set
-   `MYMEM_SOURCE_REPO=E:\code\steve`. Only when the user asks for a full run.
-1. Convert the always-true `assert(x != NULL)` on maker results in
-   `tests/mystr_test.c` (and the C++ bench) to `mystr_ok`.
+0. The timed pages (`perf/c_msvc.md`, `c_clangcli.md`, `str_class.md`) were
+   re-run at `795852a`. Re-run only when the user asks or a row changes.
+1. `mymem/bindings/cpp/perf/mystr_bench_test.cpp` (the older duplicate) has
+   uncommitted shakespeare edits and none of the later changes; decide
+   whether to delete it or sync it.
 2. The three-column comparison page (C `mystr_*`, `mystr::Str`, `std::string`).
    The `[Str]` rows exist (including `ends_with`); joining the TSVs is missing.
 3. `thread_local_plan.md` unchanged, none done (A1 `strerror` in `fail()`;
@@ -187,8 +230,12 @@ static string, a cold-path hint.
 - There are **two copies of `mystr_bench_test.cpp`**
   (`bindings/cpp/perf/` and `mystr/bindings/cpp/perf/`); some trees build one
   and some the other. Always sync both.
-- Do not start a build while a timed run holds the exe: `LNK1104` is the
-  symptom.
+- Do not start a build while a timed run holds the exe: `LNK1104` or
+  "permission denied" on link is the symptom (a stale Str run did this).
+- `run5.py` once hard-coded `run5.txt`; it now uses the last run file, so any
+  run count works.
+- The perf page names: `c_` is the C API full bench, `str_` the class page.
+  Do not write full-bench output to a `str_` name.
 - `mymem_arena_push_fmt` takes the format as arg 2, declared
   `MYMEM_PRINTF_LIKE(2, 3)`; wrapping it in a variadic template with a
   non-literal format trips `/WX`.
