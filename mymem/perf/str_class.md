@@ -1,7 +1,7 @@
 # mystr::Str vs std::string - clang-cl and MSVC, C++23
 
-Date 2026-12-14 04:05. Release, C++23, native Windows, x64. 50,000 calls per row. Both pinned to core 2, run one after the other, while the full benches ran on cores 3 and 4. Desktop on mains power, High performance plan.
-Library and harness commit 1ef9895 + uncommitted edits. Median of 11 whole runs per toolchain.
+Date 2026-12-14 04:09. Release, C++23, native Windows, x64. 50,000 calls per row. Both pinned to core 2, run one after the other. Desktop on mains power, High performance plan.
+Library and harness commit f9e925e + uncommitted edits. Median of 11 whole runs per toolchain.
 A loss is a row under 1x in all runs (bold, listed first). A row under 1x whose range reaches 1x is within noise and carries a dagger (†).
 
 ## Losses, 64-byte pieces
@@ -48,20 +48,14 @@ A loss is a row under 1x in all runs (bold, listed first). A row under 1x whose 
 | to_u64 vs from_chars [Str] | 9.7 | 9.2 | 0.95x† | 0.90-1.12x | 9.4 | 12.2 | 1.30x | 1.23-1.31x |
 | to_i64 vs from_chars [Str] | 9.8 | 9.9 | 1.01x | 0.97-1.03x | 10.6 | 10.2 | **0.96x** | 0.95-0.98x |
 | len vs size() (in cache) [Str] | 0.300 | 0.300 | 1.00x | 1.00-1.00x | 0.500 | 0.500 | 1.00x | 0.80-1.00x |
-| shakespeare split only (space) vs find loop | 25568300.0 | 27907800.0 | 1.09x | 1.01-1.31x | 25852000.0 | 27301100.0 | 1.06x | 1.04-1.09x |
 | ends_with (hit) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 1.05-1.20x | 1.200 | 1.500 | 1.25x | 1.07-1.25x |
 | ends_with (miss) vs ends_with [Str] | 1.200 | 1.300 | 1.08x | 1.05-1.38x | 1.200 | 1.500 | 1.25x | 1.12-1.25x |
-| shakespeare load+split (space) vs std::string | 25975100.0 | 29686800.0 | 1.14x | 1.09-1.20x | 25857100.0 | 29299100.0 | 1.13x | 1.10-1.17x |
-| shakespeare load+split (space) vs std::string [Str] | 26367200.0 | 30588500.0 | 1.16x | 1.11-1.25x | 25916700.0 | 29260700.0 | 1.13x | 1.11-1.19x |
 | new vs std::string [Str] | 3.9 | 6.7 | 1.72x | 1.57-1.79x | 6.0 | 8.2 | 1.37x | 1.25-1.43x |
-| shakespeare split to views (space) vs string_view find loop | 17024000.0 | 26581200.0 | 1.56x | 1.53-1.62x | 15388100.0 | 27020900.0 | 1.76x | 1.74-1.79x |
 | hash vs std::hash [Str] | 6.4 | 11.0 | 1.72x | 1.53-1.82x | 8.5 | 13.4 | 1.58x | 1.58-1.65x |
 | cmp (operator<) vs compare [Str] | 2.9 | 6.6 | 2.28x | 1.46-2.71x | 4.3 | 7.1 | 1.65x | 1.60-1.77x |
 | sub vs string_view::substr [Str] | 1.2 | 3.4 | 2.83x | 2.19-3.09x | 1.4 | 2.7 | 1.93x | 1.88-2.08x |
 | rfind_any (hit) vs find_last_of [Str] | 2.8 | 5.9 | 2.11x | 1.91-2.19x | 3.0 | 11.1 | 3.70x | 3.56-5.58x |
 | cmp vs compare [Str] | 3.0 | 6.8 | 2.27x | 2.06-2.34x | 2.8 | 7.3 | 2.61x | 2.05-2.79x |
-| shakespeare split only interned vs unordered_set | 45394700.0 | 133444500.0 | 2.94x | 2.74-3.08x | 45832700.0 | 128808300.0 | 2.81x | 2.74-2.86x |
-| shakespeare load+split interned vs unordered_set | 48100500.0 | 141365800.0 | 2.94x | 2.79-3.29x | 45907700.0 | 131114000.0 | 2.86x | 2.79-2.95x |
 | find (hit) vs find [Str] | 3.7 | 13.5 | 3.65x | 3.33-3.86x | 4.0 | 13.0 | 3.25x | 2.70-3.48x |
 | rfind_any (miss) vs find_last_of [Str] | 2.2 | 7.2 | 3.27x | 3.13-3.57x | 2.4 | 14.6 | 6.08x | 5.62-7.07x |
 | eq vs == [Str] | 2.0 | 6.7 | 3.35x | 2.14-3.56x | 1.9 | 8.1 | 4.26x | 3.82-4.63x |
@@ -71,3 +65,16 @@ A loss is a row under 1x in all runs (bold, listed first). A row under 1x whose 
 | trim_left vs string_view trim [Str] | 3.3 | 26.9 | 8.15x | 7.94-11.36x | 2.4 | 24.9 | 10.38x | 7.11-11.62x |
 | trim_right vs string_view trim [Str] | 2.9 | 25.9 | 8.93x | 8.35-11.10x | 2.4 | 26.7 | 11.12x | 9.52-11.61x |
 | trim vs string_view trim [Str] | 5.9 | 55.1 | 9.34x | 9.17-11.92x | 3.8 | 56.4 | 14.84x | 13.84-14.84x |
+
+## Splitting shakespeare.txt (5.5 MB) by space
+
+Per whole file, not per piece. Every row on both sides produces the same pieces (checked: same count and same content sums). Views make no strings; the string rows make one per piece; interned makes one per distinct word, against std::unordered_set.
+
+| operation | clang-cl mystr time | clang-cl std time | clang-cl speedup | clang-cl range | MSVC mystr time | MSVC std time | MSVC speedup | MSVC range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| shakespeare split only (space) vs find loop | 25.6 ms | 27.9 ms | 1.09x | 1.01-1.31x | 25.9 ms | 27.3 ms | 1.06x | 1.04-1.09x |
+| shakespeare load+split (space) vs std::string | 26.0 ms | 29.7 ms | 1.14x | 1.09-1.20x | 25.9 ms | 29.3 ms | 1.13x | 1.10-1.17x |
+| shakespeare load+split (space) vs std::string [Str] | 26.4 ms | 30.6 ms | 1.16x | 1.11-1.25x | 25.9 ms | 29.3 ms | 1.13x | 1.11-1.19x |
+| shakespeare split to views (space) vs string_view find loop | 17.0 ms | 26.6 ms | 1.56x | 1.53-1.62x | 15.4 ms | 27.0 ms | 1.76x | 1.74-1.79x |
+| shakespeare split only interned vs unordered_set | 45.4 ms | 133.4 ms | 2.94x | 2.74-3.08x | 45.8 ms | 128.8 ms | 2.81x | 2.74-2.86x |
+| shakespeare load+split interned vs unordered_set | 48.1 ms | 141.4 ms | 2.94x | 2.79-3.29x | 45.9 ms | 131.1 ms | 2.86x | 2.79-2.95x |
