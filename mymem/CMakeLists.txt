@@ -191,18 +191,23 @@ option(MYMEM_LTO "Enable link-time optimisation" ON)
 # non-LTO link then complains it cannot read ("unable to open /tmp/lto.o").
 if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(MYMEM_LTO_ACTIVE ON)
+    # A multi-config generator (Visual Studio, Xcode) has no CMAKE_BUILD_TYPE,
+    # so the test above cannot see its Debug configuration: the options below
+    # are tied to the configuration instead (MSVC would otherwise warn
+    # LNK4075, /INCREMENTAL against /LTCG, in every Debug link).
+    set(MYMEM_IF_LTO "$<NOT:$<CONFIG:Debug>>")
     if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # clang-cl: compile to LLVM bitcode. CMake links with lld-link
         # directly, which optimises bitcode objects on its own (and has no
         # -flto switch), and archives them with llvm-lib, which keeps them.
-        target_compile_options(mymem PUBLIC -flto)
+        target_compile_options(mymem PUBLIC $<${MYMEM_IF_LTO}:-flto>)
     elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         # The library's objects are LTO IR, so every link that consumes them
         # must run the LTO plugin: a plain ld sees no code in the archive and
         # reports every symbol undefined. PUBLIC so the tests and examples
         # that link mymem inherit it.
-        target_compile_options(mymem PUBLIC -flto)
-        target_link_options(mymem PUBLIC -flto)
+        target_compile_options(mymem PUBLIC $<${MYMEM_IF_LTO}:-flto>)
+        target_link_options(mymem PUBLIC $<${MYMEM_IF_LTO}:-flto>)
         # Apple's linker compiles the LTO code into a temporary /tmp/lto.o
         # and deletes it after the link, but that object is where the debug
         # info lives: the program's debug map points at the deleted file, and
@@ -219,9 +224,10 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # libraries are compiled the same way: mystr's MyStr and MyStrBuilder
         # are opaque, and its small accessors only inline into a program's
         # loops this way. lib.exe needs /LTCG too to archive /GL objects.
-        target_compile_options(mymem PUBLIC /GL)
-        target_link_options(mymem PUBLIC /LTCG)
-        set_target_properties(mymem mystr PROPERTIES STATIC_LIBRARY_OPTIONS /LTCG)
+        target_compile_options(mymem PUBLIC $<${MYMEM_IF_LTO}:/GL>)
+        target_link_options(mymem PUBLIC $<${MYMEM_IF_LTO}:/LTCG>)
+        set_target_properties(mymem mystr PROPERTIES
+            STATIC_LIBRARY_OPTIONS $<${MYMEM_IF_LTO}:/LTCG>)
     endif()
 endif()
 

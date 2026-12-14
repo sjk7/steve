@@ -527,9 +527,9 @@ int mymem_push_test_main(void) {
     /* A negative count, or one too big for a uint32_t, is refused, not cut
      * short: (uint32_t)0x100000002 would have been 2. */
     assert(MYMEM_PUSH_ARRAY(a, char, -1) == NULL);
-    if ((size_t)-1 > 0xFFFFFFFFu) {
-        assert(MYMEM_PUSH_ARRAY(a, char, (size_t)0xFFFFFFFFu + 3) == NULL);
-    }
+#if SIZE_MAX > 0xFFFFFFFFu
+    assert(MYMEM_PUSH_ARRAY(a, char, (size_t)0xFFFFFFFFu + 3) == NULL);
+#endif
     assert(mymem_arena_get_used(a) == used);
 
     /* Saving includes the zeroed padding (ASan must not see it as unused),

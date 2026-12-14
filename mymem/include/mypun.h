@@ -51,11 +51,10 @@
         PUN_ASSERT_NOT_PTR(src, b);                                            \
         warn_expr;                                                             \
         memmove(&(dst), &(src), PUN_MIN_SIZE(dst, src));                       \
-        if (sizeof(dst) > sizeof(src)) {                                       \
-            memset((uchar*)&(dst) + PUN_MIN_SIZE(dst, src),                    \
-                   0,                                                          \
-                   sizeof(dst) > sizeof(src) ? sizeof(dst) - sizeof(src) : 0); \
-        }                                                                      \
+        /* A constant `if` here would be C4127 in the caller at /W4. */        \
+        memset((uchar*)&(dst) + PUN_MIN_SIZE(dst, src),                        \
+               0,                                                              \
+               sizeof(dst) > sizeof(src) ? sizeof(dst) - sizeof(src) : 0);     \
     } while (0)
 
 /* 5. Public macros:

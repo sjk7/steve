@@ -45,12 +45,21 @@
 // standard-layout object and its first member are pointer-interconvertible,
 // [basic.compound]): MYSTR_HEAD(s)->len is defined in both. The library
 // writes it as s->head.len.
+// A C99 flexible array member is standard C; Visual Studio 2022's cl still
+// reports it as C4200 under /permissive-, so that warning is off for it.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4200)
+#endif
 struct MyStr {
     MyStrHead head; // the public base: its len, which mystr_len reads
     uint32_t hash;  // 0 until computed; a real hash is never 0
     uint32_t arena; // mymem_arena_id of the arena holding it
     char bytes[];   // len bytes, then a NUL
 };
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 // A builder: begin pushes one into the arena; init places one in the
 // caller's MyStrBuilderStorage. A failed or finished builder has cur and end
