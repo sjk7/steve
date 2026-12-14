@@ -543,14 +543,12 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_LLONG:
                 v = va_arg(*ap, long long);
                 break;
-            case LEN_SIZE:
+            case LEN_SIZE: // z and t both take a ptrdiff_t-sized int
+            case LEN_PTRDIFF:
                 v = (long long)va_arg(*ap, ptrdiff_t);
                 break;
             case LEN_MAX:
                 v = (long long)va_arg(*ap, intmax_t);
-                break;
-            case LEN_PTRDIFF:
-                v = (long long)va_arg(*ap, ptrdiff_t);
                 break;
             default:
                 v = va_arg(*ap, int);
@@ -587,14 +585,12 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_LLONG:
                 v = va_arg(*ap, unsigned long long);
                 break;
-            case LEN_SIZE:
+            case LEN_SIZE: // z and t both take a size_t-sized int
+            case LEN_PTRDIFF:
                 v = va_arg(*ap, size_t);
                 break;
             case LEN_MAX:
                 v = (unsigned long long)va_arg(*ap, uintmax_t);
-                break;
-            case LEN_PTRDIFF:
-                v = (unsigned long long)va_arg(*ap, size_t);
                 break;
             default:
                 v = va_arg(*ap, unsigned);
@@ -1017,7 +1013,8 @@ static uint32_t hash_long(const uchar* p, uint32_t n) {
     }
     uint64_t seed = hash_k0;
     uint32_t i = n;
-    if (i > 48) {
+    // n > 64 here, so there is always a 48-byte block to take.
+    {
         uint64_t s1 = seed;
         uint64_t s2 = seed;
         do {
@@ -3323,7 +3320,7 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     const unsigned sign = n != 0 && p[0] == '-';
     const size_t skip = n != 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
     uint64_t mag = 0;
-    const int r = n - skip <= 19
+    const int r = n <= 19 + skip // skip is 0 or 1, and at most n
                       ? parse_digits19(p + skip, n - skip, UINT64_MAX, &mag)
                       : parse_digits_long(p + skip, n - skip, UINT64_MAX, &mag);
     if (r == 0) {
@@ -3359,7 +3356,7 @@ static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
 #endif
     const size_t skip = n != 0 && p[0] == '+' ? 1 : 0;
     uint64_t v = 0;
-    const int r = n - skip <= 19
+    const int r = n <= 19 + skip // skip is 0 or 1, and at most n
                       ? parse_digits19(p + skip, n - skip, UINT64_MAX, &v)
                       : parse_digits_long(p + skip, n - skip, UINT64_MAX, &v);
     if (r == 0) {
