@@ -1802,8 +1802,8 @@ static void string_functions(void) {
      * every suffix from the whole string down to one byte, and a changed
      * byte past the suffix (it is not part of any match). */
     {
-        static const char* const texts[] = {"a", "ab", "abcdefg", "abcdefgh",
-                                            "abcdefghi", "abcdefghijkl"};
+        static const char* const texts[] = {
+            "a", "ab", "abcdefg", "abcdefgh", "abcdefghi", "abcdefghijkl"};
         for (int t = 0; t < (int)(sizeof texts / sizeof texts[0]); ++t) {
             const MyStr* x = mystr_new(a, texts[t]);
             const uint32_t len = mystr_len(x);
@@ -1948,6 +1948,45 @@ static void string_functions(void) {
     assert(i == 7);
     assert(mystr_to_u64(mystr_new(a, "18446744073709551615"), &v) &&
            v == UINT64_MAX);
+    /* The word-at-a-time path reads 8 digits a step, so its edges are the
+       lengths either side of that: 7, 8, 9, 15, 16, 17, and a non-digit in
+       each position of the first word. */
+    assert(mystr_to_i64(mystr_new(a, "1234567"), &i) && i == 1234567);
+    assert(mystr_to_i64(mystr_new(a, "12345678"), &i) && i == 12345678);
+    assert(mystr_to_i64(mystr_new(a, "123456789"), &i) && i == 123456789);
+    assert(mystr_to_i64(mystr_new(a, "123456789012345"), &i) &&
+           i == 123456789012345LL);
+    assert(mystr_to_i64(mystr_new(a, "1234567890123456"), &i) &&
+           i == 1234567890123456LL);
+    assert(mystr_to_i64(mystr_new(a, "12345678901234567"), &i) &&
+           i == 12345678901234567LL);
+    assert(mystr_to_i64(mystr_new(a, "00000000"), &i) && i == 0);
+    assert(mystr_to_i64(mystr_new(a, "000000000000000042"), &i) && i == 42);
+    assert(mystr_to_i64(mystr_new(a, "-12345678"), &i) && i == -12345678);
+    assert(mystr_to_i64(mystr_new(a, "-12345678901234567"), &i) &&
+           i == -12345678901234567LL);
+    /* A non-digit anywhere in a whole word must be refused, not skipped. */
+    {
+        const char* const bad[] = {"1234567x",
+                                   "1234x678",
+                                   "x2345678",
+                                   "12345678x123456789",
+                                   "12345678 2345678",
+                                   "12345-6",
+                                   "+12345x78",
+                                   "-1234567x"};
+        for (size_t k = 0; k < sizeof bad / sizeof bad[0]; ++k) {
+            i = 7;
+            assert(!mystr_to_i64(mystr_new(a, bad[k]), &i) && i == 7);
+        }
+    }
+    /* An empty string is not a number, and reading one must not touch its
+       byte past the end. */
+    assert(!mystr_to_i64(mystr_new(a, ""), &i) && i == 7);
+    assert(!mystr_to_i64(mystr_new(a, "-"), &i) && i == 7);
+    assert(!mystr_to_i64(mystr_new(a, "+"), &i) && i == 7);
+    /* A byte over 127 in a word is not a digit either. */
+    assert(!mystr_to_i64(mystr_new(a, "\xff\xff\xff\xff\xff\xff\xff\xff"), &i));
     assert(!mystr_to_u64(mystr_new(a, "18446744073709551616"), &v));
     assert(!mystr_to_u64(mystr_new(a, "-1"), &v));
     assert(mystr_to_u64(mystr_new(a, "+5"), &v) && v == 5);

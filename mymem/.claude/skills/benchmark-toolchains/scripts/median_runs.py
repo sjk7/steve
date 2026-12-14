@@ -24,5 +24,14 @@ for f in runs:
             data[k].append(tuple(float(x) for x in m.groups()[1:]))
 for k in order:
     v=data[k]; ms=statistics.median(x[0] for x in v); ss=statistics.median(x[1] for x in v)
-    sps=[x[2] for x in v]
-    print(f"{k[0]}\t{k[1]}\t{ms:.1f}\t{ss:.1f}\t{statistics.median(sps):.2f}x\t{min(sps):.2f}-{max(sps):.2f}x\t{len(v)}")
+    # The speedup is the median times divided once, not the median of the
+    # ratios the run printed: those are already rounded to 1 dp, so at 0.3 ns
+    # a tie reads as 0.3/0.3 -> 0.97x and a row is called a loss by rounding.
+    sp=ss/ms if ms>0 else 0.0
+    sps=[x[1]/x[0] if x[0]>0 else 0.0 for x in v]
+    # Sub-nanosecond rows keep three decimals on the times: at 0.33 against
+    # 0.32 a one-decimal column cannot show which is faster, and rounding
+    # before dividing is what used to report a tie as a loss.
+    dp = 3 if max(ms, ss) < 2.0 else 1
+    print(f"{k[0]}\t{k[1]}\t{ms:.{dp}f}\t{ss:.{dp}f}"
+          f"\t{sp:.2f}x\t{min(sps):.2f}-{max(sps):.2f}x\t{len(v)}")

@@ -322,6 +322,10 @@ MyPos mystr_find_any(const MyStr* s, const char* set);
 uint32_t mystr_contains(const MyStr* s, const char* needle);
 uint32_t mystr_starts_with(const MyStr* s, const char* prefix);
 uint32_t mystr_ends_with(const MyStr* s, const char* suffix);
+// The same with the suffix's length given, for a caller that knows it (a
+// literal): mystr_ends_with measures it, and that strlen cannot be folded
+// across the library boundary.
+uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix, size_t n);
 
 // How many times `needle` occurs without overlapping, counted from the left:
 // "aaaa" holds "aa" twice. 0 for an empty needle.
