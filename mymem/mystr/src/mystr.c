@@ -2530,21 +2530,34 @@ MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
     }
     const uint32_t len = s->head.len;
     const char* tail = s->bytes + (len - (uint32_t)n);
-    // memcmp is a call for a 2-byte compare. When the suffix's bytes all end
-    // inside the string, both sides read one 8-byte word there - the
-    // string's, and the suffix's - and shift the spare bytes below the
-    // suffix out, so the n bytes that count line up at the top. A suffix of
-    // n under 8 is compared as the 8 bytes that start at its first and end
-    // inside its own text, so no literal is read past its end (ASan sees
-    // that, and a caller never allows it). A suffix too close to the string's
-    // end for that keeps the memcmp call.
-    if (n <= 8 && len - (uint32_t)n >= 8) {
-        const unsigned spare = (8u - (unsigned)n) * 8u;
-        uint64_t a = 0;
-        uint64_t b = 0;
-        memcpy(&a, tail, 8);
-        memcpy(&b, suffix, n);
-        return (a << spare) == (b << spare);
+    // memcmp is a call for a 2-byte compare. A suffix of 1 to 8 bytes is
+    // loaded as one to two integers per side, each exactly inside the
+    // suffix, so nothing is read past either text; with n a constant that is
+    // two loads and a compare.
+    if (n <= 8) {
+        if (n >= 4) {
+            uint32_t a0 = 0;
+            uint32_t a1 = 0;
+            uint32_t b0 = 0;
+            uint32_t b1 = 0;
+            memcpy(&a0, tail, 4);
+            memcpy(&a1, tail + n - 4, 4);
+            memcpy(&b0, suffix, 4);
+            memcpy(&b1, suffix + n - 4, 4);
+            return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+        }
+        if (n >= 2) {
+            uint16_t a0 = 0;
+            uint16_t a1 = 0;
+            uint16_t b0 = 0;
+            uint16_t b1 = 0;
+            memcpy(&a0, tail, 2);
+            memcpy(&a1, tail + n - 2, 2);
+            memcpy(&b0, suffix, 2);
+            memcpy(&b1, suffix + n - 2, 2);
+            return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+        }
+        return *tail == *suffix;
     }
     return memcmp(tail, suffix, n) == 0;
 }
