@@ -52,7 +52,7 @@ static MyArena* fmt_arena;
 
 static void fmt_matches_printf(void) {
 
-    fmt_arena = mymem_arena_create(1u << 20);
+    fmt_arena = mymem_arena_create(MYMEM_MIB);
     assert(fmt_arena != NULL);
     char wide[400];
     memset(wide, 'w', sizeof wide - 1);
@@ -91,7 +91,7 @@ static void fmt_matches_printf(void) {
  * below the index, and pops above it (mystr_fmt trims its own room). */
 static void intern_survives_pops(void) {
 
-    MyArena* ia = mymem_arena_create(1u << 20);
+    MyArena* ia = mymem_arena_create(MYMEM_MIB);
     assert(ia != NULL);
     const MyStr* k1 = mystr_intern(ia, "alpha").s;
     assert(mystr_ok(k1) && mystr_interned_eq(mystr_intern(ia, "alpha"),
@@ -137,7 +137,7 @@ static void intern_survives_pops(void) {
  * std::to_string is defined as. */
 static void numbers_match_printf(void) {
 
-    MyArena* na = mymem_arena_create(1u << 16);
+    MyArena* na = mymem_arena_create(64u * MYMEM_KIB);
     assert(na != NULL);
     const long long ints[] = {
         0, 1, -1, 9, 10, -10, 123456789, LLONG_MAX, LLONG_MIN};
@@ -225,7 +225,7 @@ static int sign_of(int v) { return (v > 0) - (v < 0); }
 
 static void compares_match_memcmp(void) {
 
-    MyArena* ca = mymem_arena_create(1u << 16);
+    MyArena* ca = mymem_arena_create(64u * MYMEM_KIB);
     assert(ca != NULL);
     uint32_t seed = 12345u;
     char x[24];
@@ -299,7 +299,7 @@ static void compares_match_memcmp(void) {
  * builder's bytes or anyone else's. */
 static void stack_builder_shares_arena(void) {
 
-    MyArena* a = mymem_arena_create(1u << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     for (int mode = 0; mode < 7; ++mode) {
         mymem_arena_clear(a);
@@ -380,7 +380,7 @@ static void stack_builder_shares_arena(void) {
 
 static void stack_builder_in_place(void) {
 
-    MyArena* a = mymem_arena_create(1u << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     char text[600];
     for (size_t i = 0; i < sizeof text; ++i) {
@@ -459,7 +459,7 @@ static void stack_builder_in_place(void) {
  * cutoff and are big enough to reach the heapsort fallback's checks. */
 static void sort_matches_qsort(void) {
 
-    MyArena* sa = mymem_arena_create(1u << 22);
+    MyArena* sa = mymem_arena_create(4u * MYMEM_MIB);
     assert(sa != NULL);
     enum { MAXN = 3000 };
     static MyStr* want[MAXN];
@@ -550,7 +550,7 @@ static int by_nocase_qsort(const void* a, const void* b) {
  * many case-only duplicates, at sizes either side of the insertion cutoff. */
 static void sort_by_matches_qsort(void) {
 
-    MyArena* sa = mymem_arena_create(1u << 20);
+    MyArena* sa = mymem_arena_create(MYMEM_MIB);
     assert(sa != NULL);
     enum { MAXN = 2000 };
     static MyStr* want[MAXN];
@@ -614,7 +614,7 @@ static uint32_t naive_rfind(const char* h, size_t hn, const char* nd,
  * the order made, for every length 0..40 and each way of making one. */
 static void walk_matches_made(void) {
 
-    MyArena* a = mymem_arena_create(1 << 16);
+    MyArena* a = mymem_arena_create(64u * MYMEM_KIB);
     assert(a != NULL);
     assert(mystr_first(a) == NULL); /* an empty arena has none */
     const MyStr* made[123];
@@ -659,7 +659,7 @@ static void eq_cstr_at_page_edges(void) {
                               0);
     assert(two != MAP_FAILED);
     assert(mprotect(two + page, (size_t)page, PROT_NONE) == 0);
-    MyArena* a = mymem_arena_create(1u << 16);
+    MyArena* a = mymem_arena_create(64u * MYMEM_KIB);
     assert(a != NULL);
     for (size_t n = 0; n <= 40; ++n) {
         /* t is n bytes and its NUL, the NUL the last readable byte. */
@@ -689,7 +689,7 @@ static void eq_cstr_at_page_edges(void) {
 
 static void search_matches_naive(void) {
 
-    MyArena* a = mymem_arena_create(1 << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     unsigned seed = 12345u;
     for (int round = 0; round < 6000; ++round) {
@@ -859,7 +859,7 @@ static size_t naive_replace(const char* h, size_t hn, const char* f, size_t fn,
 
 static void batch_a_matches_naive(void) {
 
-    MyArena* a = mymem_arena_create(1 << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     const char alpha[] = "aAbB \t\n\r,x\xC3";
     unsigned seed = 777u;
@@ -1180,7 +1180,7 @@ static int naive_hex4(const unsigned char* p, size_t n, uint32_t* v) {
 
 static void batch_b_matches_naive(void) {
 
-    MyArena* a = mymem_arena_create(1 << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     unsigned seed = 4242u;
     unsigned char h[80];
@@ -1464,7 +1464,7 @@ static void naive_wrap(char* s, size_t n, size_t width) {
 
 static void batch_c_matches_naive(void) {
 
-    MyArena* a = mymem_arena_create(1 << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     const char b64[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1625,7 +1625,7 @@ static void batch_c_matches_naive(void) {
 
 static void doubles_match_strtod(void) {
 
-    MyArena* a = mymem_arena_create(1 << 20);
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
     assert(a != NULL);
     static const char* const fixed[] = {"0",
                                         "-0",
@@ -1723,7 +1723,7 @@ static void doubles_match_strtod(void) {
 
 static void string_functions(void) {
 
-    MyArena* a = mymem_arena_create(1 << 16);
+    MyArena* a = mymem_arena_create(64u * MYMEM_KIB);
     assert(a != NULL);
     MyStr* s = mystr_new(a, "Hello, World");
     MyStr* e = mystr_new(a, "");
@@ -2283,7 +2283,7 @@ int mystr_test_main(void) {
      * it, then gives the unused tail back. Every length must come back with
      * the right string and leave the arena exactly as the string needs, so a
      * seqence of them must stay consistent and packed. */
-    MyArena* fa = mymem_arena_create(1 << 16);
+    MyArena* fa = mymem_arena_create(64u * MYMEM_KIB);
     assert(fa != NULL);
     uint32_t prev_end = mymem_arena_get_used(fa);
     for (int k = 0; k <= 300; k += 7) {
@@ -2386,7 +2386,7 @@ int mystr_test_main(void) {
     assert(tiny != NULL);
     MyStrBuilder* tb = mystr_builder_begin(tiny);
     assert(tb != NULL);
-    assert(!mystr_builder_reserve(tb, 1u << 20));
+    assert(!mystr_builder_reserve(tb, MYMEM_MIB));
     assert(!mystr_builder_add(tb, "x", 1));
     assert(!mystr_ok(mystr_builder_end(tb)));
     mymem_arena_destroy(tiny);

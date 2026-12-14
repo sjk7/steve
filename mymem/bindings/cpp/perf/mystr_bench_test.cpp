@@ -1109,7 +1109,7 @@ uint64_t from_cstr_std(Bench& bench, long n) {
 // (binary, mixed bytes) and each op reads or writes the whole thing.
 const char* const kBigFile = "bench_big_in.bin";
 const char* const kOutFile = "bench_big_out.bin";
-const long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
+const long kBigFileBytes = MYMEM_MIB; // 1 MiB: past any SSO, a real file
 
 void make_big_file() {
 
@@ -2557,6 +2557,240 @@ uint64_t split_strs_intern_std(Bench& bench, long n) {
     }
     return sum;
 }
+// --- A real text: Shakespeare, loaded and split by space -----------------
+//
+// The pieces are kept (each a string of its own), as split_strs keeps them:
+// mystr_split_strs on one side, a vector of std::string on the other. The
+// interned rows keep one string per distinct word: MYSTR_SPLIT_INTERN against
+// an unordered_set. Only the first piece size prints them (the file is the
+// same whatever the pieces are). A missing file skips them.
+
+const char* shakespeare_path() {
+
+#ifdef MYSTR_TESTDATA_DIR
+    return MYSTR_TESTDATA_DIR "/shakespeare.txt";
+#else
+    return "mystr/testdata/shakespeare.txt";
+#endif
+}
+
+// The file once, for the split-only rows and the checks; empty if absent.
+const std::string& shakespeare_text() {
+
+    static const std::string text = [] {
+        std::string t;
+        if (!read_whole_std(shakespeare_path(), &t)) {
+            t.clear();
+        }
+        return t;
+    }();
+    return text;
+}
+
+bool shakespeare_ok() { return !shakespeare_text().empty(); }
+
+// Arena bytes for every word of the text as a string of its own, at the
+// worst: a piece costs its 12-byte header and 4 for the NUL and rounding,
+// and 8 for its pointer; a word is at least one byte and one space.
+std::size_t shakespeare_arena_bytes() {
+
+    return shakespeare_text().size() * 14 + MYMEM_MIB;
+}
+
+// The text as a MyStr in `a`, read the way a caller loads a file: one read of
+// the file into the arena, then the string made from those bytes.
+const MyStr* shakespeare_load(MyArena* a) {
+
+    MyOffset at = mymem_offset_none();
+    if (!mymem_arena_read_file(a, shakespeare_path(), &at)) {
+        return NULL;
+    }
+    return mystr_new_exact(
+        a, (const char*)mymem_arena_at(a, at), shakespeare_text().size());
+}
+
+uint64_t shake_pieces_mystr(MyArena* a, const MyStr* text, uint32_t flags) {
+
+    uint32_t count = 0;
+    MyStr** parts = mystr_split_strs(a, text, " ", &count, flags);
+    if (parts == NULL) {
+        return 0;
+    }
+    uint64_t sum = count;
+    for (uint32_t k = 0; k < count; ++k) {
+        sum += sum_of(parts[k]);
+    }
+    return sum;
+}
+
+uint64_t shake_pieces_std(const std::string& s,
+                          std::vector<std::string>& kept) {
+
+    kept.clear();
+    std::size_t pos = 0;
+    for (;;) {
+        const std::size_t at = s.find(' ', pos);
+        const std::size_t end = at == std::string::npos ? s.size() : at;
+        kept.emplace_back(s, pos, end - pos);
+        if (at == std::string::npos) {
+            break;
+        }
+        pos = at + 1;
+    }
+    uint64_t sum = kept.size();
+    for (const std::string& p : kept) {
+        sum += std_sum(p);
+    }
+    return sum;
+}
+
+uint64_t shake_interned_std(const std::string& s,
+                            std::unordered_set<std::string>& seen) {
+
+    seen.clear();
+    std::size_t pos = 0;
+    uint64_t sum = 0;
+    for (;;) {
+        const std::size_t at = s.find(' ', pos);
+        const std::size_t end = at == std::string::npos ? s.size() : at;
+        sum += std_sum(*seen.emplace(s, pos, end - pos).first);
+        if (at == std::string::npos) {
+            break;
+        }
+        pos = at + 1;
+    }
+    return sum + seen.size();
+}
+
+uint64_t shake_load_split_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes());
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_clear(a);
+        const MyStr* text = shakespeare_load(a);
+        if (text == NULL) {
+            return 0;
+        }
+        sum += shake_pieces_mystr(a, text, 0);
+    }
+    return sum;
+}
+
+uint64_t shake_load_split_cpp(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes());
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_clear(a);
+        const mystr::Str text = shakespeare_load(a);
+        if (!text.ok()) {
+            return 0;
+        }
+        uint32_t count = 0;
+        MyStr** parts = mystr_split_strs(a, text, " ", &count, 0);
+        if (parts == NULL) {
+            return 0;
+        }
+        sum += count;
+        for (uint32_t k = 0; k < count; ++k) {
+            const mystr::Str piece = parts[k];
+            sum += 1 + (uint64_t)piece.size() + (uchar)piece.c_str()[0];
+        }
+    }
+    return sum;
+}
+
+uint64_t shake_load_split_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        if (!read_whole_std(shakespeare_path(), &bench.str)) {
+            return 0;
+        }
+        sum += shake_pieces_std(bench.str, bench.strings);
+    }
+    return sum;
+}
+
+uint64_t shake_load_interned_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes());
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_clear(a);
+        const MyStr* text = shakespeare_load(a);
+        if (text == NULL) {
+            return 0;
+        }
+        sum += shake_pieces_mystr(a, text, MYSTR_SPLIT_INTERN);
+    }
+    return sum;
+}
+
+uint64_t shake_load_interned_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        if (!read_whole_std(shakespeare_path(), &bench.str)) {
+            return 0;
+        }
+        sum += shake_interned_std(bench.str, bench.set);
+    }
+    return sum;
+}
+
+// Split only: the text is already in memory on both sides.
+uint64_t shake_split_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
+    const MyStr* text = shakespeare_load(a);
+    if (text == NULL) {
+        return 0;
+    }
+    const uint32_t mark = mymem_arena_get_used(a);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_pop_to(a, mymem_mark(mark));
+        sum += shake_pieces_mystr(a, text, 0);
+    }
+    return sum;
+}
+
+uint64_t shake_split_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += shake_pieces_std(shakespeare_text(), bench.strings);
+    }
+    return sum;
+}
+
+uint64_t shake_split_interned_mystr(Bench& bench, long n) {
+
+    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
+    const MyStr* text = shakespeare_load(a);
+    if (text == NULL) {
+        return 0;
+    }
+    const uint32_t mark = mymem_arena_get_used(a);
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        mymem_arena_pop_to(a, mymem_mark(mark));
+        sum += shake_pieces_mystr(a, text, MYSTR_SPLIT_INTERN);
+    }
+    return sum;
+}
+
+uint64_t shake_split_interned_std(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    for (long i = 0; i < n; ++i) {
+        sum += shake_interned_std(shakespeare_text(), bench.set);
+    }
+    return sum;
+}
+
 // --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
 
 // The usual validator: a byte at a time, each lead byte's sequence checked.
@@ -3160,7 +3394,7 @@ struct Row {
 
 int run_checks() {
 
-    MyArena* a = mymem_arena_create(1 << 22);
+    MyArena* a = mymem_arena_create(4u * MYMEM_MIB);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
         return 2;
@@ -3322,7 +3556,7 @@ int run_checks() {
                 // The C++ wrapper, on each set, against the same std code.
                 {
                     // MyArena is opaque here: the wrapper makes one.
-                    mymem::Arena sub_arena(1u << 12);
+                    mymem::Arena sub_arena(4u * MYMEM_KIB);
                     MyArena* sa = sub_arena.get();
                     const mystr::Str cs = bench.strs_at[i];
                     const mystr::Str cis = bench.int_strs_at[i];
@@ -3553,6 +3787,49 @@ int run_checks() {
         }
     }
     mymem_arena_clear(a);
+
+    // The text split by space: the same pieces, in the same order, on both
+    // sides, and one string per distinct word when interned.
+    if (shakespeare_ok()) {
+        const std::string& t = shakespeare_text();
+        MyArena* big = mymem_arena_create(shakespeare_arena_bytes() * 2);
+        if (big == NULL) {
+            std::fprintf(stderr, "  no room for the text check\n");
+            ++fails;
+        } else {
+            const MyStr* ms = shakespeare_load(big);
+            std::vector<std::string> kept;
+            (void)shake_pieces_std(t, kept);
+            std::unordered_set<std::string> seen;
+            (void)shake_interned_std(t, seen);
+            uint32_t count = 0;
+            uint32_t icount = 0;
+            MyStr** plain = ms != NULL
+                                ? mystr_split_strs(big, ms, " ", &count, 0)
+                                : NULL;
+            MyStr** uniq = ms != NULL
+                               ? mystr_split_strs(
+                                     big, ms, " ", &icount, MYSTR_SPLIT_INTERN)
+                               : NULL;
+            bool same = plain != NULL && uniq != NULL && count == kept.size() &&
+                        icount == kept.size();
+            std::unordered_set<const MyStr*> distinct;
+            for (uint32_t k = 0; same && k < count; ++k) {
+                same = mystr_len(plain[k]) == kept[k].size() &&
+                       std::memcmp(mystr_cstr(plain[k]),
+                                   kept[k].data(),
+                                   kept[k].size()) == 0 &&
+                       mystr_eq(uniq[k], plain[k]) != 0;
+                distinct.insert(uniq[k]);
+            }
+            if (!same || distinct.size() != seen.size()) {
+                std::fprintf(stderr,
+                             "  shakespeare split: mystr and std disagree\n");
+                ++fails;
+            }
+            mymem_arena_destroy(big);
+        }
+    }
     mymem_arena_destroy(a);
     return fails;
 }
@@ -3649,6 +3926,26 @@ int main(int argc, char** argv) {
          intern_multi_std,
          0},
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
+        {"shakespeare load+split (space) vs std::string",
+         shake_load_split_mystr,
+         shake_load_split_std,
+         2},
+        {"shakespeare load+split (space) vs std::string [Str]",
+         shake_load_split_cpp,
+         shake_load_split_std,
+         2},
+        {"shakespeare load+split interned vs unordered_set",
+         shake_load_interned_mystr,
+         shake_load_interned_std,
+         2},
+        {"shakespeare split only (space) vs find loop",
+         shake_split_mystr,
+         shake_split_std,
+         2},
+        {"shakespeare split only interned vs unordered_set",
+         shake_split_interned_mystr,
+         shake_split_interned_std,
+         2},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
         {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
         {"ends_with (hit) vs ends_with [Str]",
@@ -3938,6 +4235,11 @@ int main(int argc, char** argv) {
         for (std::size_t r = 0; r < nrow; ++r) {
             if (only != NULL && std::strstr(rows[r].label, only) == NULL) {
                 continue;
+            }
+            const bool file_row = std::strncmp(
+                                      rows[r].label, "shakespeare", 11) == 0;
+            if (file_row && (sz != 0 || !shakespeare_ok())) {
+                continue; // one size is enough: the file is the same
             }
             const long calls = rows[r].calls != 0 ? rows[r].calls : reps;
             const uint64_t before = sink;

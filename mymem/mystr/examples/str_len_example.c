@@ -54,7 +54,7 @@ static size_t longest(const MyStr* const* strs, size_t n) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1 << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         fprintf(stderr, "%s\n", mymem_last_error());
         return 1;

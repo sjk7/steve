@@ -10,7 +10,7 @@ typedef struct Point {
 } Point;
 
 int main(void) {
-    MyArena* arena = mymem_arena_create(1u << 20); /* 1 MiB */
+    MyArena* arena = mymem_arena_create(MYMEM_MIB); /* 1 MiB */
     if (arena == NULL) {
         return 1;
     }
@@ -36,6 +36,50 @@ int main(void) {
 }
 ```
 
+## Arena (C++)
+
+```cpp
+#include "mymem.hpp"
+
+struct Point {
+    double x, y;
+};
+
+int main() {
+    mymem::Arena arena(MYMEM_MIB); // destroyed when it goes out of scope
+    if (!arena.valid()) {
+        return 1;
+    }
+
+    // Typed pushes: right size and alignment, no casts. nullptr if full.
+    Point* pts = mymem::push<Point>(arena.get(), 3);
+    int* counts = mymem::push_zero<int>(arena.get(), 100);
+    char* name = mymem::push_str(arena.get(), "config.ini");
+    if (pts == nullptr || counts == nullptr || name == nullptr) {
+        return 1;
+    }
+
+    {
+        mymem::Temp temp(arena.get()); // pushes inside this block ...
+        double* tmp = mymem::push<double>(arena.get(), 4096);
+        if (tmp != nullptr) {
+            tmp[0] = 1.0;
+        }
+    } // ... are dropped here, even if an exception leaves the block
+
+    {
+        // This thread's scratch arena, kept out of the arena in use.
+        mymem::Scratch scratch({arena.get()});
+        if (scratch.valid()) {
+            char* line = mymem::push_str(scratch.get(), "temporary");
+            (void)line;
+        }
+    } // scratch memory dropped here
+
+    return 0;
+}
+```
+
 ## MyStr (C)
 
 ```c
@@ -44,7 +88,7 @@ int main(void) {
 #include <stdio.h>
 
 int main(void) {
-    MyArena* arena = mymem_arena_create(1u << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
 
     /* A failed make returns a shared empty "failed string", never NULL. */
     const MyStr* s = mystr_new(arena, "  Hello, World  ");
@@ -106,7 +150,7 @@ int main(void) {
 #include <cstdio>
 
 int main() {
-    mymem::Arena arena(1u << 16);
+    mymem::Arena arena(64u * MYMEM_KIB);
     if (!arena.valid()) {
         return 1;
     }

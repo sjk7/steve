@@ -29,7 +29,7 @@ int failures = 0;
 
 // Make one arena for the whole program: every string below lives in it, and
 // one clear() at the end of an example gives the room back.
-const std::size_t kArenaBytes = 1u << 20;
+const std::size_t kArenaBytes = MYMEM_MIB;
 
 void make_strings(MyArena* a) {
 
@@ -65,7 +65,7 @@ void failed_make(MyArena* a) {
     EXAMPLE("a make that does not fit");
 
     const mystr::Str small = mystr::Str::make_exact(
-        a, "too long for what is left", 1u << 20);
+        a, "too long for what is left", MYMEM_MIB);
     SHOW("ok()", small.ok() ? "true" : "false");
     SHOW("size()", std::to_string(small.size()).c_str());
     SHOW("c_str()", small.c_str());

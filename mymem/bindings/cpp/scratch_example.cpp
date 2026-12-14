@@ -22,7 +22,7 @@ namespace mymem {
 // the Scratch destructor frees it as the function returns.
 static Arena primes_below(int limit) {
 
-    Arena out(1u << 20);
+    Arena out(MYMEM_MIB);
     if (!out.valid()) {
         return out;
     }
@@ -130,12 +130,12 @@ int run_scratch_example() {
     // 4. The checked conveniences: the arena's used bytes and save/load, a
     // temp scope on a named arena, and a saveable offset.
     {
-        Arena a(1u << 16);
+        Arena a(64u * MYMEM_KIB);
         CHECK(a.valid());
         int* xs = push_zero<int>(a.get(), 3);
         CHECK(xs != nullptr && xs[0] == 0 && xs[2] == 0);
         const std::size_t used = a.used();
-        CHECK(used == 3 * sizeof(int) && a.capacity() == (1u << 16));
+        CHECK(used == 3 * sizeof(int) && a.capacity() == 64u * MYMEM_KIB);
         const MyOffset at = a.offset_of(xs);
         CHECK(mymem_offset_valid(at) && a.at(at) == xs);
         {
@@ -145,7 +145,7 @@ int run_scratch_example() {
         }
         CHECK(a.used() == used);
         CHECK(a.save("cpp_example_arena.bin"));
-        Arena b(1u << 16);
+        Arena b(64u * MYMEM_KIB);
         CHECK(b.valid() && b.load("cpp_example_arena.bin"));
         CHECK(b.used() == used);
         std::remove("cpp_example_arena.bin");

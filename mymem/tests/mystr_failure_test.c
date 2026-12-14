@@ -228,7 +228,7 @@ int mystr_failure_test_main(void) {
         ARENAS = 4,
         PER_ARENA = 400,
         KEY_BYTES = 200,
-        CAPACITY = 1 << 20,
+        CAPACITY = MYMEM_MIB,
         HEAD = 256
     };
     MyArena* many[ARENAS];

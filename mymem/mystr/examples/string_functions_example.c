@@ -225,7 +225,7 @@ static void numbers(MyArena* arena) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1 << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         fprintf(stderr, "%s\n", mymem_last_error());
         return 1;

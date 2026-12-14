@@ -72,7 +72,7 @@ static void raw_round_trip(MyArena* arena) {
     const uint32_t size = mymem_arena_get_used(arena);
     const int wrote = mymem_arena_write_file(arena, RAW_FILE);
 
-    MyArena* other = mymem_arena_create(1u << 16);
+    MyArena* other = mymem_arena_create(64u * MYMEM_KIB);
     if (other == NULL) {
         check(0, "create a second arena");
         return;
@@ -167,7 +167,7 @@ static void failures_and_messages(MyArena* arena) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1u << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         printf("create failed: %s\n", mymem_last_error());
         return 1;

@@ -18,17 +18,19 @@
 // holds, and is trivially copyable and destructible (so passing it copies no
 // more than the pointer, and its destructor is no code at all).
 static_assert(sizeof(mystr::Str) == sizeof(const MyStr*), "Str is one pointer");
-static_assert(alignof(mystr::Str) == alignof(const MyStr*), "Str aligns as one");
+static_assert(alignof(mystr::Str) == alignof(const MyStr*),
+              "Str aligns as one");
 static_assert(sizeof(mystr::Pos) == sizeof(MyPos), "Pos is one word");
 static_assert(sizeof(mystr::View) == sizeof(MyStrView), "View is two words");
 static_assert(std::is_trivially_copyable<mystr::Str>::value, "copyable");
-static_assert(std::is_trivially_destructible<mystr::Str>::value, "no destructor");
+static_assert(std::is_trivially_destructible<mystr::Str>::value,
+              "no destructor");
 
 namespace mymem {
 
 static int run_mystr_example() {
 
-    Arena a(1u << 16);
+    Arena a(64u * MYMEM_KIB);
     CHECK(a.valid());
 
     // Making, reading and comparing, as std::string does.

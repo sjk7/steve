@@ -86,7 +86,7 @@ void check_bad_pointers(MyArena* a) {
 
 int main() {
 
-    MyArena* a = mymem_arena_create(1u << 16);
+    MyArena* a = mymem_arena_create(64u * MYMEM_KIB);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_null_test: %s\n", mymem_last_error());
         return 2;
