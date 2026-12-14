@@ -54,7 +54,11 @@ def is_loss(r):
 
 
 def base(name): return re.sub(r' \((hit|miss)\)', '', name)
-def ns(x): return f'{float(x):,.1f}'
+def ns(x):
+    """A time, keeping the 3 decimals median_runs gives a sub-nanosecond row."""
+
+    v = float(x)
+    return f'{v:,.3f}' if 0.0 < v < 2.0 else f'{v:,.1f}'
 
 
 def cells(r):

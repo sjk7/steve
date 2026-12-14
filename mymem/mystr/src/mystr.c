@@ -97,8 +97,8 @@ static MyStr* alloc(MyArena* arena, size_t n) {
     if ((uint64_t)n > MYSTR_MAX_LEN) {
         return too_long(n);
     }
-    return (MyStr*)push(arena, mystr_slot_bytes(n),
-                        (uint32_t)MYMEM_ALIGNOF(MyStr));
+    return (MyStr*)push(
+        arena, mystr_slot_bytes(n), (uint32_t)MYMEM_ALIGNOF(MyStr));
 }
 
 // The one place a string's header is written: the length, a hash not yet
@@ -2509,7 +2509,16 @@ MYSTR_HOT uint32_t mystr_starts_with(const MyStr* s, const char* prefix) {
 
 MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
 
-    const size_t n = strlen(suffix);
+    return mystr_ends_with_len(s, suffix, strlen(suffix));
+}
+
+// The length is the suffix's, given by a caller that knows it. A literal
+// passed to mystr_ends_with has its strlen measured inside the library,
+// where the compiler cannot fold it: that call, not the compare, is most of
+// the 8-byte row's cost.
+MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
+                                       size_t n) {
+
     if (s == NULL) {
         return n == 0; // a failed allocation is the empty string
     }
@@ -2519,21 +2528,22 @@ MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
     if (n == 0) {
         return 1; // every string ends with the empty string
     }
-    const char* tail = s->bytes + (s->head.len - n);
-    // memcmp is a call for a 2-byte compare. When 8 bytes are inside the
-    // string from the suffix's first byte on, both sides read one 8-byte
-    // word there - the string's, and the suffix's n bytes - and shift the
-    // spare bytes below the suffix out, so the n bytes that count line up at
-    // the top. Every byte read is inside its own text: the string's read is
-    // within its length, the suffix's within its 8 bytes (the empty suffix,
-    // which has none, is answered above). A suffix closer to the end than
-    // that keeps the memcmp call.
-    if (n <= 8 && s->head.len - (uint32_t)n >= 8) {
+    const uint32_t len = s->head.len;
+    const char* tail = s->bytes + (len - (uint32_t)n);
+    // memcmp is a call for a 2-byte compare. When the suffix's bytes all end
+    // inside the string, both sides read one 8-byte word there - the
+    // string's, and the suffix's - and shift the spare bytes below the
+    // suffix out, so the n bytes that count line up at the top. A suffix of
+    // n under 8 is compared as the 8 bytes that start at its first and end
+    // inside its own text, so no literal is read past its end (ASan sees
+    // that, and a caller never allows it). A suffix too close to the string's
+    // end for that keeps the memcmp call.
+    if (n <= 8 && len - (uint32_t)n >= 8) {
         const unsigned spare = (8u - (unsigned)n) * 8u;
         uint64_t a = 0;
         uint64_t b = 0;
         memcpy(&a, tail, 8);
-        memcpy(&b, suffix, 8);
+        memcpy(&b, suffix, n);
         return (a << spare) == (b << spare);
     }
     return memcmp(tail, suffix, n) == 0;
@@ -3091,8 +3101,33 @@ static int parse_digits19(const char* p, size_t n, uint64_t max,
     // or fewer v * 10 + 9 cannot pass UINT64_MAX, so nothing can overflow
     // before the limit is checked. Validating in a pass of its own cost
     // about a third of the row against MSVC's from_chars.
+    //
+    // Eight bytes a step where there are that many: the digits are checked
+    // as a word (each byte - '0' must be 9 or less), then the eight values
+    // are shifted out of the word and accumulated, which is the same multiply
+    // and add as below without a load and a compare per byte. Only words that
+    // end inside the text are read, so nothing is read past the caller's last
+    // byte. A word with any byte that is not a digit is refused here: the
+    // byte loop below cannot be handed a partly-checked word.
     uint64_t v = 0;
-    for (size_t i = 0; i < n; ++i) {
+    size_t i = 0;
+    for (; n - i >= 8; i += 8) {
+        uint64_t w = 0;
+        memcpy(&w, p + i, 8);
+        const uint64_t d = w - 0x3030303030303030ull;
+        // A digit's byte of d is 0 to 9, so its high nibble is zero: any
+        // byte of d with a high nibble set is not a digit. (An add of
+        // 0x76 per byte cannot test this: a space gives d 0xf0, and
+        // 0xf0 + 0x76 loses its carry out of the byte and looks like a
+        // digit. Testing the nibbles has no carry to lose.)
+        if ((d & 0xf0f0f0f0f0f0f0f0ull) != 0) {
+            return 0;
+        }
+        for (unsigned k = 0; k < 64; k += 8) {
+            v = v * 10 + ((d >> k) & 0xffu);
+        }
+    }
+    for (; i < n; ++i) {
         const unsigned d = (unsigned)(uchar)p[i] - '0';
         if (d > 9) {
             return 0;
@@ -3106,8 +3141,6 @@ static int parse_digits19(const char* p, size_t n, uint64_t max,
     return 1;
 }
 
-// Any number of digits, the long way, for the 20 digits or more that only
-// a 64-bit limit or a leading-zero form can hold.
 static int parse_digits_long(const char* p, size_t n, uint64_t max,
                              uint64_t* out) {
 
@@ -3139,7 +3172,7 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     // digit is read waits on the first byte. A number that starts with a
     // digit (most do) takes a branch instead, which the CPU can guess and run
     // ahead of.
-    if (n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
+    if (n != 0 && n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
         uint64_t v = 0;
         const int r = parse_digits19(p, n, (uint64_t)INT64_MAX, &v);
         if (r == 0) {
@@ -3153,7 +3186,8 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     }
     // The same for a '-' and then a digit: the magnitude may be 2^63, which
     // negated wraps to INT64_MIN.
-    if (n - 2 < 19 && p[0] == '-' && (unsigned)((uchar)p[1] - '0') <= 9) {
+    if (n >= 2 && n - 2 < 19 && p[0] == '-' &&
+        (unsigned)((uchar)p[1] - '0') <= 9) {
         uint64_t v = 0;
         const int r = parse_digits19(
             p + 1, n - 1, (uint64_t)INT64_MAX + 1u, &v);
@@ -3196,7 +3230,7 @@ static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
     static const char what[] = "an unsigned 64-bit integer";
 #if defined(_MSC_VER) && defined(__clang__)
     // A number that starts with a digit takes a branch, as in to_i64.
-    if (n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
+    if (n != 0 && n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
         uint64_t v = 0;
         const int r = parse_digits19(p, n, UINT64_MAX, &v);
         if (r == 0) {
