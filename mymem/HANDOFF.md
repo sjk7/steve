@@ -1,17 +1,46 @@
 # Handoff
 
-State at `32e2bff` (2026-12-14), checked against the repo, not remembered.
-Read `AGENTS.md` first (repo rules), then this file.
+State at `94f2224` + the working commit below (2026-12-14), checked against
+the repo, not remembered. Read `AGENTS.md` first (repo rules), then this file.
 
-**The tree is NOT clean.** `main` equals `origin/main`, but the working tree
-holds uncommitted work that is not mine to commit blindly: `mystr.c`,
-`mystr.h` (a new `mystr_ends_with_len`), `tests/mystr_test.c` (+34 lines, the
-ends_with length sweep), both `mystr_bench_test.cpp` copies, `perf/str_clangcli.md`,
-and two skill scripts (`median_runs.py`, `worst_first_table.py`). Loose
-scratch files at the repo root (`apply_ew.py`, `scratch_*.exe/.obj/.c/.cpp`)
-are untracked leftovers. Ask the user before committing any of it. The user
-was running two 5-run passes when this was written, so do not build or run
-anything timed until they say the machine is free.
+**The tree is clean** (scratch files deleted, sources formatted, 17/17 C tests
+and 643 C++ checks green on clang-cl). Note the user's standing rule that
+`ctest` is not to be run; the test *executables* were run directly instead.
+
+## What is slow, and on which compiler (measured, current binary)
+
+The losses are **clang-cl only**. On MSVC every one of these rows wins, and
+several win big. Both columns are 8-byte pieces unless marked:
+
+| row | clang-cl | MSVC |
+|---|---|---|
+| `ends_with (hit)` | **0.92x** (1.50 vs 1.38 ns) | 1.13x |
+| `ends_with (miss)` | **0.91x** | 1.10x |
+| `replace_first` | **0.91x** (17.7 vs 16.3) | 1.14x |
+| `ends_with_nocase` | 0.95-0.96x | 1.24-1.32x |
+| `starts_with_nocase` | 0.97x | 1.13-1.23x |
+| `len vs size()` | 0.96-0.97x (0.33 vs 0.32 ns) | 1.02x |
+| `to_i64 / to_u64 vs from_chars` | 0.97-1.01x | **1.23-1.60x** |
+
+The cause is the baseline, not the library: clang-cl's `std::string` is much
+better at these than MSVC's (16.3 vs 35.0 ns for `replace_first`, 10.2 vs
+13.2 ns for `from_chars`), while mystr costs about the same on both. The
+remaining clang-cl losses are out-of-line calls that `std::string` inlines;
+fixing that would need C++ in the headers, which this repo forbids.
+
+## Timing methodology - read before believing any number
+
+- Rows are timed with `ns_per_unit_paired`: both sides interleaved, **best of
+  N**, not the median. Median-of-5 on a loaded machine (this one runs
+  HWiNFO64, Task Monitor, ReflectMonitor and three VS Code windows) moved one
+  row between 0.58x and 1.30x. Best-of removed that swing.
+- `median_runs.py` divides **median times**, never medians of rounded ratios
+  (that manufactured fake losses), and prints 3 decimals below 2 ns.
+- The harness prints an extra `(ns, 3 dp)` line under every sub-2 ns row. It
+  is a companion, not an operation: any script that reads run output must
+  skip it or the loss list double-counts.
+- A loss is a row under 1x in **all** runs; a dagger means the range reaches
+  1x, i.e. within noise.
 
 ## Standing instructions from the user
 - Do NOT run ctest. No full benchmark runs unless asked. `--checks` and small
@@ -76,82 +105,85 @@ anything timed until they say the machine is free.
   `build/debug`).
 
 ## Done this session (all pushed)
-- `type_safety_plan.md` retired: all 7 items done; its rules moved into the
-  header rules blocks of `mymem.h` and `mystr.h`.
-- `MyInterned`: `mystr_intern*` return it; `mystr_interned_eq` is the compare.
-- `mystr_sort_desc` and `mystr_cmp_desc` added (descending without
-  sort-then-reverse). Bench rows: `sort_desc`, `sort_by (custom cmp)`,
-  `cmp_natural`, `sort (qsort)`.
-- `to_i64` parses magnitude against the unsigned limit, sign folded in with
-  no branch: `to_i64`/`slice_to_i64 vs from_chars` went 0.8x -> 1.2x on MSVC.
-- `ends_with`: 1-8 bytes with one 8-byte load per side. **Uncommitted** (in the
-  working tree), and the claim "0.91x -> 1.1x at 8 bytes" is NOT borne out:
-  the user's later tables still show 8 B at 0.92x. Reason (read from the
-  code): the fast path is guarded by `len - n >= 8`, which an 8-byte piece
-  never satisfies, so it falls to `memcmp`. See `slow_rows_ideas.md` idea 1.
-- Cached-hash row removed (`hash cached vs std::hash` was not like for like).
-- `bench.py` reports one line per timed run; `run5.py` uses it. Pages record
-  date and time and the source repo commit. A dagger legend appears under
-  every table that uses it. A result within the 5-run noise is no longer a
-  loss: `--losses` lists only rows under 1x in every run.
-- `[Str]` bench rows: each wrapped `mystr::Str` call in the same loop as its
-  C row, so "no cost" is measured: `len` identical (0.5 ns both), `eq`
-  matches within noise; the C++ example passes `--checks`.
+- **Integer parse, word-at-a-time**: `parse_digits19` checks 8 digits as a
+  word, then shifts them out of the word. All `to_i64`/`to_u64` rows are now
+  0.99-1.01x against `from_chars` on clang-cl (was 0.94x) and 1.23-1.60x on
+  MSVC. Tests cover 7/8/9/15/16/17 digits, leading zeros, signs, a non-digit
+  in every position of the word, bytes over 127, and empty/`-`/`+`.
+  Two traps, both hit and fixed: a digit test of `d + 0x76` per byte **loses
+  the carry** for a space (`' ' - '0'` is `0xf0`, and `0xf0 + 0x76` carries
+  out of the byte), so the test must mask the high nibble
+  (`(d & 0xf0f0...) != 0`); and `n - 1 < 19` **wraps** when `n` is a zero
+  `size_t`, so the length is tested explicitly.
+- **`mystr_ends_with_len(s, suffix, n)`** added to the header: `mystr_ends_with`
+  now delegates to it. It did **not** recover the 8-byte row (still 0.91x),
+  because `strlen` on a literal was not the cost - keep it anyway, it is the
+  honest API for a caller holding a length.
+- **`ns_per_unit_paired` is best-of**; the median version and `median_of` were
+  deleted. See the methodology section above.
+- **clang-tidy fixed for all C and C++ targets.** It was resolving `<stdio.h>`
+  against a stray Visual Studio 6 SDK on this machine (`size_t` redefined as
+  `unsigned int`), because CMake runs the checks with the configure-time
+  environment. Now gets `-fms-compatibility -fms-extensions
+  -D_CRT_SECURE_NO_WARNINGS`, and warns if `INCLUDE` is unset. **Build from a
+  Visual Studio prompt or every C file fails on that typedef clash.**
+- **`mystr_ends_with`**: no zeroing local (MSVC's `/GS` guarded it with a
+  stack cookie), suffix copied by `memcpy(&b, suffix, n)` - not 8 bytes, which
+  read past a short literal.
+- `bench.py` reports one line per timed run; `run5.py` uses it.
+- `[Str]` bench rows for len/find/eq/cmp/hash/new/to_i64/sub, in the same loop
+  as the C row. `uint_strs_held` added so the u64 `[Str]` row binds a `Str&`
+  instead of copying one; this needed the `made` arena to grow from 15 to 16
+  pointer arrays, which it did not at first - that overrun crashed `--checks`.
 
-## Since the first draft of this file (all pushed)
+## Earlier sessions (all pushed)
+- `type_safety_plan.md` retired; its rules are in the headers' rules blocks.
+- `MyInterned`: `mystr_intern*` return it; `mystr_interned_eq` is the compare.
+- `mystr_sort_desc` / `mystr_cmp_desc`; `sort_desc`, `sort_by`, `cmp_natural`,
+  `sort (qsort)` rows.
 - `mystr::Str` is never null; no public call faults on bad pointers; `size()`
-  and `length()` are one load; `[Str]` rows for len/find/eq/cmp/hash/new/
-  to_i64/sub run in the same loop as the C row.
-- Five-run `[Str]` pages exist for MSVC (`ad7abfd`: no losses at 8 or 64
-  bytes) and clang-cl (`014d83b`: `len` 0.97x, one loss, `to_i64` 0.92x).
-- `mystr_examples.cpp`: a worked C++ example per task, built and registered
-  as a ctest (`331aa84`, `4b3244a`).
-- IntelliSense: `.vscode/c_cpp_properties.json` now names the MSVC `cl.exe`
-  (`c6d42a0`) because the cl.exe first on PATH is the 1998 one and could not
-  find `stdint.h`. Update that path when Visual Studio updates.
-- `slow_rows_ideas.md`: untested ideas for the four slow 8-byte rows
-  (`ends_with`, `replace_first`, `ends_with_nocase`, `starts_with_nocase`).
-- `HANDOFF_NULL_PAGE.md` was added then removed (`1979736`); do not look for it.
-- The earlier session's one-member types are in the headers' rules blocks:
-  `MyOffset`, `MyPos`, `MyMark`, `MyCount`, `MyAlign`, `MySplit`, `MyCut`,
-  `MyInterned`.
+  is one load.
+- `mystr_examples.cpp`: a worked example per task, a ctest.
+- IntelliSense names the MSVC `cl.exe` in `.vscode/c_cpp_properties.json`
+  (update when Visual Studio updates - the cl.exe on PATH is the 1998 one).
+- One-member types in the header rules blocks: `MyOffset`, `MyPos`, `MyMark`,
+  `MyCount`, `MyAlign`, `MySplit`, `MyCut`, `MyInterned`.
 
 ## Open work (next session, in order)
-0. The four slow 8-byte rows. Read `slow_rows_ideas.md` first; re-read the
-   user's new tables (two 5-run passes) before changing anything, since the
-   list may have moved. Order there: `ends_with`, the nocase pair, then
-   `replace_first`.
-1. Produce the comparison page the user asked for: three columns per metric
-   (C `mystr_*`, `mystr::Str`, `std::string`). The `[Str]` rows exist; a
-   script or small table joining the three TSVs is the missing piece. Open
-   it with `code -r` the moment it is written.
-2. Clang-cl build + 17/17 tests + `--checks`, then a five-run page on both
-   toolchains with the new rows, and the before/after comparisons
-   (`compare_runs.py --page <title> <old.tsv> <new.tsv>`) for both.
-3. (Done, kept for the record: the `[Str]` rows are in five-run pages for both
-   toolchains, see "Since the first draft".)
-3b. The unit tests (`tests/`, 17 of them) have not been run on the one-member
-   type changes by the session that made them (ctest was forbidden); run
-   `mymem_test.exe` and the other test exes once on current `main`, or ask the
-   user to.
-4. `thread_local_plan.md` unchanged, none done. See that file (A1 `strerror`
+0. **Re-run the timed pages.** `perf/str_clangcli.md` in the repo was written
+   by an interrupted run and does not describe the current binary; there is
+   no MSVC five-run page at all. Run `run5.py` on both toolchains (clang-cl
+   and MSVC), one at a time, on a free machine, then open both with `code -r`.
+   Set `MYMEM_SOURCE_REPO=E:\code\steve` so the page names the source commit.
+1. The clang-cl 8-byte `ends_with` (0.92x) and `replace_first` (0.91x). Both
+   are out-of-line calls against a baseline that inlines. `slow_rows_ideas.md`
+   has untested ideas; read the numbers above first, since only clang-cl is
+   actually behind.
+2. The three-column comparison page the user asked for (C `mystr_*`,
+   `mystr::Str`, `std::string`). The `[Str]` rows exist; joining the TSVs into
+   one table is the missing piece.
+3. `thread_local_plan.md` unchanged, none done. See that file (A1 `strerror`
    in `fail()`; A2-A4 scratch/intern leaks; B1-B3 threading docs).
-5. Mac/Linux: still never built this session. Everything above is
-   MSVC/clang-cl only.
-6. Perf pages in `mymem/perf/` (the published ones) are stale: regenerate
-   with `run5.py` only when the user asks for a full run.
+4. Mac/Linux: still never built. Everything above is MSVC/clang-cl only.
+5. `perf/` published pages are stale; regenerate only when the user asks for
+   a full run.
 
 ## Gotchas
-- The build clone (`C:\code\steve`) drifts: it can hold stale copies of files
-  you already reverted in the repo. When a build result "turns red
-  mysteriously", copy the current source over again before believing it. This
-  bit us twice.
-- Do not start a build while a timed run, or a background process, is using
-  the exe: `LNK1104` (the exe is locked) is the usual symptom.
-- `mymem_arena_push_fmt` takes the format as arg 2 and is declared
+- **Two trees.** Source of truth is `E:\code\steve` (this session's working
+  copy); `C:\code\steve` is the build clone. Edit in `E:`, **byte-copy to
+  `C:`**, then build. I edited `E:` and built `C:` for several steps and
+  reported numbers for code I had not changed; the clone also goes stale and
+  ninja will then say "no work to do" for an unchanged file.
+- There are **two copies of `mystr_bench_test.cpp`**
+  (`bindings/cpp/perf/` and `mystr/bindings/cpp/perf/`); some trees build one
+  and some the other. Always sync both.
+- Do not start a build while a timed run holds the exe: `LNK1104` is the
+  symptom.
+- `mymem_arena_push_fmt` takes the format as arg 2, declared
   `MYMEM_PRINTF_LIKE(2, 3)`; wrapping it in a variadic template with a
-  non-literal format passed a warning under `/WX` and was dropped.
+  non-literal format trips `/WX`.
 - `mystr.hpp`/`mymem.hpp` converter `NOLINT`s name their check
-  (`NOLINTNEXTLINE(google-explicit-constructor)`), so a linter without that
-  check does not flag the annotation itself.
+  (`NOLINTNEXTLINE(google-explicit-constructor)`).
 - `mystr_pos` is `mystr::Pos` in C++; `pos_sum` has an overload for it.
+- Files are CRLF in git. Editing with PowerShell `Set-Content` rewrites line
+  endings and once produced a 144-line bogus diff; use binary mode.
