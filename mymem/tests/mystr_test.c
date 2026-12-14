@@ -1526,7 +1526,7 @@ static void batch_c_matches_naive(void) {
                     assert(c !=
                            NULL); /* the encoder only writes the alphabet */
                     const size_t mask = out[o - 2] == '=' ? 15 : 3;
-                    if (((size_t)(c - b64) & mask) == 0) {
+                    if (c != NULL && ((size_t)(c - b64) & mask) == 0) {
                         bad[at] = b64[(size_t)(c - b64) + 1];
                         assert(!mystr_ok(
                             mystr_from_base64(a, mystr_new_exact(a, bad, o))));
@@ -1715,9 +1715,10 @@ static void doubles_match_strtod(void) {
     for (size_t k = 0; k < sizeof bad / sizeof bad[0]; ++k) {
         double v = 42.0;
         MyStr* s = mystr_new(a, bad[k]);
-        assert(!mystr_to_double(s, &v) && v == 42.0);
-        assert(!mystr_slice_to_double(
-                   &(MyStrView){mystr_slice(s).data, mystr_slice(s).len}, &v) &&
+        assert(!mystr_to_double(s, &v) && v == 42.0); //-V550
+        assert(!mystr_slice_to_double(                //-V550
+                   &(MyStrView){mystr_slice(s).data, mystr_slice(s).len},
+                   &v) &&
                v == 42.0);
     }
     mymem_arena_destroy(a);
@@ -1995,9 +1996,9 @@ static void string_functions(void) {
     assert(!mystr_to_u64(mystr_new(a, "18446744073709551616"), &v));
     assert(!mystr_to_u64(mystr_new(a, "-1"), &v));
     assert(mystr_to_u64(mystr_new(a, "+5"), &v) && v == 5);
-    assert(mystr_to_double(mystr_new(a, "1.5"), &d) && d == 1.5);
-    assert(mystr_to_double(mystr_new(a, "-2e-3"), &d) && d == -2e-3);
-    assert(mystr_to_double(mystr_new(a, "0x1p4"), &d) && d == 16.0);
+    assert(mystr_to_double(mystr_new(a, "1.5"), &d) && d == 1.5);     //-V550
+    assert(mystr_to_double(mystr_new(a, "-2e-3"), &d) && d == -2e-3); //-V550
+    assert(mystr_to_double(mystr_new(a, "0x1p4"), &d) && d == 16.0);  //-V550
     assert(!mystr_to_double(mystr_new(a, "1e999"), &d));
     assert(strstr(mymem_last_error(), "out of range") != NULL);
     assert(!mystr_to_double(mystr_new(a, "1.5 "), &d));
@@ -2008,7 +2009,7 @@ static void string_functions(void) {
                                             "2",
                                             3),
                             &d));
-    assert(d == -2e-3 || d == 16.0);
+    assert(d == -2e-3 || d == 16.0); //-V550
 
     /* The slice forms, on fields straight out of a split. */
     MyStr* row = mystr_new(a, " 12 ,-3,2.25,x");
@@ -2022,7 +2023,7 @@ static void string_functions(void) {
     }
     assert(mystr_slice_to_i64(&f[1], &i) && i == -3);
     assert(!mystr_slice_to_u64(&f[1], &v));
-    assert(mystr_slice_to_double(&f[2], &d) && d == 2.25);
+    assert(mystr_slice_to_double(&f[2], &d) && d == 2.25); //-V550
     /* The slice is not NUL-terminated: "2.25" is followed by ",x". */
     assert(!mystr_slice_to_double(&f[3], &d));
     {
@@ -2033,7 +2034,7 @@ static void string_functions(void) {
         longnum[sizeof longnum - 2] = '5';
         longnum[sizeof longnum - 1] = '\0';
         MyStrView lv = mystr_slice(mystr_new(a, longnum));
-        assert(mystr_slice_to_double(&lv, &d) && d == 0.5);
+        assert(mystr_slice_to_double(&lv, &d) && d == 0.5); //-V550
         MyStrView sub280 = mystr_sub(mystr_new(a, longnum), mystr_pos(0), 280);
         assert(mystr_slice_to_u64(&sub280, &v) && v == 0);
     }

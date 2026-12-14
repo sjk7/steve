@@ -73,7 +73,7 @@ int mypun_test_main(void) {
 
         PUN(bits, f);
         PUN(f_back, bits);
-        assert(f == f_back);
+        assert(f == f_back); //-V550
     }
 
     /* 2. Same-size struct punning (Zero warnings) */

@@ -178,7 +178,8 @@ int main(void) {
            (unsigned long)first.id,
            (double)first.y);
 
-    const int failed = (ps[4].id == 104 && ps[4].x == 6.0f && first.y == 10.0f)
+    const int failed = (ps[4].id == 104 && ps[4].x == 6.0f && //-V550
+                        first.y == 10.0f)                     //-V550
                            ? 0
                            : 1;
     mymem_arena_destroy(arena); /* (4) ps and header are dead from here */

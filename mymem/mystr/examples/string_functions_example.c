@@ -195,7 +195,8 @@ static void numbers(MyArena* arena) {
     printf("  numbers\n");
     CHECK(mystr_to_i64(mystr_new(arena, "-8080"), &port) && port == -8080);
     CHECK(mystr_to_u64(mystr_new(arena, "18446744073709551615"), &big));
-    CHECK(mystr_to_double(mystr_new(arena, "0.25"), &ratio) && ratio == 0.25);
+    CHECK(mystr_to_double(mystr_new(arena, "0.25"), &ratio) && //-V550
+          ratio == 0.25);                                      //-V550
     printf("    to_i64(\"-8080\")        %lld\n", (long long)port);
     printf("    to_u64(\"1844...615\")   %llu\n", (unsigned long long)big);
     printf("    to_double(\"0.25\")      %g\n", ratio);
@@ -214,7 +215,7 @@ static void numbers(MyArena* arena) {
     int64_t delta = 0;
     CHECK(n == 3);
     CHECK(mystr_slice_to_u64(&f[0], &count) && count == 7);
-    CHECK(mystr_slice_to_double(&f[1], &price) && price == 2.5);
+    CHECK(mystr_slice_to_double(&f[1], &price) && price == 2.5); //-V550
     CHECK(mystr_slice_to_i64(&f[2], &delta) && delta == -1);
     printf("    fields of \"%s\":     %llu, %g, %lld\n",
            mystr_cstr(row),

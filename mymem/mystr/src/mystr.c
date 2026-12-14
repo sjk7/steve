@@ -3480,7 +3480,7 @@ static uint32_t to_double_terminated(const char* p, size_t n, const char* quote,
     if (end != p + n) {
         return not_a_number(what, quote, n);
     }
-    if (errno == ERANGE && (v == HUGE_VAL || v == -HUGE_VAL)) {
+    if (errno == ERANGE && (v == HUGE_VAL || v == -HUGE_VAL)) { //-V550
         return out_of_range("a double", quote, n);
     }
     *out = v;

@@ -279,7 +279,7 @@ void check_numbers(MyArena* a) {
         EXPECT(s.ok());
         double back = 0;
         EXPECT(s.to_double(&back));
-        EXPECT(back == std::stod(s.c_str()));
+        EXPECT(back == std::stod(s.c_str())); //-V550
         mymem_arena_clear(a);
     }
     // A string that is not a whole number, or overflows, is refused, and the
