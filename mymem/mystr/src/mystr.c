@@ -3533,6 +3533,15 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
         return replace_short(arena, src, len, from, fn, to, tn, most);
     }
 #endif
+    if (most == 1 && fn == 1 && tn == 1) {
+        // One byte for one byte, once: find it, copy, store. No loop.
+        const uint32_t hit = find_byte(src, len, 0, from[0]);
+        MyStr* copy = new_exact(arena, src, len);
+        if (copy != NULL && hit != MYSTR_NPOS) {
+            copy->bytes[hit] = to[0];
+        }
+        return copy;
+    }
     uint32_t at = fn == 0 || fn > len ? MYSTR_NPOS
                                       : find_in(src, len, 0, from, fn);
     if (at == MYSTR_NPOS) {
