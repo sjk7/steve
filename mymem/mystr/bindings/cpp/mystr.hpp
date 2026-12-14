@@ -21,7 +21,6 @@
 // which ok() reports), so a Str is never null; every member is noexcept.
 #include "mymem.hpp"
 #include "mystr.h"
-#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstring>
@@ -145,21 +144,13 @@ class View {
                             suffix.v.data,
                             (std::size_t)suffix.v.len) == 0);
     }
-    bool contains(View needle) const noexcept {
+    // The first place `needle` occurs, or none: the library's search (a word
+    // at a time), not std::search.
+    Pos find(View needle) const noexcept {
 
-        if (needle.v.len == 0) {
-            return true;
-        }
-        if (needle.v.len > v.len) {
-            return false;
-        }
-        const char* hit = std::search((const char*)(const void*)v.data,
-                                      (const char*)(const void*)v.data + v.len,
-                                      (const char*)(const void*)needle.v.data,
-                                      (const char*)(const void*)needle.v.data +
-                                          needle.v.len);
-        return hit != (const char*)(const void*)v.data + v.len;
+        return mystr_slice_find(&v, needle.v.data, needle.v.len);
     }
+    bool contains(View needle) const noexcept { return find(needle).found(); }
 
     // The view's bytes copied into an arena. Nothing here gives a c_str():
     // this copy is how a terminated string is made.
