@@ -765,8 +765,8 @@ MySlice* mymem_slice_at(MyArena* arena, MyOffset at_offset, size_t len) {
         char want[TEXT_MAX];
         char at[TEXT_MAX];
         char have[TEXT_MAX];
-        if ((uint64_t)len > MYMEM_MAX_SIZE ||
-            (uint64_t)offset > MYMEM_MAX_SIZE) {
+        // offset is a uint32_t, so only len can be too large.
+        if ((uint64_t)len > MYMEM_MAX_SIZE) {
             fail(0,
                  "cannot slice %s at offset %s" TOO_LARGE,
                  bytes_text(len, want),
@@ -800,8 +800,8 @@ MySlice* mymem_slice_sub(MyArena* arena, const MySlice* slice,
         char want[TEXT_MAX];
         char at[TEXT_MAX];
         char have[TEXT_MAX];
-        if ((uint64_t)len > MYMEM_MAX_SIZE ||
-            (uint64_t)start > MYMEM_MAX_SIZE) {
+        // start is a uint32_t, so only len can be too large.
+        if ((uint64_t)len > MYMEM_MAX_SIZE) {
             fail(0,
                  "cannot slice %s at offset %s" TOO_LARGE,
                  bytes_text(len, want),

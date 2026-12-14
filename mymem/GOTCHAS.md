@@ -85,3 +85,14 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   the configure line in the script's header. A build command that prints
   nothing may be failing silently: check the exit code and the library
   timestamps, not just a count of warning lines.
+- **PVS-Studio triage (reports so far).** Fixed: self-comparisons in tests and
+  examples (V501/V678), always-true/false terms (V547/V560), `n - skip <= 19`
+  (V658), identical printf cases merged (V1037). **Not bugs, do not chase:**
+  V1031 on `_Alignof` (a C11 keyword, `MYMEM_ALIGNOF`; PVS does not know it),
+  V614 on `va_start`/`va_copy`, V782 on `end - d` (`d` points into the same
+  `digits` array), V773 on the `VirtualAlloc` in `mymem_os_commit` (the result
+  is compared), V614 on `local` in `to_double` (filled by memcpy and a NUL),
+  V560 `n == 0` in `starts_with_nocase` (dead only on the MSVC path), V677 on
+  `vcruntime.h`. `mypun_test.c`, `mymem_bounds_test.c`, `mymem_failure_test.c`
+  and `mystr_test.c` (`%hd` with 70000, the sorted loops) do the odd things
+  on purpose: they test the edge, so their V5xx/V1086/V575/V576 stay.
