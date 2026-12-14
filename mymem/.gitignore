@@ -3,5 +3,8 @@ build/
 compile_commands.json
 .DS_Store
 
-# Temporary files the tests write when run from the project folder.
-mymem_*.bin
+# Temporary files the tests write when run from the project folder: the
+# mymem_* ones, and mystr_test_arena.bin (tests/mystr_test.c). Never commit
+# one; a stale one was tracked once and shipped the test's own output.
+*.bin
+!mystr/testdata/*
