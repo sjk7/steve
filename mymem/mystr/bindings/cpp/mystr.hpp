@@ -180,14 +180,19 @@ class Str {
   public:
     Str() : s(empty_string()) {}
     // NOLINTNEXTLINE(google-explicit-constructor): a C result converts, by
-    // design. A NULL (a failed make) becomes the empty string, as every
-    // member used to read it. A copy of an existing Str uses the compiler's
-    // copy constructor instead: no test on that path, which is the hot one.
-    Str(const MyStr* p) : s(p != NULL ? p : empty_string()) {}
+    // design. A C make never returns NULL (a failed one gives the failed
+    // string, see mystr_ok), so there is no test here; a NULL from mystr_at
+    // or mystr_first is checked by the caller first (asserted below).
+    Str(const MyStr* p) : s(p) {
+
+        assert(p != NULL && "mystr::Str: NULL MyStr");
+    }
     // NOLINTNEXTLINE(google-explicit-constructor): the C interned form
-    Str(MyInterned in) : s(in.s != NULL ? in.s : empty_string()) {}
-    // One load, no test: only the pointer-to-Str path can meet a null, and
-    // that is where the conversion above spends its compare.
+    Str(MyInterned in) : s(in.s) {
+
+        assert(in.s != NULL && "mystr::Str: NULL MyInterned");
+    }
+    // One load, no test.
     Str(const Str&) = default;
     Str& operator=(const Str&) = default;
 
@@ -199,7 +204,7 @@ class Str {
     const MyStr* get() const { return s; }
     // False only when the make that built this did not fit (a null MyStr
     // became the empty string).
-    bool ok() const { return s != empty_string(); }
+    bool ok() const { return mystr_ok(s) != 0; }
 
     // Length and bytes: one inline load, exactly as std::string_view::size,
     // because s is never null. length() is std::string's name for it.
@@ -211,7 +216,7 @@ class Str {
     // The static empty string every default or failed Str holds. Never null.
     static const MyStr* empty_string() {
 
-        return (const MyStr*)(const void*)empty_string_storage_;
+        return (const MyStr*)(const void*)mystr_failed_storage_;
     }
 
     // Comparing. memcmp order for <, <=, >, >=; equality that checks length
@@ -352,18 +357,8 @@ class Str {
     bool to_double(double* out) const { return mystr_to_double(s, out) != 0; }
 
   private:
-    // A real 12-byte header of zeros (len, hash, arena): c_str() reads the
-    // NUL that the next byte, the end of the object, holds. In-class and
-    // static, so it costs no storage in a Str and needs no out-of-line
-    // definition (C++11, no inline variables).
-    alignas(uint32_t) static const unsigned char empty_string_storage_[16];
     const MyStr* s;
 };
-
-// 12 header bytes and 4 of NUL, so c_str() reads a terminator too. The
-// alignment is repeated here because the definition must match the
-// declaration (clang-cl rejects it otherwise).
-alignas(uint32_t) const unsigned char Str::empty_string_storage_[16] = {};
 
 inline Str View::make_copy(MyArena* arena) const {
 

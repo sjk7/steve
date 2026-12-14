@@ -13,9 +13,11 @@
 // obtained from the arena being used.
 //
 // Rules that are easy to get wrong (each is repeated where it applies):
-//  - Anything that makes a string returns NULL when the arena is full. Check
-//    it before mystr_len or mystr_cstr, which do not accept NULL (they assert
-//    in builds without NDEBUG). The searches and compares accept NULL as "".
+//  - A MyStr* is never NULL. A call that cannot make its string (the arena
+//    is full, the input is bad) returns the failed string: an empty string
+//    that every function here reads, searches and compares like any other,
+//    so a result needs no check before it is used. mystr_ok(s) is 0 for it
+//    and 1 for any other; mymem_last_error says why. Never pass NULL.
 //  - mystr_cmp, mystr_sort and mystr_cmp_qsort are alphabetical by bytes, as
 //    strcmp is, and mystr_sort_desc is that order reversed. Only
 //    mystr_cmp_len groups by length, and says so.
@@ -50,8 +52,8 @@ typedef struct MyStrBuilder MyStrBuilder;
 
 // A copy of the first `n` bytes of `s` as a string. `s` need not be
 // NUL-terminated; a NUL within the first `n` bytes ends it early, as
-// strndup does. Returns NULL, changing nothing (see mymem_last_error), if
-// it does not fit.
+// strndup does. Returns the failed string, changing nothing (see mystr_ok
+// and mymem_last_error), if it does not fit.
 MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n);
 
 // A copy of exactly `n` bytes of `s`, with no check for a NUL inside them.
@@ -70,7 +72,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) MYMEM_PRINTF_LIKE(2, 3);
 
 // A number as a string, the same text std::to_string makes: decimal digits
 // with a leading '-' if negative; the double as "%f" (six decimals).
-// NULL (see mymem_last_error) if it does not fit.
+// The failed string (see mystr_ok) if it does not fit.
 //   MyStr* id = mystr_from_i64(arena, -42);       // "-42"
 MyStr* mystr_from_i64(MyArena* arena, int64_t v);
 MyStr* mystr_from_u64(MyArena* arena, uint64_t v);
@@ -99,14 +101,19 @@ typedef struct MyStrHead {
 
 #define MYSTR_HEAD(s) ((const MyStrHead*)(const void*)(s))
 
-// mystr_len and mystr_cstr do NOT accept NULL, unlike the searches below
-// (which read NULL as the empty string). mystr_new and every other call that
-// makes a string returns NULL when the arena is full: check it before you
-// read the length or the bytes. In a build without NDEBUG (debug, tests) the
-// two macros assert on a NULL string, so the mistake stops at the line that
-// made it. With NDEBUG they are one load and no test: a check there would sit
-// on the path of every length read, and the caller's own NULL check, which is
-// needed anyway, already covers it.
+// The failed string: what a make that did not succeed returns (see the rules
+// above). It is empty, never NULL, and must not be written. mystr_ok is 1 for
+// any other string, so `if (!mystr_ok(s))` is the check after a make that
+// can fail; code that does not care can use the result as it is.
+extern uint32_t mystr_failed_storage_[4]; // private: use mystr_ok
+static inline uint32_t mystr_ok(const MyStr* s) {
+
+    return (const void*)s != (const void*)mystr_failed_storage_;
+}
+
+// In a build without NDEBUG (debug, tests) mystr_len and mystr_cstr assert
+// that the string is not NULL, so a stray NULL stops at the line that passed
+// it. With NDEBUG they are one load and no test.
 #ifdef NDEBUG
 #define MYSTR_CHECKED(s) (s)
 #else
@@ -166,8 +173,7 @@ MyStrView mystr_slice(const MyStr* s);
 
 // 1 if the strings have the same length and bytes, else 0. Interning hands
 // out one pointer per distinct string, so equal pointers are equal strings,
-// and the length rules out most of the rest before any byte is read. A NULL
-// is the empty string, as it is for the searches below.
+// and the length rules out most of the rest before any byte is read.
 uint32_t mystr_eq(const MyStr* a, const MyStr* b);
 
 // Alphabetical order, as strcmp and std::string::compare give it: the first
@@ -240,8 +246,7 @@ const MyStr* mystr_at(const MyArena* arena, MyOffset offset);
 // with a C string, and ASCII case folded. The comparisons fit MyStrCmp, so
 // mystr_sort_by takes them.
 
-// 1 if `s` holds exactly the bytes of the C string `t`, else 0; NULL `s` is
-// the empty string, as everywhere in this header.
+// 1 if `s` holds exactly the bytes of the C string `t`, else 0.
 //   if (mystr_eq_cstr(cmd, "quit")) ...
 uint32_t mystr_eq_cstr(const MyStr* s, const char* t);
 
@@ -264,9 +269,9 @@ int mystr_cmp_nocase(const MyStr* a, const MyStr* b);
 // allocates or fails. `needle`, `prefix`, `suffix`, `sep` and `set` are
 // NUL-terminated C strings; pass mystr_cstr(x) to search for a MyStr.
 //
-// A NULL `s` is the empty string everywhere below: what a failed allocation
-// (mystr_new and friends return NULL) reads as, so a search for the result
-// of a failed call answers instead of crashing. The predicate functions in
+// A string that failed to make is the empty string everywhere below (see
+// mystr_ok), so a search for the result of a failed call answers instead of
+// crashing. `s` is never NULL. The predicate functions in
 // this header return 1 or 0 as uint32_t, never a C `bool`: a caller that
 // stores a truth value has a full word.
 
@@ -318,7 +323,7 @@ MyPos mystr_find_any(const MyStr* s, const char* set);
 
 // 1 if `needle` occurs in `s` / `s` begins with `prefix` / `s` ends with
 // `suffix`, else 0. The empty string is in, and begins and ends, every string
-// (NULL, above, included).
+// (a failed make, above, included).
 uint32_t mystr_contains(const MyStr* s, const char* needle);
 uint32_t mystr_starts_with(const MyStr* s, const char* prefix);
 uint32_t mystr_ends_with(const MyStr* s, const char* suffix);
@@ -404,7 +409,7 @@ uint32_t mystr_split_next(const MyStr* s, const char* sep, MySplit* it,
 
 // The `n` strings of `parts` one after another, with `sep` between each two
 // (NULL or "" for none): one string, sized once and copied once. The empty
-// string for n == 0. NULL (see mymem_last_error) if it does not fit.
+// string for n == 0. The failed string (see mystr_ok) if it does not fit.
 //   MyStr* csv = mystr_join(arena, fields, n, ",");
 MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
                   const char* sep);
@@ -419,7 +424,7 @@ typedef struct MyStrPiece {
 // The `n` pieces one after another, as one new string: the bytes are copied
 // once, straight into place. The fastest way to make a string from pieces
 // known at the call; a builder is for pieces that arrive one at a time. The
-// empty string for n == 0. NULL (see mymem_last_error) if it does not fit.
+// empty string for n == 0. The failed string (see mystr_ok) if it does not fit.
 //   const MyStrPiece parts[] = {{"item ", 5}, {name, name_len}, {";", 1}};
 //   MyStr* s = mystr_concat(arena, parts, 3);
 MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts, size_t n);
@@ -465,7 +470,8 @@ uint32_t mystr_slice_to_double(const MyStrView* s, double* out);
 // own type, not a MyStr*, so `==` is only written between interned strings
 // (mystr_interned_eq), where it means equal text; two MyStr* from mystr_new
 // compare unequal whatever their bytes. `.s` is the string for everything
-// else, and is NULL if interning failed (see mymem_last_error).
+// else, and is the failed string if interning failed (see mystr_ok and
+// mymem_last_error).
 typedef struct MyInterned {
     const MyStr* s;
 } MyInterned;
@@ -505,7 +511,7 @@ static inline uint32_t mystr_interned_eq(MyInterned a, MyInterned b) {
 // Every add, and reserve, returns 1 on success and 0 on failure, when
 // mymem_last_error() says why, as everywhere in mymem and mystr. A builder that
 // fails stays failed: later adds return 0 without changing the message, and end
-// returns NULL. So it is enough to check end's result.
+// returns the failed string. So it is enough to check end's result.
 
 MyStrBuilder* mystr_builder_begin(MyArena* arena);
 
@@ -558,9 +564,9 @@ uint32_t mystr_builder_reserve(MyStrBuilder* b, size_t n);
 uint32_t mystr_builder_add_fmt(MyStrBuilder* b, const char* fmt, ...)
     MYMEM_PRINTF_LIKE(2, 3);
 
-// The bytes added so far, as a string (NUL-terminated in place). NULL, with
-// mymem_last_error set, if the builder could not add something or the
-// string does not fit. Either way, the builder is finished: do not use it
+// The bytes added so far, as a string (NUL-terminated in place). The failed
+// string, with mymem_last_error set, if the builder could not add something or
+// the string does not fit. Either way, the builder is finished: do not use it
 // again.
 MyStr* mystr_builder_end(MyStrBuilder* b);
 
@@ -569,7 +575,7 @@ MyStr* mystr_builder_end(MyStrBuilder* b);
 // A copy of `s` with every `from` (left to right, not overlapping) replaced
 // by `to`, in `arena`. An empty `from` matches nothing: the copy is `s`.
 // One pass when `to` is no longer than `from`, else a count then a pass.
-// NULL (see mymem_last_error) if the result does not fit.
+// The failed string (see mystr_ok) if the result does not fit.
 MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
                          const char* to);
 
@@ -635,7 +641,7 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 // The pieces mystr_split gives, each copied out as a string of its own in
 // `arena` (interned with MYSTR_SPLIT_INTERN: equal pieces are then one
 // string, so their pointers are equal), in an array of `*count` pointers.
-// NULL (see mymem_last_error) if `sep` is empty or they do not fit.
+// The failed string (see mystr_ok) if `sep` is empty or they do not fit.
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags);
 
@@ -657,7 +663,7 @@ uint32_t mystr_utf8_len(const MyStr* s);
 uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp);
 
 // The bytes of `s` as lowercase hex, two digits each. mystr_from_hex reads
-// it back (either case); NULL (see mymem_last_error) for an odd length or
+// it back (either case); The failed string (see mystr_ok) for an odd length or
 // a byte that is not a hex digit.
 MyStr* mystr_to_hex(MyArena* arena, const MyStr* s);
 MyStr* mystr_from_hex(MyArena* arena, const MyStr* s);
@@ -668,7 +674,7 @@ MyStr* mystr_from_hex(MyArena* arena, const MyStr* s);
 MyStr* mystr_escape_json(MyArena* arena, const MyStr* s);
 
 // The text between a JSON string's quotes with its escapes undone, \uXXXX
-// (and surrogate pairs) as UTF-8. NULL (see mymem_last_error) for a bad
+// (and surrogate pairs) as UTF-8. The failed string (see mystr_ok) for a bad
 // escape or a lone surrogate.
 MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s);
 
@@ -690,7 +696,7 @@ int mystr_cmp_natural(const MyStr* a, const MyStr* b);
 // --- Base64, URL encoding, edit distance, wrapping, reversing --------------
 
 // The bytes of `s` as standard base64 (A-Z a-z 0-9 + /, '=' padded).
-// mystr_from_base64 reads padded base64 back; NULL (see mymem_last_error)
+// mystr_from_base64 reads padded base64 back; the failed string (see mystr_ok)
 // for a length not a multiple of 4, a byte outside the alphabet, or bad
 // padding.
 MyStr* mystr_to_base64(MyArena* arena, const MyStr* s);
@@ -698,7 +704,7 @@ MyStr* mystr_from_base64(MyArena* arena, const MyStr* s);
 
 // Percent-encoding (RFC 3986): every byte but A-Z a-z 0-9 - . _ ~ as %XX.
 // mystr_url_decode turns each %XX back (either case) and leaves '+' as it
-// is; NULL for a '%' without two hex digits after it.
+// is; the failed string for a '%' without two hex digits after it.
 MyStr* mystr_url_encode(MyArena* arena, const MyStr* s);
 MyStr* mystr_url_decode(MyArena* arena, const MyStr* s);
 

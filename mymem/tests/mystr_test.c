@@ -104,7 +104,7 @@ static void intern_survives_pops(void) {
     for (int i = 0; i < 600; ++i) {
         snprintf(name, sizeof name, "key-%d", i);
         keys[i] = mystr_intern(ia, name);
-        assert(keys[i].s != NULL && strcmp(mystr_cstr(keys[i].s), name) == 0);
+        assert(mystr_ok(keys[i].s) && strcmp(mystr_cstr(keys[i].s), name) == 0);
         assert(mystr_fmt(ia, "noise %d", i) != NULL);
     }
     for (int i = 0; i < 600; ++i) {
@@ -117,7 +117,7 @@ static void intern_survives_pops(void) {
     /* Cleared: interning starts over and is consistent again. */
     mymem_arena_clear(ia);
     const MyInterned k2 = mystr_intern(ia, "alpha");
-    assert(k2.s != NULL && strcmp(mystr_cstr(k2.s), "alpha") == 0);
+    assert(mystr_ok(k2.s) && strcmp(mystr_cstr(k2.s), "alpha") == 0);
     assert(mystr_interned_eq(mystr_intern(ia, "alpha"), k2));
     assert(!mystr_interned_eq(mystr_intern(ia, "beta"), k2));
 
@@ -125,10 +125,10 @@ static void intern_survives_pops(void) {
      * made again, and found again after that. */
     const MyMark mark = mymem_arena_mark(ia);
     const MyInterned g1 = mystr_intern(ia, "gamma");
-    assert(g1.s != NULL);
+    assert(mystr_ok(g1.s));
     assert(mymem_arena_pop_to(ia, mark));
     const MyInterned g2 = mystr_intern(ia, "gamma");
-    assert(g2.s != NULL && strcmp(mystr_cstr(g2.s), "gamma") == 0);
+    assert(mystr_ok(g2.s) && strcmp(mystr_cstr(g2.s), "gamma") == 0);
     assert(mystr_interned_eq(mystr_intern(ia, "gamma"), g2));
     mymem_arena_destroy(ia);
 }
@@ -1287,10 +1287,10 @@ static void batch_b_matches_naive(void) {
                 back = mystr_from_hex(a, up);
                 assert(back != NULL && memcmp(mystr_cstr(back), h, hn) == 0);
                 out[next_rand(&seed) % (2 * hn)] = "g/: G@`"[round % 7];
-                assert(mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn)) ==
-                       NULL);
-                assert(mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn - 1)) ==
-                       NULL);
+                assert(!mystr_ok(
+                    mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn))));
+                assert(!mystr_ok(
+                    mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn - 1))));
             }
         }
 
@@ -1354,7 +1354,7 @@ static void batch_b_matches_naive(void) {
                     i += 6;
                 }
             }
-            assert((r != NULL) == ok);
+            assert((mystr_ok(r) != 0) == (ok != 0));
         }
 
         /* pad and repeat */
@@ -1514,10 +1514,10 @@ static void batch_c_matches_naive(void) {
                 for (size_t i = 0; i < o; ++i) {
                     still &= bad[i] == out[i];
                 }
-                assert((mystr_from_base64(a, mystr_new_exact(a, bad, o)) !=
-                        NULL) == still);
-                assert(mystr_from_base64(a, mystr_new_exact(a, out, o - 1)) ==
-                       NULL);
+                assert(mystr_ok(mystr_from_base64(
+                           a, mystr_new_exact(a, bad, o))) == (uint32_t)still);
+                assert(!mystr_ok(
+                    mystr_from_base64(a, mystr_new_exact(a, out, o - 1))));
                 /* Bits past the data must be zero. */
                 if (out[o - 1] == '=') {
                     memcpy(bad, out, o);
@@ -1526,8 +1526,8 @@ static void batch_c_matches_naive(void) {
                     const size_t mask = out[o - 2] == '=' ? 15 : 3;
                     if (((size_t)(c - b64) & mask) == 0) {
                         bad[at] = b64[(size_t)(c - b64) + 1];
-                        assert(mystr_from_base64(
-                                   a, mystr_new_exact(a, bad, o)) == NULL);
+                        assert(!mystr_ok(
+                            mystr_from_base64(a, mystr_new_exact(a, bad, o))));
                     }
                 }
             }
@@ -1570,7 +1570,7 @@ static void batch_c_matches_naive(void) {
                     i += 2;
                 }
             }
-            assert((mystr_url_decode(a, s) != NULL) == ok);
+            assert((mystr_ok(mystr_url_decode(a, s)) != 0) == (ok != 0));
         }
 
         /* edit distance, against a second string much like the first */
@@ -1824,26 +1824,29 @@ static void string_functions(void) {
             }
         }
     }
-    /* A failed allocation is NULL: the empty string to every predicate and
+    const MyStr* failed = mystr_from_hex(
+        a, mystr_new(a, "zz")); /* a failed make */
+    assert(!mystr_ok(failed));
+    /* A failed make is the failed string: empty to every predicate and
      * search, not a crash. */
-    assert(mystr_eq(NULL, NULL) == 1);
-    assert(mystr_eq(NULL, s) == 0);
-    assert(mystr_eq_cstr(NULL, "") == 1);
-    assert(mystr_eq_cstr(NULL, "x") == 0);
-    assert(mystr_eq_nocase(NULL, s) == 0);
-    assert(mystr_starts_with(NULL, "") == 1);
-    assert(mystr_starts_with(NULL, "x") == 0);
-    assert(mystr_ends_with(NULL, "") == 1);
-    assert(mystr_contains(NULL, "") == 1);
-    assert(mystr_contains(NULL, "x") == 0);
-    assert(mystr_find(NULL, "").v == 0);
-    assert(mystr_find(NULL, "x").v == MYSTR_NPOS);
-    assert(mystr_find_from(NULL, mystr_pos(1), "").v == MYSTR_NPOS);
-    assert(mystr_rfind(NULL, "").v == 0);
-    assert(mystr_rfind(NULL, "x").v == MYSTR_NPOS);
-    assert(mystr_find_char(NULL, 'x').v == MYSTR_NPOS);
-    assert(mystr_rfind_char(NULL, 'x').v == MYSTR_NPOS);
-    assert(mystr_find_any(NULL, "x").v == MYSTR_NPOS);
+    assert(mystr_eq(failed, failed) == 1);
+    assert(mystr_eq(failed, s) == 0);
+    assert(mystr_eq_cstr(failed, "") == 1);
+    assert(mystr_eq_cstr(failed, "x") == 0);
+    assert(mystr_eq_nocase(failed, s) == 0);
+    assert(mystr_starts_with(failed, "") == 1);
+    assert(mystr_starts_with(failed, "x") == 0);
+    assert(mystr_ends_with(failed, "") == 1);
+    assert(mystr_contains(failed, "") == 1);
+    assert(mystr_contains(failed, "x") == 0);
+    assert(mystr_find(failed, "").v == 0);
+    assert(mystr_find(failed, "x").v == MYSTR_NPOS);
+    assert(mystr_find_from(failed, mystr_pos(1), "").v == MYSTR_NPOS);
+    assert(mystr_rfind(failed, "").v == 0);
+    assert(mystr_rfind(failed, "x").v == MYSTR_NPOS);
+    assert(mystr_find_char(failed, 'x').v == MYSTR_NPOS);
+    assert(mystr_rfind_char(failed, 'x').v == MYSTR_NPOS);
+    assert(mystr_find_any(failed, "x").v == MYSTR_NPOS);
     assert(mystr_count(mystr_new(a, "aaaa"), "aa") == 2);
     assert(mystr_count(s, "l") == 3);
     assert(mystr_count(s, "") == 0);
@@ -1863,11 +1866,11 @@ static void string_functions(void) {
     MyStr* hello = mystr_substr(a, s, mystr_pos(0), 5);
     assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
     assert(mystr_cstr(hello)[5] == '\0');
-    assert(mystr_substr(a, s, mystr_pos(99), 1) == NULL);
+    assert(!mystr_ok(mystr_substr(a, s, mystr_pos(99), 1)));
     MyStr* world = mystr_from_slice(a, &w);
     assert(world != NULL && mystr_eq_cstr(world, "World"));
     const MyInterned iw = mystr_intern_slice(a, &w);
-    assert(iw.s != NULL && mystr_interned_eq(iw, mystr_intern(a, "World")));
+    assert(mystr_ok(iw.s) && mystr_interned_eq(iw, mystr_intern(a, "World")));
 
     MyStr* padded = mystr_new(a, " \t\n hi there \r\v\f ");
     MyStrView t = mystr_trim(padded);
@@ -2238,7 +2241,7 @@ int mystr_test_main(void) {
     assert(tb != NULL);
     assert(!mystr_builder_reserve(tb, 1u << 20));
     assert(!mystr_builder_add(tb, "x", 1));
-    assert(mystr_builder_end(tb) == NULL);
+    assert(!mystr_ok(mystr_builder_end(tb)));
     mymem_arena_destroy(tiny);
 
     /* Interning: the same bytes come back as the same string. */
@@ -2246,8 +2249,8 @@ int mystr_test_main(void) {
     const MyInterned in2 = mystr_intern(a, "key");
     assert(in1 != NULL && mystr_interned_eq(in2, mystr_intern(a, "key")));
     const MyInterned in3 = mystr_intern(a, "other");
-    assert(in3.s != NULL && !mystr_interned_eq(in3, in2));
-    assert(mystr_intern(a, "hello").s != NULL);
+    assert(mystr_ok(in3.s) && !mystr_interned_eq(in3, in2));
+    assert(mystr_ok(mystr_intern(a, "hello").s));
     const MyOffset in1_offset = mystr_offset_of(a, in1);
 
     /* Offsets: found again by offset, in this arena. Save the offset in a
