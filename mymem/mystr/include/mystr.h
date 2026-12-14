@@ -366,6 +366,11 @@ MyStrView mystr_trim_right(const MyStr* s);
 // mystr_trim of a slice, such as a field from mystr_split.
 MyStrView mystr_slice_trim(const MyStrView* slice);
 
+// Where the `n` bytes at `needle` first occur in `slice`: the same search as
+// mystr_find (a word at a time), for bytes that are not a MyStr. An empty
+// needle is found at 0.
+MyPos mystr_slice_find(const MyStrView* slice, const void* needle, size_t n);
+
 // Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
 // is "a", "" and "b". A string with no `sep` is one piece, itself, and the
 // empty string is one empty piece. Returns an array of `*count` views by

@@ -2533,6 +2533,15 @@ static MYSTR_HOT uint32_t pos_find_any(const MyStr* s, const char* set) {
     return find_any_table(s->bytes, s->head.len, set);
 }
 
+MyPos mystr_slice_find(const MyStrView* slice, const void* needle, size_t n) {
+
+    return mystr_pos(find_bytes((const char*)(const void*)slice->data,
+                                slice->len,
+                                0,
+                                (const char*)needle,
+                                n));
+}
+
 MYSTR_HOT MyPos mystr_find_any(const MyStr* s, const char* set) {
 
     return mystr_pos(pos_find_any(s, set));

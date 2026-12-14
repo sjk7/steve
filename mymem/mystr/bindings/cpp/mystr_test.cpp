@@ -155,6 +155,7 @@ NX(std::declval<Cr<mystr::View>>() < mystr::View());
 NX(std::declval<Cr<mystr::View>>().starts_with(mystr::View()));
 NX(std::declval<Cr<mystr::View>>().ends_with(mystr::View()));
 NX(std::declval<Cr<mystr::View>>().contains(mystr::View()));
+NX(std::declval<Cr<mystr::View>>().find(mystr::View()));
 NX(std::declval<Cr<mystr::View>>().make_copy(nullptr));
 NX(static_cast<MyStrView>(std::declval<Cr<mystr::View>>()));
 NX(std::declval<Cr<mystr::Pos>>().found());
@@ -573,6 +574,57 @@ void check_bad_pointers(MyArena* a) {
     EXPECT(!one.replace_all(a, "o", NULL).ok());
 }
 
+// View::find and contains are the library's search over bytes, so they are
+// checked against std::string_view::find: every needle length around the word
+// and vector sizes, in strings of every length, with matches at every offset,
+// and the edge cases (empty needle, needle longer than the view, no match).
+void check_view_find(MyArena* a) {
+
+    std::uint32_t seed = 12345;
+    auto next = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 8;
+    };
+    for (int round = 0; round < 4000; ++round) {
+        const std::size_t hn = next() % 80;
+        std::string h(hn, 'a');
+        for (char& c : h) {
+            c = (char)('a' + next() % 3); // a small alphabet: many near-matches
+        }
+        std::size_t nn = next() % 12;
+        std::string n(nn, 'a');
+        for (char& c : n) {
+            c = (char)('a' + next() % 3);
+        }
+        if ((round & 1) != 0 && hn >= nn && hn != 0) {
+            n = h.substr(next() % (hn - nn + 1), nn); // one that is there
+        }
+        const mystr::Str hs = mystr::Str::make_exact(a, h.data(), h.size());
+        const mystr::Str ns = mystr::Str::make_exact(a, n.data(), n.size());
+        const mystr::View hv = hs.view();
+        const mystr::View nv = ns.view();
+        const std::size_t want = std::string_view(h).find(std::string_view(n));
+        const mystr::Pos got = hv.find(nv);
+        EXPECT(got.found() == (want != std::string_view::npos));
+        if (want != std::string_view::npos) {
+            EXPECT(got.offset() == want);
+        }
+        EXPECT(hv.contains(nv) == (want != std::string_view::npos));
+        mymem_arena_clear(a);
+    }
+    // The edges, by hand.
+    const mystr::Str abc = mystr::Str::make(a, "abcabc");
+    EXPECT(abc.view().find(mystr::View()).offset() == 0); // empty is at 0
+    EXPECT(mystr::View().find(mystr::View()).offset() == 0);
+    EXPECT(mystr::View().find(abc.view()).none());
+    EXPECT(!mystr::View().contains(abc.view()));
+    EXPECT(mystr::View().contains(mystr::View()));
+    EXPECT(abc.view().find(mystr::Str::make(a, "abcabcd").view()).none());
+    EXPECT(abc.view().find(mystr::Str::make(a, "abcabc").view()).offset() == 0);
+    EXPECT(abc.view().find(mystr::Str::make(a, "cabc").view()).offset() == 2);
+    mymem_arena_clear(a);
+}
+
 // View: the members std::string_view has, each against it. A View has no
 // c_str(), so the copy into an arena is the way to one, and that is checked.
 void check_view(MyArena* a) {
@@ -660,6 +712,7 @@ int main() {
     check_ordering(a);
     check_bad_pointers(a);
     check_view(a);
+    check_view_find(a);
     mymem_arena_destroy(a);
 
     std::printf("%d checks, %d failed\n", checks, failures);
