@@ -7,6 +7,12 @@ Two small libraries in C99 with C++ wrappers and no dependencies beyond the C st
 
 The aim is fast, simple memory and strings, with no per-object frees and no locks. The goal is to [outperform](mymem/perf/README.md) `std::string` with `MyStr`, and every row is checked against it for speed on MSVC, clang-cl and clang on macOS (see `mymem/perf/`).
 
+Benchmarks against `std::string`, per toolchain:
+
+- **MSVC:** [C API](mymem/perf/c_msvc.md), [mystr::Str](mymem/perf/str_class.md)
+- **clang-cl:** [C API](mymem/perf/c_clangcli.md), [mystr::Str](mymem/perf/str_class.md)
+- **clang on macOS:** [C API](mymem/perf/c_mac.md)
+
 ## Arena (C)
 
 ```c
