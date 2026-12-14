@@ -25,10 +25,13 @@ typedef struct MySlice MySlice;
 //    swapped (size, align, count) do not compile.
 
 // Sizes for an arena's capacity, so no call spells one as a bare number:
-// MYMEM_KIB is 1024 bytes and MYMEM_MIB is 1024 KiB, e.g. 64u * MYMEM_KIB or
-// 4u * MYMEM_MIB. (An arena holds at most 4 GiB - 1.)
+// MYMEM_KIB is 1024 bytes, MYMEM_MIB 1048576 (1 MiB) and MYMEM_GIB
+// 1073741824 (1 GiB). So 64u * MYMEM_KIB is 64 KiB and 4u * MYMEM_MIB is
+// 4 MiB; an arena holds at most 4 GiB - 1. These are macros: a capacity is
+// always a constant, so test it with sizeof or a comparison, never #ifdef.
 #define MYMEM_KIB 1024u
 #define MYMEM_MIB (1024u * MYMEM_KIB)
+#define MYMEM_GIB (1024u * MYMEM_MIB)
 
 // Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained, or if `size` is over the

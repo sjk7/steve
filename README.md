@@ -27,7 +27,7 @@ typedef struct Point {
 } Point;
 
 int main(void) {
-    MyArena* arena = mymem_arena_create(MYMEM_MIB); /* 1 MiB */
+    MyArena* arena = mymem_arena_create(1u * MYMEM_MIB); /* 1 MiB */
     if (arena == NULL) {
         return 1;
     }
@@ -63,7 +63,7 @@ struct Point {
 };
 
 int main() {
-    mymem::Arena arena(MYMEM_MIB); // destroyed when it goes out of scope
+    mymem::Arena arena(1u * MYMEM_MIB); // destroyed when it goes out of scope
     if (!arena.valid()) {
         return 1;
     }
