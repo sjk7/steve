@@ -89,6 +89,22 @@ static inline void* push(MyArena* arena, size_t size, uint32_t align) {
     return mymem_arena_push_fast(arena, size, align, &fast);
 }
 
+// The string a make that failed returns (see mystr_ok in mystr.h): empty,
+// never NULL, never written. 16 bytes: the 12-byte header and a NUL.
+uint32_t mystr_failed_storage_[4] = {0, 0, 0, 0};
+
+static inline const MyStr* or_failed_const(const MyStr* made) {
+
+    return made != NULL ? made
+                        : (const MyStr*)(const void*)mystr_failed_storage_;
+}
+
+// A make's result, or the failed string where the make gave NULL.
+static inline MyStr* or_failed(MyStr* made) {
+
+    return made != NULL ? made : (MyStr*)(void*)mystr_failed_storage_;
+}
+
 // Room for the header, `n` bytes, and the NUL, aligned for the header.
 // Reserves a string of exactly `n` bytes. The caller fills the bytes and
 // calls finish.
@@ -361,21 +377,38 @@ MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     return new_exact_other(arena, s, len);
 }
 
-MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+MYSTR_HOT_HELPER MyStr* mystr_new_n_raw(MyArena* arena, const char* s,
+                                        size_t n) {
 
     return new_exact(arena, s, bounded_len(s, n));
 }
 
-MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
+MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+
+    return or_failed(mystr_new_n_raw(arena, s, n));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_new_exact_raw(MyArena* arena, const char* s,
+                                            size_t n) {
 
     return new_exact(arena, s, n);
 }
 
-MyStr* mystr_new(MyArena* arena, const char* s) {
+MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
+
+    return or_failed(mystr_new_exact_raw(arena, s, n));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_new_raw(MyArena* arena, const char* s) {
 
     // strlen already found the length and the NUL, so skip new_n's rescan of
     // the same bytes and store straight away with the exact length.
     return new_exact(arena, s, strlen(s));
+}
+
+MyStr* mystr_new(MyArena* arena, const char* s) {
+
+    return or_failed(mystr_new_raw(arena, s));
 }
 
 // The printf conversions mystr formats itself: %d %i %u %x %X %s %c and %%,
@@ -648,14 +681,14 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         va_end(own);
         if (n >= 0) {
             va_end(args);
-            return new_exact(arena, text, (size_t)n);
+            return or_failed(new_exact(arena, text, (size_t)n));
         }
     }
     const uint32_t mark = mymem_arena_get_used(arena);
     MyStr* quick = alloc(arena, MYSTR_FMT_STACK);
     if (quick == NULL) {
         va_end(args);
-        return NULL; // the slow path set the message
+        return or_failed(NULL); // the slow path set the message
     }
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list once;
@@ -689,7 +722,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         va_end(args);
         (void)mymem_fail("cannot format a string: '%s' is not a valid format",
                          fmt);
-        return NULL;
+        return or_failed(NULL);
     }
 
     // Long path: it did not fit, so measure with the original args and format
@@ -703,7 +736,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         va_end(args);
         (void)mymem_fail("cannot format a string: '%s' is not a valid format",
                          fmt);
-        return NULL;
+        return or_failed(NULL);
     }
     MyStr* out = alloc(arena, (size_t)len);
     if (out != NULL) {
@@ -711,7 +744,7 @@ MyStr* mystr_fmt(MyArena* arena, const char* fmt, ...) {
         finish(arena, out, (uint32_t)len);
     }
     va_end(args);
-    return out;
+    return or_failed(out);
 }
 
 // Numbers to strings, as std::to_string does. The integers are written
@@ -788,33 +821,58 @@ static MyStr* from_magnitude32(MyArena* arena, uint32_t mag, int neg) {
     return new_exact(arena, d, (size_t)(end - d));
 }
 
-MyStr* mystr_from_i32(MyArena* arena, int32_t v) {
+MYSTR_HOT_HELPER MyStr* mystr_from_i32_raw(MyArena* arena, int32_t v) {
 
     const uint32_t mag = (uint32_t)v;
     return v < 0 ? from_magnitude32(arena, 0u - mag, 1)
                  : from_magnitude32(arena, mag, 0);
 }
 
-MyStr* mystr_from_u32(MyArena* arena, uint32_t v) {
+MyStr* mystr_from_i32(MyArena* arena, int32_t v) {
+
+    return or_failed(mystr_from_i32_raw(arena, v));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_from_u32_raw(MyArena* arena, uint32_t v) {
 
     return from_magnitude32(arena, (uint32_t)v, 0);
 }
 
-MyStr* mystr_from_i64(MyArena* arena, int64_t v) {
+MyStr* mystr_from_u32(MyArena* arena, uint32_t v) {
+
+    return or_failed(mystr_from_u32_raw(arena, v));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_from_i64_raw(MyArena* arena, int64_t v) {
 
     const uint64_t mag = (unsigned long long)v;
     return v < 0 ? from_magnitude(arena, 0ull - mag, 1)
                  : from_magnitude(arena, mag, 0);
 }
 
-MyStr* mystr_from_u64(MyArena* arena, uint64_t v) {
+MyStr* mystr_from_i64(MyArena* arena, int64_t v) {
+
+    return or_failed(mystr_from_i64_raw(arena, v));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_from_u64_raw(MyArena* arena, uint64_t v) {
 
     return from_magnitude(arena, v, 0);
 }
 
-MyStr* mystr_from_float(MyArena* arena, double v) {
+MyStr* mystr_from_u64(MyArena* arena, uint64_t v) {
+
+    return or_failed(mystr_from_u64_raw(arena, v));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_from_float_raw(MyArena* arena, double v) {
 
     return mystr_fmt(arena, "%f", v);
+}
+
+MyStr* mystr_from_float(MyArena* arena, double v) {
+
+    return or_failed(mystr_from_float_raw(arena, v));
 }
 
 int mystr_cmp_qsort(const void* a, const void* b) {
@@ -1349,19 +1407,19 @@ static MyStr* intern_in(MyArena* arena, const char* s, size_t len) {
 
 MyInterned mystr_intern_n(MyArena* arena, const char* s, size_t n) {
 
-    MyInterned in = {intern_in(arena, s, bounded_len(s, n))};
+    MyInterned in = {or_failed_const(intern_in(arena, s, bounded_len(s, n)))};
     return in;
 }
 
 MyInterned mystr_intern(MyArena* arena, const char* s) {
 
-    MyInterned in = {intern_in(arena, s, strlen(s))};
+    MyInterned in = {or_failed_const(intern_in(arena, s, strlen(s)))};
     return in;
 }
 
 MyInterned mystr_intern_exact(MyArena* arena, const char* s, size_t n) {
 
-    MyInterned in = {intern_in(arena, s, n)};
+    MyInterned in = {or_failed_const(intern_in(arena, s, n))};
     return in;
 }
 
@@ -1826,7 +1884,7 @@ static MYSTR_NOINLINE MyStr* builder_end_other(MyStrBuilder* b) {
 // A short string still in place is the common end: made here, inline in the
 // caller's loop, with new_exact's fast path. Everything else (a failed or
 // spilled builder, a longer string) is builder_end_other.
-MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
+MYSTR_HOT_HELPER MyStr* mystr_builder_end_raw(MyStrBuilder* b) {
 
     if (b != NULL && b->str == NULL && b->arena != NULL && !b->failed) {
         MyArena* const arena = b->arena;
@@ -1836,6 +1894,11 @@ MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
         return new_exact(arena, from, len);
     }
     return builder_end_other(b);
+}
+
+MYSTR_HOT MyStr* mystr_builder_end(MyStrBuilder* b) {
+
+    return or_failed(mystr_builder_end_raw(b));
 }
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -2516,12 +2579,10 @@ MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
 // passed to mystr_ends_with has its strlen measured inside the library,
 // where the compiler cannot fold it: that call, not the compare, is most of
 // the 8-byte row's cost.
-MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
-                                       size_t n) {
+// The compare for a string known not to be NULL.
+MYSTR_HOT_HELPER uint32_t ends_with_body(const MyStr* s, const char* suffix,
+                                         size_t n) {
 
-    if (s == NULL) {
-        return n == 0; // a failed allocation is the empty string
-    }
     if (n > s->head.len) {
         return 0;
     }
@@ -2560,6 +2621,13 @@ MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
         return *tail == *suffix;
     }
     return memcmp(tail, suffix, n) == 0;
+}
+
+MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
+                                       size_t n) {
+
+    assert(s != NULL && "mystr_ends_with_len: NULL MyStr");
+    return ends_with_body(s, suffix, n);
 }
 
 // How many times `c` occurs in the `len` bytes at `p`.
@@ -2632,7 +2700,8 @@ MyStrView mystr_sub(const MyStr* s, MyPos at, uint32_t len) {
     return view(s->bytes + start, len < room ? len : room);
 }
 
-MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos at, uint32_t len) {
+MYSTR_HOT_HELPER MyStr* mystr_substr_raw(MyArena* arena, const MyStr* s,
+                                         MyPos at, uint32_t len) {
 
     const uint32_t start = at.v;
     if (start > s->head.len) {
@@ -2643,9 +2712,20 @@ MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos at, uint32_t len) {
     return mystr_new_exact(arena, s->bytes + start, len < room ? len : room);
 }
 
-MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice) {
+MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos at, uint32_t len) {
+
+    return or_failed(mystr_substr_raw(arena, s, at, len));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_from_slice_raw(MyArena* arena,
+                                             const MyStrView* slice) {
 
     return mystr_new_exact(arena, (const char*)slice->data, slice->len);
+}
+
+MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice) {
+
+    return or_failed(mystr_from_slice_raw(arena, slice));
 }
 
 MyInterned mystr_intern_slice(MyArena* arena, const MyStrView* slice) {
@@ -2856,8 +2936,8 @@ MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
 
 // --- Making new strings from old ones ----------------------------------------
 
-MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
-                  const char* sep) {
+MYSTR_HOT_HELPER MyStr* mystr_join_raw(MyArena* arena, MyStr* const* parts,
+                                       size_t n, const char* sep) {
 
     const size_t sep_len = sep != NULL ? strlen(sep) : 0;
     uint64_t total = 0;
@@ -2881,6 +2961,12 @@ MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
         d += parts[i]->head.len;
     }
     return finish(arena, out, (uint32_t)total);
+}
+
+MyStr* mystr_join(MyArena* arena, MyStr* const* parts, size_t n,
+                  const char* sep) {
+
+    return or_failed(mystr_join_raw(arena, parts, n, sep));
 }
 
 // Every concat the inline path does not make: over CONCAT_INLINE_MAX bytes,
@@ -2919,8 +3005,8 @@ static MYSTR_NOINLINE MyStr* concat_other(MyArena* arena,
 // the cost, and concat_other's general push is no loss.
 #define CONCAT_INLINE_MAX 65536u
 
-MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
-                              size_t n) {
+MYSTR_HOT_HELPER MyStr* mystr_concat_raw(MyArena* arena,
+                                         const MyStrPiece* parts, size_t n) {
 
     uint64_t total = 0;
     size_t widest = 0;
@@ -2951,6 +3037,12 @@ MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
         }
     }
     return concat_other(arena, parts, n);
+}
+
+MYSTR_HOT MyStr* mystr_concat(MyArena* arena, const MyStrPiece* parts,
+                              size_t n) {
+
+    return or_failed(mystr_concat_raw(arena, parts, n));
 }
 
 // A letter's case is its 0x20 bit. Eight bytes at a time: the high bit of
@@ -3065,14 +3157,24 @@ MYSTR_HOT_HELPER MyStr* map_case_short(MyArena* arena, const MyStr* s,
     return map_case(arena, s, upper);
 }
 
-MYSTR_HOT MyStr* mystr_to_upper(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_to_upper_raw(MyArena* arena, const MyStr* s) {
 
     return map_case_short(arena, s, 1);
 }
 
-MYSTR_HOT MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
+MYSTR_HOT MyStr* mystr_to_upper(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_to_upper_raw(arena, s));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_to_lower_raw(MyArena* arena, const MyStr* s) {
 
     return map_case_short(arena, s, 0);
+}
+
+MYSTR_HOT MyStr* mystr_to_lower(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_to_lower_raw(arena, s));
 }
 
 // --- Reading numbers ---------------------------------------------------------
@@ -3640,20 +3742,35 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     return tn <= fn ? finish_shorter(arena, out, n) : finish(arena, out, n);
 }
 
+MYSTR_HOT_HELPER MyStr* mystr_replace_all_raw(MyArena* arena, const MyStr* s,
+                                              const char* from,
+                                              const char* to) {
+
+    return replace_in(arena, s, from, to, 0xFFFFFFFFu);
+}
+
 MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
                          const char* to) {
 
-    return replace_in(arena, s, from, to, 0xFFFFFFFFu);
+    return or_failed(mystr_replace_all_raw(arena, s, from, to));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_replace_first_raw(MyArena* arena, const MyStr* s,
+                                                const char* from,
+                                                const char* to) {
+
+    return replace_in(arena, s, from, to, 1);
 }
 
 MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
                            const char* to) {
 
-    return replace_in(arena, s, from, to, 1);
+    return or_failed(mystr_replace_first_raw(arena, s, from, to));
 }
 
 // A plain select per byte, which compilers vectorise: 16 or 32 bytes a step.
-MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
+MYSTR_HOT_HELPER MyStr* mystr_replace_char_raw(MyArena* arena, const MyStr* s,
+                                               char from, char to) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     MyStr* out = alloc(arena, len);
@@ -3668,6 +3785,11 @@ MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
         d[i] = p[i] == f ? t : p[i];
     }
     return finish(arena, out, len);
+}
+
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
+
+    return or_failed(mystr_replace_char_raw(arena, s, from, to));
 }
 
 // --- Cutting at one separator ------------------------------------------------
@@ -4654,7 +4776,7 @@ static inline uint64_t hex8(uint32_t x) {
 }
 #endif
 
-MyStr* mystr_to_hex(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_to_hex_raw(MyArena* arena, const MyStr* s) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     MyStr* out = alloc(arena, (size_t)len * 2);
@@ -4678,6 +4800,11 @@ MyStr* mystr_to_hex(MyArena* arena, const MyStr* s) {
     return finish(arena, out, len * 2);
 }
 
+MyStr* mystr_to_hex(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_to_hex_raw(arena, s));
+}
+
 static MYMEM_COLD MyStr* bad_hex(void) {
 
     (void)mymem_fail("cannot read hex: an odd length or a byte that is not "
@@ -4695,7 +4822,7 @@ static inline uint32_t hex_value(uchar c) {
     return l < 6u ? l + 10u : 16u;
 }
 
-MyStr* mystr_from_hex(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_from_hex_raw(MyArena* arena, const MyStr* s) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     if ((len & 1u) != 0) {
@@ -4745,6 +4872,11 @@ MyStr* mystr_from_hex(MyArena* arena, const MyStr* s) {
         d[i / 2] = (uchar)((hi << 4) | lo);
     }
     return finish(arena, out, len / 2);
+}
+
+MyStr* mystr_from_hex(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_from_hex_raw(arena, s));
 }
 
 // --- JSON string escapes -----------------------------------------------------
@@ -4826,7 +4958,7 @@ static inline uint32_t json_escape_byte(char* d, uchar c) {
 // The text between the quotes of a JSON string: a copy when nothing needs
 // escaping (found eight bytes a step); else the exact length counted from
 // the first special byte on, then one pass that copies the runs between.
-MyStr* mystr_escape_json(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_escape_json_raw(MyArena* arena, const MyStr* s) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -4859,6 +4991,11 @@ MyStr* mystr_escape_json(MyArena* arena, const MyStr* s) {
     }
     copy_run(d, p + pos, len - pos);
     return finish(arena, out, (uint32_t)out_len);
+}
+
+MyStr* mystr_escape_json(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_escape_json_raw(arena, s));
 }
 
 static MYMEM_COLD MyStr* bad_json(MyArena* arena, MyStr* out) {
@@ -4907,7 +5044,8 @@ static inline uint32_t utf8_encode(char* d, uint32_t cp) {
 // The result is never longer than `s` (every escape is at least as long as
 // what it stands for), so it is made at that length and the room not used
 // given back. The runs between backslashes are found and copied whole.
-MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_unescape_json_raw(MyArena* arena,
+                                                const MyStr* s) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -4988,6 +5126,11 @@ MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s) {
     return finish_shorter(arena, out, (uint32_t)(d - out->bytes));
 }
 
+MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_unescape_json_raw(arena, s));
+}
+
 // --- Padding and repeating ---------------------------------------------------
 
 static MyStr* pad(MyArena* arena, const MyStr* s, uint32_t width, char fill,
@@ -5009,21 +5152,34 @@ static MyStr* pad(MyArena* arena, const MyStr* s, uint32_t width, char fill,
     return finish(arena, out, width);
 }
 
+MYSTR_HOT_HELPER MyStr* mystr_pad_left_raw(MyArena* arena, const MyStr* s,
+                                           uint32_t width, char fill) {
+
+    return pad(arena, s, width, fill, 1);
+}
+
 MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, uint32_t width,
                       char fill) {
 
-    return pad(arena, s, width, fill, 1);
+    return or_failed(mystr_pad_left_raw(arena, s, width, fill));
+}
+
+MYSTR_HOT_HELPER MyStr* mystr_pad_right_raw(MyArena* arena, const MyStr* s,
+                                            uint32_t width, char fill) {
+
+    return pad(arena, s, width, fill, 0);
 }
 
 MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
                        char fill) {
 
-    return pad(arena, s, width, fill, 0);
+    return or_failed(mystr_pad_right_raw(arena, s, width, fill));
 }
 
 // One copy of `s`, then the bytes made so far copied after themselves, so
 // the copies double: log2(times) memcpy calls, not `times`.
-MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times) {
+MYSTR_HOT_HELPER MyStr* mystr_repeat_raw(MyArena* arena, const MyStr* s,
+                                         uint32_t times) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -5050,6 +5206,11 @@ MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times) {
         }
     }
     return finish(arena, out, (uint32_t)total);
+}
+
+MyStr* mystr_repeat(MyArena* arena, const MyStr* s, uint32_t times) {
+
+    return or_failed(mystr_repeat_raw(arena, s, times));
 }
 
 // --- Natural order -----------------------------------------------------------
@@ -5266,7 +5427,7 @@ static inline uint64_t base64_split(const uchar* p) {
 }
 #endif
 
-MyStr* mystr_to_base64(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_to_base64_raw(MyArena* arena, const MyStr* s) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     const uint64_t out_len = ((uint64_t)len + 2) / 3 * 4;
@@ -5316,6 +5477,11 @@ MyStr* mystr_to_base64(MyArena* arena, const MyStr* s) {
     return finish(arena, out, (uint32_t)out_len);
 }
 
+MyStr* mystr_to_base64(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_to_base64_raw(arena, s));
+}
+
 // One base64 character's value, or 64 if it is not one.
 static inline uint32_t base64_value(uchar c) {
 
@@ -5344,7 +5510,7 @@ static MYMEM_COLD MyStr* bad_base64(MyArena* arena, MyStr* out) {
 
 // Padded base64 only (the length a multiple of 4, '=' only at the end, and
 // the bits past the data zero), so each text has one reading.
-MyStr* mystr_from_base64(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_from_base64_raw(MyArena* arena, const MyStr* s) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     if (len % 4 != 0) {
@@ -5393,6 +5559,11 @@ MyStr* mystr_from_base64(MyArena* arena, const MyStr* s) {
         }
     }
     return finish(arena, out, out_len);
+}
+
+MyStr* mystr_from_base64(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_from_base64_raw(arena, s));
 }
 
 // --- URL (percent) encoding --------------------------------------------------
@@ -5444,7 +5615,7 @@ static inline uint32_t next_url_special(const char* p, uint32_t len,
 // Every byte but the unreserved ones as %XX (upper case hex): a copy when
 // there are none (found eight bytes a step), else counted, then the runs
 // between copied whole.
-MyStr* mystr_url_encode(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_url_encode_raw(MyArena* arena, const MyStr* s) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -5479,10 +5650,15 @@ MyStr* mystr_url_encode(MyArena* arena, const MyStr* s) {
     return finish(arena, out, (uint32_t)out_len);
 }
 
+MyStr* mystr_url_encode(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_url_encode_raw(arena, s));
+}
+
 // %XX to its byte; every other byte as it is ('+' too: form decoding's
 // '+' for space is the caller's choice). NULL for a '%' without two hex
 // digits after it.
-MyStr* mystr_url_decode(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_url_decode_raw(MyArena* arena, const MyStr* s) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -5515,6 +5691,11 @@ MyStr* mystr_url_decode(MyArena* arena, const MyStr* s) {
     copy_run(d, p + pos, len - pos);
     d += len - pos;
     return finish_shorter(arena, out, (uint32_t)(d - out->bytes));
+}
+
+MyStr* mystr_url_decode(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_url_decode_raw(arena, s));
 }
 
 // --- Edit distance -----------------------------------------------------------
@@ -5641,7 +5822,8 @@ prefix_done:
 // take a line past `width` bytes made a '\n'. A word longer than `width`
 // keeps a line of its own; lines already ended by '\n' start again there.
 // The spaces and newlines are found eight bytes a step.
-MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width) {
+MYSTR_HOT_HELPER MyStr* mystr_wrap_raw(MyArena* arena, const MyStr* s,
+                                       uint32_t width) {
 
     const char* p = s != NULL ? s->bytes : "";
     const uint32_t len = s != NULL ? s->head.len : 0;
@@ -5699,6 +5881,11 @@ MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width) {
     return out;
 }
 
+MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width) {
+
+    return or_failed(mystr_wrap_raw(arena, s, width));
+}
+
 #ifdef MYSTR_SWAR
 static inline uint64_t reverse_word(uint64_t x) {
 
@@ -5712,7 +5899,7 @@ static inline uint64_t reverse_word(uint64_t x) {
 
 // The bytes of `s` in reverse order (bytes, not UTF-8 characters): eight
 // at a time from the end, each word byte-swapped.
-MyStr* mystr_reverse(MyArena* arena, const MyStr* s) {
+MYSTR_HOT_HELPER MyStr* mystr_reverse_raw(MyArena* arena, const MyStr* s) {
 
     const uint32_t len = s != NULL ? s->head.len : 0;
     MyStr* out = alloc(arena, len);
@@ -5732,4 +5919,9 @@ MyStr* mystr_reverse(MyArena* arena, const MyStr* s) {
         d[i] = p[len - 1 - i];
     }
     return finish(arena, out, len);
+}
+
+MyStr* mystr_reverse(MyArena* arena, const MyStr* s) {
+
+    return or_failed(mystr_reverse_raw(arena, s));
 }

@@ -1257,7 +1257,7 @@ MyArena* strings_arena(const std::vector<std::string>& texts) {
     }
     MyArena* a = start_arena(bytes);
     for (const std::string& s : texts) {
-        if (mystr_new_n(a, s.data(), s.size()) == NULL) {
+        if (!mystr_ok(mystr_new_n(a, s.data(), s.size()))) {
             std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
             std::exit(2);
         }
@@ -2948,6 +2948,8 @@ inline uint64_t pos_sum(mystr::Pos at) { return pos_sum(at.offset()); }
 
 // Only the calls the table has a [Str] row for: an unused row function is a
 // warning, and a warning is a failed build.
+STR_SEARCH_ROW(ends_with_hit, 1 + (uint64_t)s.ends_with("xx"))
+STR_SEARCH_ROW(ends_with_miss, 1 + (uint64_t)s.ends_with("xy"))
 STR_SEARCH_ROW(find_hit, pos_sum(s.find(":x")))
 STR_SEARCH_ROW(find_miss, pos_sum(s.find("xxy")))
 STR_SEARCH_ROW(rfind_any_hit, pos_sum(s.rfind_any(":;")))
@@ -3176,7 +3178,7 @@ int run_checks() {
         ref += text;
     }
     const MyStr* built = mystr_builder_end(b);
-    if (built == NULL || std::strcmp(mystr_cstr(built), ref.c_str()) != 0) {
+    if (!mystr_ok(built) || std::strcmp(mystr_cstr(built), ref.c_str()) != 0) {
         std::fprintf(stderr, "  builders disagree\n");
         ++fails;
     }
@@ -3186,7 +3188,8 @@ int run_checks() {
     const long v = 42;
     const MyStr* made = mystr_fmt(a, "item %ld;", v % kPieceMax);
     const std::string fmt_ref = "item " + std::to_string(v % kPieceMax) + ";";
-    if (made == NULL || std::strcmp(mystr_cstr(made), fmt_ref.c_str()) != 0) {
+    if (!mystr_ok(made) ||
+        std::strcmp(mystr_cstr(made), fmt_ref.c_str()) != 0) {
         std::fprintf(stderr, "  fmt disagrees with std::to_string\n");
         ++fails;
     }
@@ -3197,7 +3200,7 @@ int run_checks() {
     mystr_builder_add_int(cb, 42);
     mystr_builder_add_char(cb, ';');
     const MyStr* cat = mystr_builder_end(cb);
-    if (cat == NULL || std::strcmp(mystr_cstr(cat), "item 42;") != 0) {
+    if (!mystr_ok(cat) || std::strcmp(mystr_cstr(cat), "item 42;") != 0) {
         std::fprintf(stderr, "  concat disagrees with to_string\n");
         ++fails;
     }
@@ -3205,7 +3208,7 @@ int run_checks() {
         mymem_arena_clear(a);
         const MyStr* n32 = mystr_from_i32(a, number32_for(i));
         const MyStr* u32s = mystr_from_u32(a, unumber32_for(i));
-        if (n32 == NULL || u32s == NULL ||
+        if (!mystr_ok(n32) || !mystr_ok(u32s) ||
             std::to_string((int)number32_for(i)) != mystr_cstr(n32) ||
             std::to_string((unsigned)unumber32_for(i)) != mystr_cstr(u32s)) {
             std::fprintf(stderr,
@@ -3214,7 +3217,8 @@ int run_checks() {
             break;
         }
         const MyStr* num = mystr_from_i64(a, number_for(i));
-        if (num == NULL || std::to_string(number_for(i)) != mystr_cstr(num)) {
+        if (!mystr_ok(num) ||
+            std::to_string(number_for(i)) != mystr_cstr(num)) {
             std::fprintf(stderr, "  from_i64 disagrees with to_string\n");
             ++fails;
             break;
@@ -3236,7 +3240,7 @@ int run_checks() {
             const MyStr* csv_s = mystr_first(bench.csv_strs);
             for (std::size_t i = 0; i < 300; ++i) {
                 const std::string& t = bench.pieces[i];
-                bad += s == NULL || mystr_sv(s) != t;
+                bad += !mystr_ok(s) || mystr_sv(s) != t;
                 const char* needles[] = {"xxy", "k", ":", "x", "xx", ""};
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
@@ -3647,6 +3651,14 @@ int main(int argc, char** argv) {
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
         {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
+        {"ends_with (hit) vs ends_with [Str]",
+         ends_with_hit_cpp,
+         ends_with_hit_std,
+         0},
+        {"ends_with (miss) vs ends_with [Str]",
+         ends_with_miss_cpp,
+         ends_with_miss_std,
+         0},
         {"find (hit) vs find [Str]", find_hit_cpp, find_hit_std, 0},
         {"find (miss) vs find", find_miss_mystr, find_miss_std, 0},
         {"find (miss) vs find [Str]", find_miss_cpp, find_miss_std, 0},

@@ -65,7 +65,7 @@ int main(void) {
     const MyStr* strs[N];
     for (size_t i = 0; i < N; ++i) {
         strs[i] = mystr_new(arena, words[i]);
-        if (strs[i] == NULL) {
+        if (!mystr_ok(strs[i])) {
             fprintf(stderr, "%s\n", mymem_last_error());
             return 1;
         }

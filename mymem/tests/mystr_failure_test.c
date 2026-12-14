@@ -34,11 +34,12 @@ static void expect_unchanged(const MyArena* a, const Snapshot* s) {
     assert(memcmp(mymem_arena_get_data(a), s->bytes, s->used) == 0);
 }
 
-/* A call that must return NULL, with a message that names the problem. */
+/* A call that must fail (NULL, or the failed string), with a message that names
+ * the problem. */
 static void expect_null_saying(const char* what, const void* p,
                                const char* part1, const char* part2) {
 
-    assert(p == NULL);
+    assert(p == NULL || !mystr_ok((const MyStr*)p));
     const char* why = mymem_last_error();
     assert(why[0] != '\0');
     assert(part1 == NULL || strstr(why, part1) != NULL);
@@ -170,7 +171,7 @@ int mystr_failure_test_main(void) {
                        mystr_builder_add_fmt(b, "%0400d", 1),
                        "cannot push",
                        "available");
-    assert(mystr_builder_end(b) == NULL);
+    assert(!mystr_ok(mystr_builder_end(b)));
 
     /* A failed builder stays failed: later adds report failure rather than
      * appending. (The message text is a pointer into the thread's shared
@@ -180,7 +181,7 @@ int mystr_failure_test_main(void) {
     assert(b != NULL);
     assert(!mystr_builder_add(b, "x", 4096));
     assert(!mystr_builder_add(b, "y", 4096));
-    assert(mystr_builder_end(b) == NULL);
+    assert(!mystr_ok(mystr_builder_end(b)));
 
     printf("\nmystr: save and load\n");
 
@@ -243,7 +244,7 @@ int mystr_failure_test_main(void) {
                 text, sizeof text, "arena %d item %d ", k, i);
             memset(text + len, 'x', KEY_BYTES);
             text[len + KEY_BYTES] = '\0';
-            assert(mystr_intern(many[k], text).s != NULL);
+            assert(mystr_ok(mystr_intern(many[k], text).s));
         }
     }
     /* Snapshot arena 0's first bytes, then intern again in the last arena:
@@ -257,7 +258,7 @@ int mystr_failure_test_main(void) {
             text, sizeof text, "arena %d item %d ", ARENAS - 1, i);
         memset(text + len, 'x', KEY_BYTES);
         text[len + KEY_BYTES] = '\0';
-        assert(mystr_intern(many[ARENAS - 1], text).s != NULL);
+        assert(mystr_ok(mystr_intern(many[ARENAS - 1], text).s));
     }
     assert(mymem_arena_get_used(many[0]) == head_used);
     assert(memcmp(mymem_arena_get_data(many[0]), head, HEAD) == 0);
@@ -285,7 +286,7 @@ int mystr_failure_test_main(void) {
     for (; interned < 10000; ++interned) {
         snprintf(key, sizeof key, "item%d", interned);
         last = mystr_intern(small, key).s;
-        if (last == NULL) {
+        if (!mystr_ok(last)) {
             break;
         }
     }

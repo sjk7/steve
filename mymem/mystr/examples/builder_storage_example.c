@@ -216,9 +216,9 @@ static void when_it_fails(void) {
     const MyStr* s = mystr_builder_end(b);
     printf("    short: add -> %d, end -> %s\n",
            short_add,
-           s == NULL ? "NULL" : "a string");
+           !mystr_ok(s) ? "failed" : "a string");
     printf("    mymem_last_error(): %s\n", mymem_last_error());
-    check(short_add == 1 && s == NULL, "a short string fails at end");
+    check(short_add == 1 && !mystr_ok(s), "a short string fails at end");
 
     /* Long: the add itself needs the arena, and fails there. */
     char long_text[120];
@@ -231,9 +231,9 @@ static void when_it_fails(void) {
     printf("    long:  add -> %d, a later add -> %d, end -> %s\n",
            first,
            later,
-           s == NULL ? "NULL" : "a string");
+           !mystr_ok(s) ? "failed" : "a string");
     printf("    mymem_last_error(): %s\n", mymem_last_error());
-    check(first == 0 && later == 0 && s == NULL,
+    check(first == 0 && later == 0 && !mystr_ok(s),
           "a failed builder stays failed");
     check(strstr(mymem_last_error(), "available") != NULL,
           "the message says why");
