@@ -236,7 +236,10 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
    out of the CI matrix until it builds clean.
    Still to confirm on the next PVS-Studio run: that `.pvsconfig`'s
    `//V_EXCLUDE_PATH` lines hide the system headers and that the `//-V:MACRO`
-   markers take effect.
+   markers take effect. The global `//-V::550` in `.pvsconfig` did not hide
+   V550 either, so every V550 now has a per-line `//-V550` marker (on the
+   comparison line for plain statements, on the first line for macro calls
+   such as `assert`); suspect PVS is not reading `.pvsconfig` at all.
 0. The timed pages (`perf/c_msvc.md`, `c_clangcli.md`, `str_class.md`) were
    re-run at `795852a`. The Debug pages (`perf/c_msvc_debug.md`,
    `c_clangcli_debug.md`, `str_class_debug.md`) were made at `3c51833`, 5
