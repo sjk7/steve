@@ -13,6 +13,8 @@ Benchmarks against `std::string`, per toolchain:
 - **clang-cl:** [C API](mymem/perf/c_clangcli.md), [mystr::Str](mymem/perf/str_class.md)
 - **clang on macOS:** [C API](mymem/perf/c_mac.md)
 
+Static analysis: see [SAST Tools](#sast-tools).
+
 ## Arena (C)
 
 ```c
