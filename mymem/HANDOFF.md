@@ -1,6 +1,6 @@
 # Handoff
 
-State at `795852a` (2026-12-14), checked against the repo, not remembered.
+State at `826af2d` (2026-12-14), checked against the repo, not remembered.
 Read `AGENTS.md` first (repo rules), then this file.
 
 **The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
@@ -225,7 +225,10 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
 
 ## Open work (next session, in order)
 0. The timed pages (`perf/c_msvc.md`, `c_clangcli.md`, `str_class.md`) were
-   re-run at `795852a`. Re-run only when the user asks or a row changes.
+   re-run at `795852a`. The Debug pages (`perf/c_msvc_debug.md`,
+   `c_clangcli_debug.md`, `str_class_debug.md`) were made at `3c51833`, 5
+   runs each, unoptimised, one core each (MSVC 4, clang-cl 3, Str 2). Re-run
+   only when the user asks or a row changes.
 1. `mymem/bindings/cpp/perf/mystr_bench_test.cpp` (the older duplicate) has
    uncommitted shakespeare edits and none of the later changes; decide
    whether to delete it or sync it.
@@ -274,3 +277,18 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
 - `mystr_pos` is `mystr::Pos` in C++; `pos_sum` has an overload for it.
 - Files are CRLF in git. Editing with PowerShell `Set-Content` rewrites line
   endings and once produced a 144-line bogus diff; use binary mode.
+- **Size constants.** `mymem.h` defines `MYMEM_KIB` (1024u) and `MYMEM_MIB`
+  (1024u * `MYMEM_KIB`). Write arena and buffer sizes with them
+  (`64u * MYMEM_KIB`, `4u * MYMEM_MIB`), never `1u << 20`. Bit positions
+  (`1 << 63`) and scale factors (`mystr_test.c`'s `(double)(1u << 12)`) stay.
+- **Debug pages.** `perf/*_debug.md` hold the unoptimised numbers: the losses
+  there (MSVC `read file`, `find_any` miss, `ends_with` on `[Str]`) are
+  Debug-only; Release has none at 64 or 8 bytes. `MYMEM_BENCH_RUNS` set in
+  a backgrounded shell was not picked up once (5 runs instead of 2): set it
+  on the same command line as `run5.py`, and pass the same value to
+  `--page-only`. `two_toolchain_page.py` lives only in the source repo, not
+  in the `C:` clone's copy of the scripts: run it from `E:`.
+- **`mymem.hpp`.** `noexcept` and `[[nodiscard]]` (`MYMEM_NODISCARD`) on the
+  arena API; free functions `push_str` and `push_strn`. All four trees
+  (MSVC and clang-cl, Release and Debug) build with 0 warnings, and 22
+  executables per tree pass.
