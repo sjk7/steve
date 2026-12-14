@@ -4244,7 +4244,7 @@ MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
     return 1;
 }
 
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER)
 // The `n` bytes at `a` against the `n` at `q` with ASCII case folded, in
 // the shape of std::equal (a forward pointer loop), which MSVC unrolls for
 // a constant n. Each byte of `q` is folded once: a letter matches exactly
@@ -4271,7 +4271,7 @@ MYSTR_HOT_HELPER uint32_t starts_with_nocase_body(const MyStr* s,
 
     const size_t n = strlen(prefix);
     const uint32_t len = s != NULL ? s->head.len : 0;
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER)
     if (n <= 8) { // a short prefix, as most are: see equal_nocase_msvc
         return n == 0 || (n <= len && equal_nocase_msvc((const uchar*)s->bytes,
                                                         (const uchar*)prefix,
@@ -4286,7 +4286,7 @@ MYSTR_HOT_HELPER uint32_t ends_with_nocase_body(const MyStr* s,
 
     const size_t n = strlen(suffix);
     const uint32_t len = s != NULL ? s->head.len : 0;
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER)
     // equal_nocase_msvc: unrolled for a constant n, the suffix folded at
     // compile time. A word from each side measured 0.46x against
     // std::equal here, and a backward index loop 0.60x (not unrolled: the
