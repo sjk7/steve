@@ -69,7 +69,7 @@ void check_bad_pointers(MyArena* a) {
         EXPECT(s.get() == mystr::Str::empty_string() && s.get() != NULL);
         EXPECT(std::strcmp(s.c_str(), "") == 0);
         EXPECT(s.find("x").none() && !s.contains("x"));
-        EXPECT(s == mystr::Str() && s.compare(s) == 0);
+        EXPECT(s == mystr::Str() && s.compare(mystr::Str()) == 0);
     }
     // Zero bytes needs no text, so this one really does succeed.
     const mystr::Str empty = mystr::Str::make_exact(a, NULL, 0);
