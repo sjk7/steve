@@ -10,5 +10,9 @@
 //V_EXCLUDE_PATH *\Microsoft Visual Studio\*
 //V_EXCLUDE_PATH *\VS2026\*
 //V_EXCLUDE_PATH *\Windows Kits\*
+//V_EXCLUDE_PATH *\VC\Tools\MSVC\*
+//V_EXCLUDE_PATH *\MSVC\*\include\*
+//V_EXCLUDE_PATH *\__msvc_*
+//V_EXCLUDE_PATH *\vcruntime*.h
 //V_EXCLUDE_PATH /usr/include/*
 //V_EXCLUDE_PATH *\mingw*\include\*
