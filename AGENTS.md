@@ -5,9 +5,10 @@ Cursor, Gemini, DeepSeek, and others). Follow them without being asked.
 
 ## Read these first (before any edit, build or benchmark)
 
-- `mymem/HANDOFF.md`: current state, standing instructions, how to build on
-  this machine, and the **Gotchas** section (the traps below are only the
-  short list). Read "Timing methodology" before believing any number.
+- `mymem/HANDOFF.md`: current state, standing instructions and how to build
+  on this machine. Read "Timing methodology" before believing any number.
+- `mymem/GOTCHAS.md`: every trap that has already cost time (the traps below
+  are only the short list). Add new ones there.
 - `mymem/.claude/skills/benchmark-toolchains/SKILL.md`: any benchmark rerun,
   A/B timing or perf page. Its scripts (`bench.py`, `run5.py`, `ab_rows.py`,
   `median_runs.py`, ...) are plain Python and run on Windows and POSIX.

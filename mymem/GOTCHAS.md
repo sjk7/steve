@@ -1,0 +1,79 @@
+# Gotchas
+
+Traps that have already cost time, newest knowledge included. Add a new one
+here (not in `HANDOFF.md`) the moment it bites; fix the cause if you can and
+keep the note short. `AGENTS.md` has the shortest list; this is the full one.
+
+- **CI.** `.github/workflows/tests.yml`: MSVC (Visual Studio 2022 generator)
+  and macOS, Debug and Release, on every push and pull request; `ctest -E
+  "^format"` (36 tests), benches off (`-DMYMEM_BUILD_BENCHMARKS=OFF`, also
+  `MYMEM_BENCH_RAPIDSTRING=OFF`, `MYMEM_FORMAT_ON_BUILD=OFF`). Green at
+  `785ed7e`. **Linux is not in the matrix**: gcc 15 plus clang-tidy failed on
+  `-Wshadow` (ctor params, fixed), `-Wpedantic`, `-Wsign-conversion`, and more
+  may follow. Re-add `ubuntu-latest` (name `Linux`) when ready, and expect a
+  few rounds; there is no gcc here, so CI is the only check. Check a run
+  with `gh run list --limit 1`, `gh run view <id> --json jobs`, and
+  `gh run view --job <id> --log-failed`.
+- **What CI found that the Ninja trees here did not** (all fixed): the VS
+  generator has no `CMAKE_BUILD_TYPE`, so LTO is now tied to the configuration
+  (`$<NOT:$<CONFIG:Debug>>`); VS 2022 cl reports C4200 (flexible array, now
+  pragma'd in `mystr_private.h` and `mystr.c`) and C4127 (constant `if`; `PUN`
+  no longer has one); `_Static_assert` is a typedef below C11 (`-pedantic-errors`);
+  `-Wstatic-in-inline` is off in `mystr.c` for clang (the `MYSTR_HOT`
+  definitions are the external ones); `__int128` is behind `__extension__`
+  (typedef `MyU128`); clang-tidy rejects trailing underscores, so
+  `mystr_failed_storage` and `mystr_checked` lost theirs.
+- **Benches are optional in CMake**: `MYMEM_BUILD_BENCHMARKS` (default ON).
+- **Do not `robocopy` from Git Bash**: `/MIR` is read as a path and nothing is
+  copied. `cp` the changed files to `C:\code\steve\...` one by one.
+- `git add -A mymem` once swept in an untracked `mystr/testdata/shakespeare.txt`
+  (the user's test data, now tracked on purpose). Add files by name.
+- `.vscode/c_cpp_properties.json` names the MSVC and UCRT include folders
+  because the INCLUDE variable here points at a Visual Studio 6 tree.
+- **Two trees.** Source of truth is `E:\code\steve` (this session's working
+  copy); `C:\code\steve` is the build clone. Edit in `E:`, **byte-copy to
+  `C:`**, then build. I edited `E:` and built `C:` for several steps and
+  reported numbers for code I had not changed; the clone also goes stale and
+  ninja will then say "no work to do" for an unchanged file.
+- There are **two copies of `mystr_bench_test.cpp`**
+  (`bindings/cpp/perf/` and `mystr/bindings/cpp/perf/`); some trees build one
+  and some the other. Always sync both.
+- **Debug trees work now.** Library names: `mymem.lib`/`mystr.lib` (Release),
+  `mymemd.lib`/`mystrd.lib` (MSVC Debug, `DEBUG_POSTFIX d`), `libmymem.a`/
+  `libmystr.a` on POSIX (not built here: no gcc/clang on this machine's PATH).
+  A Debug tree builds the benches unoptimised with symbols
+  (`MYMEM_BENCH_UNOPTIMISED` defaults ON for Debug). Debug asserts on a NULL
+  arena or text in `mystr.hpp`, so every NULL case lives in
+  `mystr_null_test.cpp` (target `mystr_cpp_null_test`, built with `NDEBUG`);
+  `mystr_test.cpp`, the examples and the benches never pass a NULL. Verified:
+  `build\win-debug` (MSVC) builds with 0 warnings and every test, example and
+  bench `--checks` passes.
+- Do not start a build while a timed run holds the exe: `LNK1104` or
+  "permission denied" on link is the symptom (a stale Str run did this).
+- `run5.py` once hard-coded `run5.txt`; it now uses the last run file, so any
+  run count works.
+- The perf page names: `c_` is the C API full bench, `str_` the class page.
+  Do not write full-bench output to a `str_` name.
+- `mymem_arena_push_fmt` takes the format as arg 2, declared
+  `MYMEM_PRINTF_LIKE(2, 3)`; wrapping it in a variadic template with a
+  non-literal format trips `/WX`.
+- `mystr.hpp`/`mymem.hpp` converter `NOLINT`s name their check
+  (`NOLINTNEXTLINE(google-explicit-constructor)`).
+- `mystr_pos` is `mystr::Pos` in C++; `pos_sum` has an overload for it.
+- Files are CRLF in git. Editing with PowerShell `Set-Content` rewrites line
+  endings and once produced a 144-line bogus diff; use binary mode.
+- **Size constants.** `mymem.h` defines `MYMEM_KIB` (1024u) and `MYMEM_MIB`
+  (1024u * `MYMEM_KIB`). Write arena and buffer sizes with them
+  (`64u * MYMEM_KIB`, `4u * MYMEM_MIB`), never `1u << 20`. Bit positions
+  (`1 << 63`) and scale factors (`mystr_test.c`'s `(double)(1u << 12)`) stay.
+- **Debug pages.** `perf/*_debug.md` hold the unoptimised numbers: the losses
+  there (MSVC `read file`, `find_any` miss, `ends_with` on `[Str]`) are
+  Debug-only; Release has none at 64 or 8 bytes. `MYMEM_BENCH_RUNS` set in
+  a backgrounded shell was not picked up once (5 runs instead of 2): set it
+  on the same command line as `run5.py`, and pass the same value to
+  `--page-only`. `two_toolchain_page.py` lives only in the source repo, not
+  in the `C:` clone's copy of the scripts: run it from `E:`.
+- **`mymem.hpp`.** `noexcept` and `[[nodiscard]]` (`MYMEM_NODISCARD`) on the
+  arena API; free functions `push_str` and `push_strn`. All four trees
+  (MSVC and clang-cl, Release and Debug) build with 0 warnings, and 22
+  executables per tree pass.
