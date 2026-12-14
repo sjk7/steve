@@ -387,8 +387,8 @@ static inline uint64_t mystr_mum(uint64_t a, uint64_t b) {
 
 #if defined(__SIZEOF_INT128__)
     // __extension__: ISO C has no __int128, and -pedantic-errors says so.
-    __extension__ typedef unsigned __int128 mystr_u128;
-    const mystr_u128 r = (mystr_u128)a * b;
+    __extension__ typedef unsigned __int128 MyU128;
+    const MyU128 r = (MyU128)a * b;
     return (uint64_t)r ^ (uint64_t)(r >> 64);
 #elif defined(_MSC_VER) && defined(_M_X64)
     uint64_t hi = 0;
