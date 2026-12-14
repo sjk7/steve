@@ -205,7 +205,8 @@ void check_string(const mystr::Str s, const std::string& t) {
         EXPECT(f.found() == (sf != std::string::npos));
         EXPECT(f.none() == (sf == std::string::npos));
         EXPECT(r.found() == (sr != std::string::npos));
-        EXPECT((f == f) && !(f != f));
+        const mystr::Pos f_copy = f;
+        EXPECT((f == f_copy) && !(f != f_copy));
         EXPECT(s.contains(nd) == (sf != std::string::npos));
         if (*nd != '\0') {
             EXPECT(s.find_from(mystr::Pos(mystr_pos(1)), nd).found() ==
@@ -357,7 +358,9 @@ void check_null(MyArena* a) {
     EXPECT(z.find("x").none() && z.rfind("x").none());
     EXPECT(z.contains("") && z.starts_with("") && z.ends_with(""));
     const mystr::Str one = mystr::Str::make(a, "one");
-    EXPECT(one != z && z != one && !(one == z));
+    const bool differ_fwd = one != z;
+    const bool differ_rev = z != one;
+    EXPECT(differ_fwd && differ_rev && !(one == z));
     EXPECT(z.compare(one) < 0);
     EXPECT(z.view().empty());
     EXPECT(mystr::concat(a, z, one) == "one");
