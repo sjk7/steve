@@ -128,7 +128,7 @@ static void sweep(MyArena* arena) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1u << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         return 1;
     }

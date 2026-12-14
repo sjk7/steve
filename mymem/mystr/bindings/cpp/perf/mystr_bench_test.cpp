@@ -1143,7 +1143,7 @@ const char* out_file() {
     return bench_file_name("bench_big_out", name, sizeof name);
 }
 
-const long kBigFileBytes = 1 << 20; // 1 MiB: past any SSO, a real file
+const long kBigFileBytes = MYMEM_MIB; // 1 MiB: past any SSO, a real file
 
 void make_big_file() {
 
@@ -2658,7 +2658,7 @@ bool shakespeare_ok() { return !shakespeare_text().empty(); }
 // and 8 for its pointer; a word is at least one byte and one space.
 std::size_t shakespeare_arena_bytes() {
 
-    return shakespeare_text().size() * 14 + (1u << 20);
+    return shakespeare_text().size() * 14 + MYMEM_MIB;
 }
 
 // The text as a MyStr in `a`, read the way a caller loads a file: one read of
@@ -3540,7 +3540,7 @@ struct Row {
 
 int run_checks() {
 
-    MyArena* a = mymem_arena_create(1 << 22);
+    MyArena* a = mymem_arena_create(4u * MYMEM_MIB);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
         return 2;
@@ -3702,7 +3702,7 @@ int run_checks() {
                 // The C++ wrapper, on each set, against the same std code.
                 {
                     // MyArena is opaque here: the wrapper makes one.
-                    mymem::Arena sub_arena(1u << 12);
+                    mymem::Arena sub_arena(4u * MYMEM_KIB);
                     MyArena* sa = sub_arena.get();
                     const mystr::Str cs = bench.strs_at[i];
                     const mystr::Str cis = bench.int_strs_at[i];

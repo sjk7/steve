@@ -100,8 +100,8 @@ static int add_interned(MyArena* arena, const char* text) {
 
 static void stored_once(void) {
 
-    MyArena* copies = mymem_arena_create(1u << 20);
-    MyArena* interned = mymem_arena_create(1u << 20);
+    MyArena* copies = mymem_arena_create(MYMEM_MIB);
+    MyArena* interned = mymem_arena_create(MYMEM_MIB);
     int words = 0;
     for (int i = 0; i < 200; ++i) {
         words += add_words(copies, sentence, mystr_new_exact);
@@ -188,8 +188,8 @@ static void two_arenas(MyArena* arena) {
  * as mystr_new does, and adds the table on top. */
 static void all_unique(void) {
 
-    MyArena* copies = mymem_arena_create(1u << 20);
-    MyArena* interned = mymem_arena_create(1u << 20);
+    MyArena* copies = mymem_arena_create(MYMEM_MIB);
+    MyArena* interned = mymem_arena_create(MYMEM_MIB);
     for (int i = 0; i < 1000; ++i) {
         char id[16];
         const int n = snprintf(id, sizeof id, "id-%d", i);
@@ -215,12 +215,12 @@ static void all_unique(void) {
 static void save_and_load(void) {
 
     const char* file = "intern_example.bin";
-    MyArena* saved = mymem_arena_create(1u << 16);
+    MyArena* saved = mymem_arena_create(64u * MYMEM_KIB);
     const MyStr* before = mystr_intern(saved, "content-type").s;
     const MyOffset offset = mystr_offset_of(saved, before);
     check(mymem_arena_save(saved, file) != 0, "save");
 
-    MyArena* loaded = mymem_arena_create(1u << 16);
+    MyArena* loaded = mymem_arena_create(64u * MYMEM_KIB);
     check(mymem_arena_load(loaded, file) != 0, "load");
     const MyStr* at = mystr_at(loaded, offset);
     const MyInterned again = mystr_intern(loaded, "content-type");
@@ -235,7 +235,7 @@ static void save_and_load(void) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1u << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         return 1;
     }

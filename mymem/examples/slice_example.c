@@ -139,7 +139,7 @@ static void views_cost(MyArena* arena) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1u << 16);
+    MyArena* arena = mymem_arena_create(64u * MYMEM_KIB);
     if (arena == NULL) {
         printf("create failed: %s\n", mymem_last_error());
         return 1;

@@ -24,6 +24,12 @@ typedef struct MySlice MySlice;
 //    mymem_mark, mymem_count and mymem_align; `if (mystr_find(...))` and a
 //    swapped (size, align, count) do not compile.
 
+// Sizes for an arena's capacity, so no call spells one as a bare number:
+// MYMEM_KIB is 1024 bytes and MYMEM_MIB is 1024 KiB, e.g. 64u * MYMEM_KIB or
+// 4u * MYMEM_MIB. (An arena holds at most 4 GiB - 1.)
+#define MYMEM_KIB 1024u
+#define MYMEM_MIB (1024u * MYMEM_KIB)
+
 // Create an empty arena with room for `size` bytes.
 // Returns NULL if the memory could not be obtained, or if `size` is over the
 // limit; mymem_last_error() says which.

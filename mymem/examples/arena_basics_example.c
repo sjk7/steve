@@ -208,9 +208,9 @@ static void reuse(void) {
         return;
     }
     const uint32_t committed_empty = mymem_arena_get_committed(arena);
-    const int reserved = mymem_arena_reserve(arena, 1u << 20);
+    const int reserved = mymem_arena_reserve(arena, MYMEM_MIB);
     const uint32_t committed_after = mymem_arena_get_committed(arena);
-    (void)MYMEM_PUSH_ARRAY(arena, char, 1u << 20);
+    (void)MYMEM_PUSH_ARRAY(arena, char, MYMEM_MIB);
     mymem_arena_clear(arena);
 
     printf("    capacity %u MiB; committed: %u KiB empty, %u KiB after "
@@ -219,7 +219,7 @@ static void reuse(void) {
            committed_empty >> 10,
            committed_after >> 10,
            mymem_arena_get_used(arena));
-    check(reserved == 1 && committed_after >= (1u << 20),
+    check(reserved == 1 && committed_after >= MYMEM_MIB,
           "reserve commits room ahead");
     check(mymem_arena_get_committed(arena) == committed_after,
           "clear keeps the committed memory");
@@ -229,7 +229,7 @@ static void reuse(void) {
 
 int main(void) {
 
-    MyArena* arena = mymem_arena_create(1u << 20);
+    MyArena* arena = mymem_arena_create(MYMEM_MIB);
     if (arena == NULL) {
         printf("create failed: %s\n", mymem_last_error());
         return 1;
