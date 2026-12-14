@@ -355,7 +355,14 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
         }
         return memcmp(a + 8, b + 8, n - 8);
     }
-#endif
+    // Every length of 4 and up was taken above, so n < 4 here.
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i] != b[i]) {
+            return (int)(uchar)a[i] - (int)(uchar)b[i];
+        }
+    }
+    return 0;
+#else
     if (n < 4) {
         for (size_t i = 0; i < n; ++i) {
             if (a[i] != b[i]) {
@@ -365,6 +372,7 @@ static inline int mystr_bytes_order(const char* a, const char* b, size_t n) {
         return 0;
     }
     return memcmp(a, b, n);
+#endif
 #endif
 }
 
