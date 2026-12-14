@@ -6,3 +6,6 @@ compile_commands.json
 # OS / editor junk
 .DS_Store
 *.bin
+# PVS-Studio output
+.PVS-Studio/
+*.plog

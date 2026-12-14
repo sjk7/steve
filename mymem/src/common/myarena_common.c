@@ -123,7 +123,7 @@ static MYMEM_COLD int fail(int err, const char* fmt, ...) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
-    va_start(args, fmt);
+    va_start(args, fmt); //-V614
     const int len = vsnprintf(
         last_error_message, sizeof(last_error_message), fmt, args);
     va_end(args);
@@ -143,7 +143,7 @@ MYMEM_COLD uint32_t mymem_fail(const char* fmt, ...) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
-    va_start(args, fmt);
+    va_start(args, fmt); //-V614
     vsnprintf(last_error_message, sizeof(last_error_message), fmt, args);
     va_end(args);
     return 0;
@@ -202,7 +202,7 @@ static uint32_t next_thread_number;
 static uint32_t claim_thread_number(void) {
 
 #ifdef _MSC_VER
-    const uint32_t mine = (uint32_t)_InterlockedIncrement(
+    const uint32_t mine = (uint32_t)_InterlockedIncrement( //-V1031
                               (volatile long*)&next_thread_number) -
                           1u;
 #else
@@ -708,10 +708,10 @@ char* mymem_arena_push_fmt(MyArena* arena, const char* fmt, ...) {
     // arena with the originals.
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start sets it
     va_list args;
-    va_start(args, fmt);
+    va_start(args, fmt); //-V614
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_copy sets it
     va_list measure;
-    va_copy(measure, args);
+    va_copy(measure, args); //-V614
     const int len = vsnprintf(NULL, 0, fmt, measure);
     va_end(measure);
     if (len < 0) {

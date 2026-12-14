@@ -4,6 +4,12 @@
 
 #include "mypun.h"
 
+// The punning tests do the odd things on purpose (a size mismatch, a pun onto
+// itself, a zero-size tail): PVS-Studio's warnings about them are expected.
+//-V:PUN:575 //-V:PUN:569 //-V:PUN:549 //-V:PUN:501 //-V:PUN:1086
+//-V:PUN_UNCHECKED:575 //-V:PUN_UNCHECKED:549 //-V:PUN_UNCHECKED:501
+//-V:PUN_UNCHECKED:1086
+
 /* Fixture types for the struct/union punning cases below. */
 struct Vec2 {
     float x;
