@@ -1,0 +1,17 @@
+# All text is UTF-8 in git. The perf pages carry an em dash (—) and a dagger
+# (†) on purpose: as UTF-8 they show correctly everywhere, but a file read as
+# Latin-1 and saved back turns each one into 0x97, one broken byte (it once
+# did, in mymem/perf/README.md). Line endings are not converted: the .sh
+# scripts must stay LF, everything else is CRLF in the working tree as it
+# always was.
+*.md     text working-tree-encoding=UTF-8
+*.txt    text
+*.c      text
+*.h      text
+*.cpp    text
+*.hpp    text
+*.py     text
+*.yml    text
+*.sh     text eol=lf
+*.bat    text
+CMakeLists.txt text
