@@ -1,5 +1,7 @@
 # Steve's Libs
 
+[![tests](https://github.com/sjk7/steve/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/sjk7/steve/actions/workflows/tests.yml?query=branch%3Amain)
+
 Two small libraries in C99 with C++ wrappers and no dependencies beyond the C standard library and the OS:
 
 - **mymem**: arena allocators (push, pop, mark, temp, scratch).
