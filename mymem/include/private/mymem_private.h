@@ -45,11 +45,11 @@ struct MySlice {
     uint32_t len; // at sizeof(void*): mystr_slice_len relies on it
 };
 
-// A compile-time check. _Static_assert is C11; gcc and clang take it in
-// C99 mode too, but MSVC's C compiler only with /std:c11, so there a
-// typedef of an array whose size is -1 when the check fails does the same.
-#if defined(_MSC_VER) && !defined(__clang__) &&                                \
-    !(defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)
+// A compile-time check. _Static_assert is C11, and -pedantic-errors rejects it
+// in C99 mode (gcc, clang); MSVC's C compiler takes it only with /std:c11. So
+// below C11 a typedef of an array whose size is -1 when the check fails does
+// the same.
+#if !(defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)
 #define MYMEM_CAT_(a, b) a##b
 #define MYMEM_CAT(a, b) MYMEM_CAT_(a, b)
 #define MYMEM_STATIC_ASSERT(cond, msg)                                         \
