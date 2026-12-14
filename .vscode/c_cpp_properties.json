@@ -1,7 +1,7 @@
 {
     "configurations": [
         {
-            "name": "Win32",
+            "name": "Win32",
             // Without a compiler, IntelliSense cannot find the system headers
             // (stdint.h); the cl.exe first on PATH here is the 1998 one, so name the
             // current one. When Visual Studio moves or updates, take the path
