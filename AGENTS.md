@@ -20,10 +20,12 @@ Traps that have already cost time:
   test with `mystr_ok(s)`, never `!= NULL`.
 - Never build while a timed run is going (`LNK1104`, skewed numbers).
 - Benches may run in parallel, but each on its own core, never two on one:
-  Str-vs-std::string (`str_vs_std_bench`) on core 2, every other test and
-  bench on cores 0 and 1 (MSVC on 0, clang-cl on 1). Pin with
-  `MYMEM_BENCH_CORES=2` (or `bench.py --cores 2`); `bench.py` handles Linux
-  and Windows. macOS has no affinity API, so run benches one at a time there.
+  cores 0 and 1 for the C and C++ tests, core 2 for Str-vs-std::string
+  (`str_vs_std_bench`, one toolchain at a time), core 3 for the full
+  clang-cl bench (`mystr_bench_test`), core 4 for the full MSVC bench. Pin
+  with `MYMEM_BENCH_CORES=3` (or `bench.py --cores 3`); `bench.py` handles
+  Linux and Windows. macOS has no affinity API, so run benches one at a time
+  there.
   `MYMEM_BENCH_RUNS=N` raises the number of whole runs (default 5) for a
   tighter median. Do not build while any of them is timing.
 - No scratch files: use inline heredocs, not helper scripts in the repo or
