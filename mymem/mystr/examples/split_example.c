@@ -123,7 +123,7 @@ static void use_fields(MyArena* arena) {
 
     const MyStrView score_text = mystr_slice_trim(&f[2]);
     double score = 0;
-    CHECK(mystr_slice_to_double(&score_text, &score) && score == 3.5);
+    CHECK(mystr_slice_to_double(&score_text, &score) && score == 3.5); //-V550
 
     /* Keep the name as a string of its own, NUL-terminated. */
     const MyStr* kept = mystr_from_slice(arena, &name);

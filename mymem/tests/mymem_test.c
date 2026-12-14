@@ -517,7 +517,7 @@ int mymem_push_test_main(void) {
     assert(rows[2][3] == 7); //-V547
 
     /* Earlier pointers are still good: the arena never moves. */
-    assert(xs[3] == 4.5);
+    assert(xs[3] == 4.5); //-V550
 
     /* Too big, or size * count overflowing: NULL, nothing changes. */
     uint32_t used = mymem_arena_get_used(a);
@@ -582,10 +582,10 @@ int mymem_get_test_main(void) {
     assert(mymem_arena_write(a, &in, sizeof(in)));
 
     assert(MYMEM_GET(a, mymem_offset(3), d_out));
-    assert(d_out == 1.25);
+    assert(d_out == 1.25); //-V550
     assert(MYMEM_GET(
         a, mymem_offset((uint32_t)(3 + (uint32_t)sizeof(double))), out));
-    assert(out.a == 7 && out.b == 2.5);
+    assert(out.a == 7 && out.b == 2.5);          //-V550
     assert(MYMEM_GET(a, mymem_offset(0), name)); /* an array: all 3 bytes */
     assert(memcmp(name, "abc", 3) == 0);
 
@@ -595,10 +595,10 @@ int mymem_get_test_main(void) {
         a, mymem_offset((uint32_t)(mymem_arena_get_used(a) - 4)), d_out);
     assert(!r);
     assert(strstr(mymem_last_error(), "only") != NULL);
-    assert(d_out == -1.0);
+    assert(d_out == -1.0); //-V550
     assert(
         !MYMEM_GET(a, mymem_offset(0xFFFFFFFFu), d_out)); /* no wrap-around */
-    assert(d_out == -1.0);
+    assert(d_out == -1.0);                                //-V550
 
     mymem_arena_destroy(a);
     return 0;

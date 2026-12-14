@@ -1931,7 +1931,7 @@ PARSE_ROW(to_i64_stoll, int64_t, int_strs, mystr_to_i64(s, &v),
           (v = std::stoll(bench.ints[(std::size_t)i]), 1))
 PARSE_ROW(to_u64_stoull, uint64_t, uint_strs, mystr_to_u64(s, &v),
           (v = std::stoull(bench.uints[(std::size_t)i]), 1))
-PARSE_ROW(to_double_stod, double, double_strs, mystr_to_double(s, &v),
+PARSE_ROW(to_double_stod, double, double_strs, mystr_to_double(s, &v), //-V550
           (v = std::stod(bench.doubles[(std::size_t)i]), 1))
 
 #ifdef HAVE_STRING_VIEW
@@ -1958,9 +1958,10 @@ PARSE_VIEW_ROW(slice_to_u64, uint64_t,
                                   &v),
                std_parse(bench.uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
-PARSE_ROW(to_double_from_chars, double, double_strs, mystr_to_double(s, &v),
+PARSE_ROW(to_double_from_chars, double, double_strs, //-V550
+          mystr_to_double(s, &v),                    //-V550
           std_parse(bench.doubles[(std::size_t)i], &v))
-PARSE_VIEW_ROW(slice_to_double, double,
+PARSE_VIEW_ROW(slice_to_double, double, //-V550
                mystr_slice_to_double(&bench.double_views[(std::size_t)i], &v),
                std_parse(bench.doubles[(std::size_t)i], &v))
 #endif
@@ -3664,9 +3665,10 @@ int run_checks() {
                        iv != std::stoll(bench.ints[i]);
                 bad += !mystr_to_u64(us, &uv) ||
                        uv != std::stoull(bench.uints[i]);
-                bad += !mystr_to_double(ds, &dv) ||
+                bad += !mystr_to_double(ds, &dv) || //-V550
                        dv != std::stod(bench.doubles[i]);
-                bad += !mystr_slice_to_double(&bench.double_views[i], &dv) ||
+                bad += !mystr_slice_to_double(&bench.double_views[i], //-V550
+                                              &dv) ||                 //-V550
                        dv != std::stod(bench.doubles[i]);
                 const MyStrView tr = mystr_trim(ps);
                 const std::string_view tv = std_trim(
@@ -3721,7 +3723,7 @@ int run_checks() {
                     bad += !cis.to_i64(&cv) || cv != std::stoll(bench.ints[i]);
                     bad += !cus.to_u64(&cuv) ||
                            cuv != std::stoull(bench.uints[i]);
-                    bad += !cds.to_double(&cdv) ||
+                    bad += !cds.to_double(&cdv) || //-V550
                            cdv != std::stod(bench.doubles[i]);
                     for (const char* nd : needles) {
                         const std::size_t f = t.find(nd);
