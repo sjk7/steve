@@ -3,6 +3,32 @@
 These rules apply to every AI agent or LLM tool (Claude, Codex, Copilot,
 Cursor, Gemini, DeepSeek, and others). Follow them without being asked.
 
+## Read these first (before any edit, build or benchmark)
+
+- `mymem/HANDOFF.md`: current state, standing instructions, how to build on
+  this machine, and the **Gotchas** section (the traps below are only the
+  short list). Read "Timing methodology" before believing any number.
+- `mymem/.claude/skills/benchmark-toolchains/SKILL.md`: any benchmark rerun,
+  A/B timing or perf page. Its scripts (`bench.py`, `run5.py`, `ab_rows.py`,
+  `median_runs.py`, ...) are plain Python and run on Windows and POSIX.
+- `mymem/.claude/skills/windows-build/SKILL.md`: any Windows/MSVC build.
+- `mymem/slow_rows_ideas.md`: what was tried on the slow rows, and what lost.
+
+Traps that have already cost time:
+
+- A `MyStr*` is never NULL. A failed make returns the shared failed string;
+  test with `mystr_ok(s)`, never `!= NULL`.
+- Never build while a timed run is going (`LNK1104`, skewed numbers). Never
+  run two benches on the same core. Core 2 is for the Str-vs-std::string
+  bench; every other test and bench uses cores 0 and 1 (`bench.py --cores`).
+- No scratch files: use inline heredocs, not helper scripts in the repo or
+  the scratchpad.
+- Do not `git add -A`; add files by name (test data such as
+  `mystr/testdata/shakespeare.txt` is tracked on purpose, stray output is not).
+- Do not use `robocopy /MIR` from Git Bash (silently copies nothing); use `cp`.
+- Files are CRLF in git, but some working-tree files are LF-only; git warns.
+- Do not run ctest here; run the test executables directly.
+
 ## Never ignore a compiler error or warning
 
 Treat every compiler error and warning as a failure, from every compiler
