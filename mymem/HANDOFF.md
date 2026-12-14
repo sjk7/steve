@@ -81,6 +81,26 @@ clang-cl bench 3, full MSVC bench 4.
   `--quick`). `--checks` does not exercise the timed loop. `bench.py` now
   prints a failed run's stderr.
 
+### Where the scripts are
+
+All in `mymem/.claude/skills/benchmark-toolchains/scripts/` (plain Python 3,
+standard library only, Windows and POSIX; run from inside the repo):
+
+| script | use |
+|---|---|
+| `bench.py <exe> <dir> [runs] [--cores 3] [--timeout s]` | `--checks`, then N timed runs, one flushed line each; pins to cores; prints stderr on a failure |
+| `run5.py <exe> <dir> <page.md> <title> <env>` (or `--page-only <dir> <page.md> <title> <env>`) | calls `bench.py`, then builds a `c_` page; `MYMEM_BENCH_RUNS`, `MYMEM_BENCH_CORES`, `MYMEM_SOURCE_REPO` |
+| `two_toolchain_page.py <dirA> <nameA> <dirB> <nameB> <page> <title> <env>` | two runs directories to one page, toolchains as columns, losses first, shakespeare section |
+| `median_runs.py <dir>` | `run*.txt` to the median TSV (called by the page scripts) |
+| `worst_first_table.py` | one size's table, worst first, `--losses`, `--composed` (called by `run5.py`) |
+| `ab_rows.py <old.exe> <new.exe> "<row text>" <rounds>` | alternating A/B of a few rows between two binaries |
+| `str_page.py`, `compare_runs.py`, `gen_tables.py`, `md_to_html.py`, `bench.sh` | older tools (Mac/Wine era); `bench.sh` is the POSIX runner |
+| `windows/build_msvc.bat`, `windows/build_clang_cl.bat` `<clone>\mymem` | build the Windows trees (see `windows/README.md`) |
+
+Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
+`mymem/.claude/skills/windows-build/SKILL.md`. Format tools:
+`mymem/tools/blank_line_after_brace.py`.
+
 ## Timing methodology - read before believing any number
 
 - Rows are timed with `ns_per_unit_paired`: both sides interleaved, **best of
