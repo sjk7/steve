@@ -1102,6 +1102,12 @@ typedef struct MyStrSlot {
     uint32_t hash;   // that string's hash_of, never 0
 } MyStrSlot;
 
+// A C99 flexible array member is standard C; Visual Studio 2022's cl still
+// reports it as C4200 under /permissive-, so that warning is off for it.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4200)
+#endif
 typedef struct MyStrTable {
     uint32_t magic; // MYSTR_TABLE_MAGIC
     uint32_t slots; // a power of two
@@ -1109,6 +1115,9 @@ typedef struct MyStrTable {
     uint32_t reserved;
     MyStrSlot entries[];
 } MyStrTable;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 // "TSL2": the {offset, hash} layout. The offset-only tables before it used
 // another value, so one loaded from an old save is not misread.

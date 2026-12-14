@@ -1,0 +1,43 @@
+# The tests, on every commit and pull request: MSVC (Windows), macOS and
+# Linux, each in Debug and Release. Tests only: the comparison benchmarks
+# are not built. The format tests are left out because they depend on the
+# clang-format version, which differs between a runner and a developer.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: ${{ matrix.name }} ${{ matrix.config }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        config: [Debug, Release]
+        include:
+          - os: windows-latest
+            name: MSVC
+          - os: macos-latest
+            name: macOS
+          - os: ubuntu-latest
+            name: Linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S mymem -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DMYMEM_BUILD_BENCHMARKS=OFF
+          -DMYMEM_BENCH_RAPIDSTRING=OFF
+          -DMYMEM_FORMAT_ON_BUILD=OFF
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }}
+
+      # One at a time: some examples write files in the working directory.
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} -E "^format" --output-on-failure --timeout 600
