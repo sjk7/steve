@@ -8,6 +8,14 @@ add_library(mystr STATIC
     src/mystr.c
     include/private/mystr_private.h)
 add_library(mystr::mystr ALIAS mystr)
+# File names: libmymem.a / libmystr.a on POSIX (CMake's default), mymem.lib /
+# mystr.lib on Windows, and mymemd.lib / mystrd.lib for a Windows Debug build
+# (the Debug C runtime differs from Release, so the two must not be mistaken
+# for each other). POSIX keeps one name: Debug and Release live in separate
+# build trees there.
+if(MSVC)
+    set_target_properties(mystr PROPERTIES DEBUG_POSTFIX d)
+endif()
 
 # Public: mystr.h. Private: the layouts behind the opaque types, for
 # mystr's own sources only.

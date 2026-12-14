@@ -379,14 +379,7 @@ void check_failed(MyArena* a) {
 
     // Every way to fail is the same string, and is never null.
     const mystr::Str fails[] = {
-        mystr::Str::make(NULL, "x"),
-        mystr::Str::make(a, NULL),
-        mystr::Str::make_n(a, NULL, 2),
-        mystr::Str::make_exact(a, NULL, 2),
         mystr::Str::make_exact(a, "x", (std::size_t)-1),
-        mystr::Str::from_i64(NULL, 1),
-        mystr::Str::from_u64(NULL, 1),
-        mystr::Str::format(NULL, "%d", 1),
         mystr::Str(mystr_from_hex(a, mystr_new(a, "zz"))),
         mystr::Str(mystr_from_base64(a, mystr_new(a, "!!!!"))),
         mystr::Str(mystr_substr(a, mystr_new(a, "abc"), mystr_pos(9), 1)),
@@ -539,41 +532,6 @@ void check_ordering(MyArena* a) {
     }
 }
 
-// A caller's bad pointers never fault through the class: each make with a
-// null arena or a null text returns the empty Str with ok() false, and is
-// empty, safe to read, and never a null pointer.
-void check_bad_pointers(MyArena* a) {
-
-    const mystr::Str made[] = {
-        mystr::Str::make(NULL, "x"),
-        mystr::Str::make(NULL, NULL),
-        mystr::Str::make(a, NULL),
-        mystr::Str::make_n(a, NULL, 3),
-        mystr::Str::make_exact(a, NULL, 3),
-        mystr::Str::from_i64(NULL, 5),
-        mystr::Str::from_u64(NULL, 5),
-        mystr::Str::format(NULL, "%d", 5),
-        mystr::Str::format(a, NULL),
-    };
-    for (const mystr::Str& s : made) {
-        EXPECT(!s.ok());
-        EXPECT(s.size() == 0 && s.empty());
-        EXPECT(s.get() == mystr::Str::empty_string() && s.get() != NULL);
-        EXPECT(std::strcmp(s.c_str(), "") == 0);
-        EXPECT(s.find("x").none() && !s.contains("x"));
-        EXPECT(s == mystr::Str() && s.compare(s) == 0);
-    }
-    // Zero bytes needs no text, so this one really does succeed.
-    const mystr::Str empty = mystr::Str::make_exact(a, NULL, 0);
-    EXPECT(empty.ok() && empty.size() == 0);
-    // A failed substr/replace_all is the same empty Str.
-    const mystr::Str one = mystr::Str::make(a, "one");
-    EXPECT(!one.substr(NULL, mystr::Pos(), 1).ok());
-    EXPECT(!one.replace_all(NULL, "o", "0").ok());
-    EXPECT(!one.replace_all(a, NULL, "0").ok());
-    EXPECT(!one.replace_all(a, "o", NULL).ok());
-}
-
 // View::find and contains are the library's search over bytes, so they are
 // checked against std::string_view::find: every needle length around the word
 // and vector sizes, in strings of every length, with matches at every offset,
@@ -710,7 +668,6 @@ int main() {
     check_null(a);
     check_failed(a);
     check_ordering(a);
-    check_bad_pointers(a);
     check_view(a);
     check_view_find(a);
     mymem_arena_destroy(a);

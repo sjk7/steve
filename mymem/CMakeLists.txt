@@ -113,6 +113,14 @@ add_library(mymem STATIC
 # on mymem and never the other way round.
 add_subdirectory(mystr)
 add_library(mymem::mymem ALIAS mymem)
+# File names: libmymem.a / libmystr.a on POSIX (CMake's default), mymem.lib /
+# mystr.lib on Windows, and mymemd.lib / mystrd.lib for a Windows Debug build
+# (the Debug C runtime differs from Release, so the two must not be mistaken
+# for each other). POSIX keeps one name: Debug and Release live in separate
+# build trees there.
+if(MSVC)
+    set_target_properties(mymem PROPERTIES DEBUG_POSTFIX d)
+endif()
 
 # include/ is the public API (mymem.h, mypun.h, mytypes.h): users of the
 # library get it. include/private/ is for the library's own sources only.
