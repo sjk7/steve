@@ -1523,6 +1523,8 @@ static void batch_c_matches_naive(void) {
                     memcpy(bad, out, o);
                     const size_t at = out[o - 2] == '=' ? o - 3 : o - 2;
                     const char* c = strchr(b64, bad[at]);
+                    assert(c !=
+                           NULL); /* the encoder only writes the alphabet */
                     const size_t mask = out[o - 2] == '=' ? 15 : 3;
                     if (((size_t)(c - b64) & mask) == 0) {
                         bad[at] = b64[(size_t)(c - b64) + 1];
@@ -2403,7 +2405,7 @@ int mystr_test_main(void) {
     /* Offsets: found again by offset, in this arena. Save the offset in a
      * variable: later calls (interning, here) push more and may move the
      * intern header, but never move a string that is already there. */
-    const MyOffset off = mystr_offset_of(a, in1);
+    const MyOffset off = mystr_offset_of(a, in1); //-V656
     assert(mymem_offset_valid(off));
     assert(mystr_at(a, off) == in1);
 

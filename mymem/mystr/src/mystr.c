@@ -537,17 +537,17 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_SHORT:
                 v = (short)va_arg(*ap, int);
                 break;
-            case LEN_LONG:
+            case LEN_LONG: //-V1037
                 v = va_arg(*ap, long);
                 break;
-            case LEN_LLONG:
+            case LEN_LLONG: //-V1037
                 v = va_arg(*ap, long long);
                 break;
-            case LEN_SIZE: // z and t both take a ptrdiff_t-sized int
+            case LEN_SIZE: // z and t both take a ptrdiff_t-sized int //-V1037
             case LEN_PTRDIFF:
                 v = (long long)va_arg(*ap, ptrdiff_t);
                 break;
-            case LEN_MAX:
+            case LEN_MAX: //-V1037
                 v = (long long)va_arg(*ap, intmax_t);
                 break;
             default:
@@ -579,17 +579,17 @@ static int fmt_fast(char* out, size_t cap, const char* f, va_list* ap) {
             case LEN_SHORT:
                 v = (unsigned short)va_arg(*ap, unsigned);
                 break;
-            case LEN_LONG:
+            case LEN_LONG: //-V1037
                 v = va_arg(*ap, unsigned long);
                 break;
-            case LEN_LLONG:
+            case LEN_LLONG: //-V1037
                 v = va_arg(*ap, unsigned long long);
                 break;
-            case LEN_SIZE: // z and t both take a size_t-sized int
+            case LEN_SIZE: // z and t both take a size_t-sized int //-V1037
             case LEN_PTRDIFF:
                 v = va_arg(*ap, size_t);
                 break;
-            case LEN_MAX:
+            case LEN_MAX: //-V1037
                 v = (unsigned long long)va_arg(*ap, uintmax_t);
                 break;
             default:
@@ -1061,7 +1061,7 @@ MyOffset mystr_offset_of(const MyArena* arena, const MyStr* s) {
 
     if (!in_arena(arena, s)) {
         // Pass a pointer that cannot be in the arena: the message says so.
-        return mymem_arena_offset_of(arena, (const void*)(uintptr_t)1);
+        return mymem_arena_offset_of(arena, (const void*)(uintptr_t)1); //-V566
     }
     return mymem_arena_offset_of(arena, s);
 }
@@ -1077,7 +1077,7 @@ const MyStr* mystr_at(const MyArena* arena, MyOffset offset) {
     if (!in_arena(arena, s)) {
         // Not where a string starts: make the message say so, instead of
         // mymem's (which would be about the offset).
-        mymem_arena_offset_of(arena, (const void*)(uintptr_t)1);
+        mymem_arena_offset_of(arena, (const void*)(uintptr_t)1); //-V566
         return NULL;
     }
     return s;
@@ -1287,10 +1287,14 @@ static MyInternState* intern_state(MyArena* arena) {
         arena->intern_offset != state->offset) {
         // New to this arena: record it in the thread's list too, which is
         // what lets a copy of these bytes, loaded later, find it.
-        if (find_entry(arena->id) == NULL && new_entry(arena->id) == NULL) {
+        MyInternEntry* entry = find_entry(arena->id);
+        if (entry == NULL) {
+            entry = new_entry(arena->id);
+        }
+        if (entry == NULL) {
             return NULL;
         }
-        find_entry(arena->id)->offset = state->offset;
+        entry->offset = state->offset;
         state->arena = arena->id;
     }
     arena->intern_offset = state->offset;
@@ -2066,7 +2070,7 @@ MYSTR_HOT uint32_t mystr_eq_cstr(const MyStr* s, const char* t) {
         const uchar* b = (const uchar*)t;
         for (uint32_t i = 0; ((uintptr_t)(b + i) & 4095u) <= 4088u; i += 8) {
             const uint64_t tw = mystr_read64(b + i);
-            if (len - i < 8) {
+            if (len - i < 8) { //-V658
                 // The last 0-7 bytes and the NUL: the string's are the word
                 // ending at its NUL, shifted down to start at i.
                 const unsigned r = len - i;
@@ -2160,7 +2164,7 @@ static inline uint32_t find_byte(const char* p, uint32_t len, uint32_t from,
 #endif
 #ifdef MYSTR_SWAR
     const uint64_t c8 = BYTES_01 * (uchar)c;
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t m = byte_matches(p + i, c8);
         if (m != 0) {
             return i + (low_bit(m) >> 3);
@@ -2499,7 +2503,7 @@ MYSTR_HOT_HELPER uint32_t find_any_few(const char* bytes, uint32_t len,
     const uint64_t b8 = BYTES_01 * b;
     const uint64_t c8 = BYTES_01 * c;
     uint32_t i = 0;
-    for (; len - i > 8; i += 8) {
+    for (; len - i > 8; i += 8) { //-V658
         const char* w = bytes + i;
         const uint64_t m = byte_matches(w, a8) | byte_matches(w, b8) |
                            byte_matches(w, c8);
@@ -2640,7 +2644,7 @@ static uint32_t count_byte(const char* p, uint32_t len, char c) {
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
     const uint64_t c8 = BYTES_01 * (uchar)c;
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         for (uint64_t m = byte_matches(p + i, c8); m != 0; m &= m - 1) {
             ++count;
         }
@@ -2836,7 +2840,7 @@ MYSTR_HOT_HELPER uint32_t split_into(MyStrView* views, const MyStr* s,
         // the word that ends the string, shifted past the bytes already seen.
         const uint64_t c8 = BYTES_01 * (uchar)sep[0];
         uint32_t i = 0;
-        for (; len - i >= 8; i += 8) {
+        for (; len - i >= 8; i += 8) { //-V658
             uint64_t m = byte_matches(bytes + i, c8);
             while (m != 0) {
                 const uint32_t at = i + (low_bit(m) >> 3);
@@ -3067,7 +3071,7 @@ static MYSTR_NOINLINE MyStr* map_case(MyArena* arena, const MyStr* s,
     const uchar hi = (uchar)(lo + 25);
     if (n >= 8) {
         uint32_t i = 0;
-        for (; n - i > 8; i += 8) {
+        for (; n - i > 8; i += 8) { //-V658
             uint64_t v = 0;
             memcpy(&v, src + i, 8);
             v ^= case_flips(v, lo, hi);
@@ -3224,7 +3228,7 @@ static int parse_digits19(const char* p, size_t n, uint64_t max,
     // byte loop below cannot be handed a partly-checked word.
     uint64_t v = 0;
     size_t i = 0;
-    for (; n - i >= 8; i += 8) {
+    for (; n - i >= 8; i += 8) { //-V658
         uint64_t w = 0;
         memcpy(&w, p + i, 8);
         const uint64_t d = w - 0x3030303030303030ull;
@@ -3870,7 +3874,7 @@ MYSTR_HOT_HELPER uint32_t fields_into(MyStrView* views, const char* p,
     uint32_t start = 0;
     int in_field = 0;
 #ifdef MYSTR_SWAR
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t sp = space_bytes(mystr_read64((const uchar*)p + i));
         const uint64_t word = ~sp & BYTES_80;
         // The byte before each, as space or word: the last of the previous
@@ -4003,7 +4007,7 @@ MYSTR_HOT_HELPER uint32_t lines_into(MyStrView* views, const char* p,
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
     const uint64_t nl8 = BYTES_01 * (uchar)'\n';
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         uint64_t m = byte_matches(p + i, nl8);
         while (m != 0) {
             const uint32_t at = i + (low_bit(m) >> 3);
@@ -4195,7 +4199,7 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
     if (len >= 8 && is_few(set)) {
         const uint64_t flip = want ? 0 : BYTES_80;
         uint32_t i = 0;
-        for (; len - i > 8; i += 8) {
+        for (; len - i > 8; i += 8) { //-V658
             const uint64_t m = few_matches(p + i, set) ^ flip;
             if (m != 0) {
                 return i + (low_bit(m) >> 3);
@@ -4353,7 +4357,7 @@ MYSTR_HOT_HELPER uint32_t equal_nocase(const char* a, const char* b, size_t n) {
         return fold_word(x) == fold_word(y);
     }
 #endif
-    for (; n - i >= 8; i += 8) {
+    for (; n - i >= 8; i += 8) { //-V658
         if (fold_word(mystr_read64((const uchar*)a + i)) !=
             fold_word(mystr_read64((const uchar*)b + i))) {
             return 0;
@@ -4561,7 +4565,7 @@ static MyStr** split_strs_one(MyArena* arena, const char* p, uint32_t len,
     uint32_t pos = 0;
     uint32_t i = 0;
     const uint64_t c8 = BYTES_01 * c;
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         uint64_t m = byte_matches(p + i, c8);
         while (m != 0) {
             const uint32_t at = i + (low_bit(m) >> 3);
@@ -4832,7 +4836,7 @@ MYSTR_HOT_HELPER MyStr* mystr_from_hex_raw(MyArena* arena, const MyStr* s) {
 #ifdef MYSTR_SWAR
     // Eight digits a step: each byte checked as 0-9 or a-f/A-F (as
     // space_bytes tests ranges), turned into its value, and the pairs packed.
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t x = mystr_read64(p + i);
         const uint64_t l = x | BYTES_01 * 0x20u;
         const uint64_t ge0 = x + BYTES_01 * (128u - '0');
@@ -4898,7 +4902,7 @@ static inline uint32_t next_json_special(const char* p, uint32_t len,
                                          uint32_t i) {
 
 #ifdef MYSTR_SWAR
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t m = json_specials(p + i);
         if (m != 0) {
             return i + (low_bit(m) >> 3);
@@ -5594,7 +5598,7 @@ static inline uint32_t next_url_special(const char* p, uint32_t len,
                                         uint32_t i) {
 
 #ifdef MYSTR_SWAR
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t m = url_specials(p + i);
         if (m != 0) {
             return i + (low_bit(m) >> 3);
@@ -5882,7 +5886,7 @@ MyStr* mystr_wrap(MyArena* arena, const MyStr* s, uint32_t width) {
 }
 
 #ifdef MYSTR_SWAR
-static inline uint64_t reverse_word(uint64_t x) {
+static inline uint64_t reverse_word(uint64_t x) { //-V524
 
 #if defined(_MSC_VER) && !defined(__clang__)
     return _byteswap_uint64(x);
@@ -5905,7 +5909,7 @@ MYSTR_HOT_HELPER MyStr* mystr_reverse_raw(MyArena* arena, const MyStr* s) {
     uchar* d = (uchar*)out->bytes;
     uint32_t i = 0;
 #ifdef MYSTR_SWAR
-    for (; len - i >= 8; i += 8) {
+    for (; len - i >= 8; i += 8) { //-V658
         const uint64_t w = reverse_word(mystr_read64(p + len - i - 8));
         memcpy(d + i, &w, 8);
     }

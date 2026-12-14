@@ -398,6 +398,8 @@ void* mymem_arena_push_copy(MyArena* arena, const void* src, size_t size,
 #define MYMEM_ALIGNOF(T) __alignof__(T)
 #endif
 //-V:MYMEM_ALIGNOF:1031 // _Alignof is C11; PVS does not know it
+//-V:MYMEM_PUSH_ARRAY:1031 //-V:MYMEM_PUSH_ARRAY_ZERO:1031
+//-V:MYMEM_PUSH_COPY:1031
 
 // `restrict` (C99) is `__restrict` on MSVC. Use it only where the two
 // pointers provably cannot alias: an arena's own bytes and arena data DO

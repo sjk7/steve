@@ -58,6 +58,8 @@ struct MySlice {
 #define MYMEM_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
 #endif
 
+//-V:MYMEM_STATIC_ASSERT:547 // a static assert is meant to be constant
+
 // mystr_slice_len in mystr.h reads the length in place; hold the two to one
 // comment, and to sizeof(void*) for the offset it uses.
 MYMEM_STATIC_ASSERT(offsetof(struct MySlice, len) == sizeof(const void*),

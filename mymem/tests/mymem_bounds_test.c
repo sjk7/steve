@@ -451,7 +451,7 @@ static void write_file(uint64_t length, size_t data_bytes) {
     }
     FILE* f = fopen(BOUNDS_FILE, "wb");
     assert(f != NULL);
-    fwrite(file, 1, 16 + data_bytes, f);
+    fwrite(file, 1, 16 + data_bytes, f); //-V575
     fclose(f);
 }
 
@@ -714,7 +714,7 @@ static void api_create(void) {
     /* Exactly the limit, from empty, is allowed by the arithmetic: the
      * model must agree that size * count == MAX32 is not over it. */
     ++case_count;
-    if (model_too_large(3, 0x55555555u) ||
+    if (model_too_large(3, 0x55555555u) ||     //-V560
         model_too_large(0xFFFF, 0x10001u) ||   //-V560
         !model_too_large(0x10000, 0x10000u)) { //-V560
         MISMATCH("model limits");
@@ -764,7 +764,7 @@ static void per_thread_messages(void) {
     char mine[256];
     snprintf(mine, sizeof(mine), "%s", mymem_last_error());
 #ifdef _WIN32
-    HANDLE t = CreateThread(NULL, 0, thread_entry, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, thread_entry, NULL, 0, NULL); //-V513
     assert(t != NULL);
     WaitForSingleObject(t, INFINITE);
     CloseHandle(t);

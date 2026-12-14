@@ -180,7 +180,7 @@ static size_t read_file(const char* name, uchar* out, size_t max) {
 
     FILE* f = fopen(name, "rb");
     assert(f != NULL);
-    size_t n = fread(out, 1, max, f);
+    size_t n = fread(out, 1, max, f); //-V575
     assert(fclose(f) == 0);
     return n;
 }
@@ -514,7 +514,7 @@ int mymem_push_test_main(void) {
     Vec4* rows = MYMEM_PUSH_ARRAY(a, Vec4, 3);
     assert(rows != NULL);
     rows[2][3] = 7;
-    assert(rows[2][3] == 7);
+    assert(rows[2][3] == 7); //-V547
 
     /* Earlier pointers are still good: the arena never moves. */
     assert(xs[3] == 4.5);
@@ -627,7 +627,7 @@ int mymem_pop_test_main(void) {
     assert(mymem_arena_get_used(a) == mark);
     expect_discarded(base + mark, 1 + 3 + 100 * sizeof(int));
     expect_unused(base + mark);
-    assert(keep[0] == 42); /* earlier data untouched */
+    assert(keep[0] == 42); /* earlier data untouched */ //-V547
 
     /* pop drops a byte count from the end. */
     assert(mymem_arena_write(a, "abcdef", 6));

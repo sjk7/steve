@@ -112,7 +112,7 @@ static void append_several(MyArena* arena) {
 
     mymem_arena_clear(arena);
     MyOffset raw_at = mymem_offset_none();
-    MyOffset framed_at = mymem_offset_none();
+    MyOffset framed_at = mymem_offset_none(); //-V656
     const int a = mymem_arena_append_raw_file(arena, RAW_FILE, &raw_at);
     const int b = mymem_arena_append_file(arena, FRAMED_FILE, &framed_at);
     const uchar* framed = mymem_arena_read(arena, framed_at, 11);

@@ -102,3 +102,10 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   when a warning is judged harmless, and keep the line within 80 columns
   (clang-format would move a longer comment). `.PVS-Studio/` is git-ignored.
   Still reported: V677 on `vcruntime.h` (a system header, outside the repo).
+- **`.pvsconfig` (repo root)** turns V550 off for the whole repo (exact
+  float compares are deliberate in the tests and examples) and excludes
+  compiler/OS headers (`//V_EXCLUDE_PATH`: Visual Studio, VS2026, Windows
+  Kits, `/usr/include`, mingw). Per-line `//-Vnnn` and `//-V:MACRO:nnn`
+  markers cover the rest. The V658 markers on the `len - i >= 8` SWAR loops
+  were checked: `i <= len` holds on entry to every one (callers pass `i + 1`
+  with `i < len`; `find_byte`'s `from` is guarded at each caller).

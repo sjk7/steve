@@ -43,7 +43,7 @@ static void check(int ok, const char* what) {
 static void one_copy(MyArena* arena) {
 
     const MyInterned a = mystr_intern(arena, "content-type");
-    const MyInterned b = mystr_intern(arena, "content-type");
+    const MyInterned b = mystr_intern(arena, "content-type"); //-V656
     MyStr* c = mystr_new(arena, "content-type");
 
     printf("    intern twice: %s pointer\n",

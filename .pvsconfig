@@ -1,0 +1,14 @@
+// PVS-Studio settings for the whole repo (see mymem/GOTCHAS.md).
+//
+// V550, an exact floating-point comparison: the tests and examples compare a
+// parsed or round-tripped double with the value it must be exactly, on
+// purpose; there is no tolerance to apply.
+//-V::550
+//
+// Compiler and OS headers (Windows SDK, MSVC, Linux, MinGW) are not ours to
+// change: leave them out. PVS-Studio finds this file in the project root.
+//V_EXCLUDE_PATH *\Microsoft Visual Studio\*
+//V_EXCLUDE_PATH *\VS2026\*
+//V_EXCLUDE_PATH *\Windows Kits\*
+//V_EXCLUDE_PATH /usr/include/*
+//V_EXCLUDE_PATH *\mingw*\include\*

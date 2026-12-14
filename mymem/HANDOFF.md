@@ -1,6 +1,6 @@
 # Handoff
 
-State at `785ed7e` (2026-12-14), checked against the repo, not remembered.
+State after the PVS-Studio pass, 2026-12-14 (`git log` has the commit), checked against the repo, not remembered.
 Read `AGENTS.md` first (repo rules), then [GOTCHAS.md](GOTCHAS.md) (the traps), then this file.
 
 **The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
@@ -224,6 +224,19 @@ Skill text: `mymem/.claude/skills/benchmark-toolchains/SKILL.md` and
   `MyCount`, `MyAlign`, `MySplit`, `MyCut`, `MyInterned`.
 
 ## Open work (next session, in order)
+-1. **Latest session (2026-12-14):** CI added (MSVC and macOS, Debug and
+   Release; green). PVS-Studio findings triaged: real issues fixed
+   (printf `%u`, the intern entry lookup, a test's `strchr`), the rest
+   suppressed in the source and in `.pvsconfig` (see `GOTCHAS.md`).
+   Release trees (`win-release`, `win-clang-release`) were rebuilt with the
+   scripts after Visual Studio moved to `E:\VS2026` and passed the checks on
+   the VS 2022 tree; the Ninja **Debug** trees (`win-debug`,
+   `win-clang-debug`) still point at the old compiler path: delete and
+   reconfigure them before use. Not built here: Linux (gcc), which is also
+   out of the CI matrix until it builds clean.
+   Still to confirm on the next PVS-Studio run: that `.pvsconfig`'s
+   `//V_EXCLUDE_PATH` lines hide the system headers and that the `//-V:MACRO`
+   markers take effect.
 0. The timed pages (`perf/c_msvc.md`, `c_clangcli.md`, `str_class.md`) were
    re-run at `795852a`. The Debug pages (`perf/c_msvc_debug.md`,
    `c_clangcli_debug.md`, `str_class_debug.md`) were made at `3c51833`, 5
