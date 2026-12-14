@@ -36,8 +36,8 @@ static MyArena* fmt_arena;
         MyStr* built = mystr_builder_end(fb);                                  \
         char want[610];                                                        \
         snprintf(want, sizeof want, "<%s>", ref);                              \
-        if (got == NULL || strcmp(mystr_cstr(got), ref) != 0 ||                \
-            mystr_len(got) != strlen(ref) || built == NULL ||                  \
+        if (!mystr_ok(got) || strcmp(mystr_cstr(got), ref) != 0 ||             \
+            mystr_len(got) != strlen(ref) || !mystr_ok(built) ||               \
             strcmp(mystr_cstr(built), want) != 0) {                            \
             fprintf(stderr,                                                    \
                     "fmt differs from snprintf: %s -> '%s' / '%s', "           \
@@ -94,8 +94,8 @@ static void intern_survives_pops(void) {
     MyArena* ia = mymem_arena_create(1u << 20);
     assert(ia != NULL);
     const MyStr* k1 = mystr_intern(ia, "alpha").s;
-    assert(k1 != NULL && mystr_interned_eq(mystr_intern(ia, "alpha"),
-                                           mystr_intern(ia, "alpha")));
+    assert(mystr_ok(k1) && mystr_interned_eq(mystr_intern(ia, "alpha"),
+                                             mystr_intern(ia, "alpha")));
 
     /* Pops above the index leave it intact: grow the table past several
      * doublings with fmt trims in between, and every key comes back. */
@@ -145,11 +145,11 @@ static void numbers_match_printf(void) {
     for (size_t i = 0; i < sizeof ints / sizeof ints[0]; ++i) {
         snprintf(ref, sizeof ref, "%lld", ints[i]);
         MyStr* got = mystr_from_i64(na, ints[i]);
-        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
         assert(mystr_len(got) == strlen(ref));
         snprintf(ref, sizeof ref, "%llu", (unsigned long long)ints[i]);
         got = mystr_from_u64(na, (unsigned long long)ints[i]);
-        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
     }
     const int32_t i32s[] = {0,
                             1,
@@ -168,21 +168,21 @@ static void numbers_match_printf(void) {
     for (size_t i = 0; i < sizeof i32s / sizeof i32s[0]; ++i) {
         snprintf(ref, sizeof ref, "%d", (int)i32s[i]);
         MyStr* got = mystr_from_i32(na, i32s[i]);
-        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
         assert(mystr_len(got) == strlen(ref));
         snprintf(ref, sizeof ref, "%u", (uint32_t)(uint32_t)i32s[i]);
         got = mystr_from_u32(na, (uint32_t)i32s[i]);
-        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
     }
     /* Every power of ten and its neighbours, where digit counts change. */
     for (uint32_t p10 = 1; p10 <= 1000000000u; p10 *= 10u) {
         for (uint32_t k = p10 - 1; k <= p10 + 1; ++k) {
             snprintf(ref, sizeof ref, "%u", (uint32_t)k);
             MyStr* got = mystr_from_u32(na, k);
-            assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+            assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
             snprintf(ref, sizeof ref, "%d", -(int)k);
             got = mystr_from_i32(na, -(int32_t)k);
-            assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+            assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
         }
         if (p10 == 1000000000u) {
             break;
@@ -194,7 +194,7 @@ static void numbers_match_printf(void) {
     for (size_t i = 0; i < sizeof reals / sizeof reals[0]; ++i) {
         snprintf(ref, sizeof ref, "%f", reals[i]);
         MyStr* got = mystr_from_float(na, reals[i]);
-        assert(got != NULL && strcmp(mystr_cstr(got), ref) == 0);
+        assert(mystr_ok(got) && strcmp(mystr_cstr(got), ref) == 0);
     }
     /* The builder's number adds write the same digits. */
     MyStrBuilder* nb = mystr_builder_begin(na);
@@ -203,7 +203,7 @@ static void numbers_match_printf(void) {
     mystr_builder_add_uint(nb, ULLONG_MAX);
     MyStr* joined = mystr_builder_end(nb);
     snprintf(ref, sizeof ref, "%lld|%llu", -1234567890123LL, ULLONG_MAX);
-    assert(joined != NULL && strcmp(mystr_cstr(joined), ref) == 0);
+    assert(mystr_ok(joined) && strcmp(mystr_cstr(joined), ref) == 0);
 
     /* A builder's end leaves the top just past its NUL, unaligned for most
      * lengths; a string made next must still start aligned for its header. */
@@ -212,7 +212,7 @@ static void numbers_match_printf(void) {
         mystr_builder_add(ab, "abcdefgh", (size_t)k);
         assert(mystr_builder_end(ab) != NULL);
         MyStr* after = mystr_new(na, "next");
-        assert(after != NULL && strcmp(mystr_cstr(after), "next") == 0);
+        assert(mystr_ok(after) && strcmp(mystr_cstr(after), "next") == 0);
         assert((uintptr_t)after % 4u == 0);
     }
     mymem_arena_destroy(na);
@@ -284,7 +284,7 @@ static void compares_match_memcmp(void) {
     mystr_builder_add_int(sb, 42);
     mystr_builder_add_char(sb, ';');
     MyStr* built = mystr_builder_end(sb);
-    assert(built != NULL && strcmp(mystr_cstr(built), "item 42;") == 0);
+    assert(mystr_ok(built) && strcmp(mystr_cstr(built), "item 42;") == 0);
     assert(mymem_arena_get_used(ca) % 4u == 0); /* end leaves it aligned */
     mymem_arena_destroy(ca);
 }
@@ -498,7 +498,7 @@ static void sort_matches_qsort(void) {
                 const int len = snprintf(
                     text, sizeof text, "%u", key % 2u ? key : key * 1000u);
                 want[i] = mystr_new_exact(sa, text, (size_t)len);
-                assert(want[i] != NULL);
+                assert(mystr_ok(want[i]));
                 got[i] = want[i];
             }
             qsort(want, n, sizeof want[0], mystr_cmp_qsort);
@@ -570,7 +570,7 @@ static void sort_by_matches_qsort(void) {
                 word[k] = (seed >> 24) & 1u ? (char)toupper((uchar)c) : c;
             }
             want[i] = mystr_new_exact(sa, word, len);
-            assert(want[i] != NULL);
+            assert(mystr_ok(want[i]));
             got[i] = want[i];
         }
         qsort(want, n, sizeof want[0], by_nocase_qsort);
@@ -776,10 +776,10 @@ static void search_matches_naive(void) {
         assert(n <= 40);
         for (uint32_t i = 0; i < n; ++i) {
             strs[i] = mystr_from_slice(a, &parts[i]);
-            assert(strs[i] != NULL);
+            assert(mystr_ok(strs[i]));
         }
         MyStr* back = mystr_join(a, strs, n, nd);
-        assert(back != NULL && mystr_eq(back, s));
+        assert(mystr_ok(back) && mystr_eq(back, s));
         MySplit pos = mystr_split_begin();
         MyPos start = mystr_pos_none();
         uint32_t len = 0, k = 0;
@@ -891,19 +891,19 @@ static void batch_a_matches_naive(void) {
         /* replace_all / replace_first / replace_char */
         size_t on = naive_replace(h, hn, f, fn, to, tn, 1 << 30, out);
         MyStr* r = mystr_replace_all(a, s, f, to);
-        assert(r != NULL && mystr_len(r) == on &&
+        assert(mystr_ok(r) && mystr_len(r) == on &&
                memcmp(mystr_cstr(r), out, on) == 0 &&
                mystr_cstr(r)[on] == '\0');
         on = naive_replace(h, hn, f, fn, to, tn, 1, out);
         r = mystr_replace_first(a, s, f, to);
-        assert(r != NULL && mystr_len(r) == on &&
+        assert(mystr_ok(r) && mystr_len(r) == on &&
                memcmp(mystr_cstr(r), out, on) == 0);
         if (fn != 0) {
             for (size_t i = 0; i < hn; ++i) {
                 out[i] = h[i] == f[0] ? 'Z' : h[i];
             }
             r = mystr_replace_char(a, s, f[0], 'Z');
-            assert(r != NULL && mystr_len(r) == hn &&
+            assert(mystr_ok(r) && mystr_len(r) == hn &&
                    memcmp(mystr_cstr(r), out, hn) == 0);
         }
         /* Interleave a later push, so a shrunk result left room right. */
@@ -1271,10 +1271,10 @@ static void batch_b_matches_naive(void) {
                 snprintf(out + 2 * i, 3, "%02x", h[i]);
             }
             MyStr* x = mystr_to_hex(a, s);
-            assert(x != NULL && mystr_len(x) == 2 * hn &&
+            assert(mystr_ok(x) && mystr_len(x) == 2 * hn &&
                    memcmp(mystr_cstr(x), out, 2 * hn) == 0);
             MyStr* back = mystr_from_hex(a, x);
-            assert(back != NULL && mystr_len(back) == hn &&
+            assert(mystr_ok(back) && mystr_len(back) == hn &&
                    memcmp(mystr_cstr(back), h, hn) == 0);
             if (hn != 0) {
                 /* Upper case reads the same; one bad digit fails. */
@@ -1285,7 +1285,7 @@ static void batch_b_matches_naive(void) {
                 }
                 MyStr* up = mystr_new_exact(a, out, 2 * hn);
                 back = mystr_from_hex(a, up);
-                assert(back != NULL && memcmp(mystr_cstr(back), h, hn) == 0);
+                assert(mystr_ok(back) && memcmp(mystr_cstr(back), h, hn) == 0);
                 out[next_rand(&seed) % (2 * hn)] = "g/: G@`"[round % 7];
                 assert(!mystr_ok(
                     mystr_from_hex(a, mystr_new_exact(a, out, 2 * hn))));
@@ -1318,10 +1318,10 @@ static void batch_b_matches_naive(void) {
                 }
             }
             MyStr* e = mystr_escape_json(a, s);
-            assert(e != NULL && mystr_len(e) == o &&
+            assert(mystr_ok(e) && mystr_len(e) == o &&
                    memcmp(mystr_cstr(e), out, o) == 0);
             MyStr* u = mystr_unescape_json(a, e);
-            assert(u != NULL && mystr_len(u) == hn &&
+            assert(mystr_ok(u) && mystr_len(u) == hn &&
                    memcmp(mystr_cstr(u), h, hn) == 0);
             /* Raw text with backslashes: valid only as real escapes. */
             MyStr* r = mystr_unescape_json(a, s);
@@ -1363,8 +1363,8 @@ static void batch_b_matches_naive(void) {
             MyStr* l = mystr_pad_left(a, s, w, '.');
             MyStr* rr = mystr_pad_right(a, s, w, '.');
             const size_t gap = w > hn ? w - hn : 0;
-            assert(l != NULL && mystr_len(l) == hn + gap);
-            assert(rr != NULL && mystr_len(rr) == hn + gap);
+            assert(mystr_ok(l) && mystr_len(l) == hn + gap);
+            assert(mystr_ok(rr) && mystr_len(rr) == hn + gap);
             for (size_t i = 0; i < gap; ++i) {
                 assert(mystr_cstr(l)[i] == '.' &&
                        mystr_cstr(rr)[hn + i] == '.');
@@ -1373,7 +1373,7 @@ static void batch_b_matches_naive(void) {
                    memcmp(mystr_cstr(rr), h, hn) == 0);
             const uint32_t times = (uint32_t)(next_rand(&seed) % 7);
             MyStr* rep = mystr_repeat(a, s, times);
-            assert(rep != NULL && mystr_len(rep) == hn * times);
+            assert(mystr_ok(rep) && mystr_len(rep) == hn * times);
             for (uint32_t k = 0; k < times; ++k) {
                 assert(memcmp(mystr_cstr(rep) + k * hn, h, hn) == 0);
             }
@@ -1501,10 +1501,10 @@ static void batch_c_matches_naive(void) {
                 out[o++] = i + 2 < hn ? b64[n3 & 63] : '=';
             }
             MyStr* e = mystr_to_base64(a, s);
-            assert(e != NULL && mystr_len(e) == o &&
+            assert(mystr_ok(e) && mystr_len(e) == o &&
                    memcmp(mystr_cstr(e), out, o) == 0);
             MyStr* d = mystr_from_base64(a, e);
-            assert(d != NULL && mystr_len(d) == hn &&
+            assert(mystr_ok(d) && mystr_len(d) == hn &&
                    memcmp(mystr_cstr(d), h, hn) == 0);
             if (o != 0) {
                 char bad[160 * 2];
@@ -1548,10 +1548,10 @@ static void batch_c_matches_naive(void) {
                 }
             }
             MyStr* e = mystr_url_encode(a, s);
-            assert(e != NULL && mystr_len(e) == o &&
+            assert(mystr_ok(e) && mystr_len(e) == o &&
                    memcmp(mystr_cstr(e), out, o) == 0);
             MyStr* d = mystr_url_decode(a, e);
-            assert(d != NULL && mystr_len(d) == hn &&
+            assert(mystr_ok(d) && mystr_len(d) == hn &&
                    memcmp(mystr_cstr(d), h, hn) == 0);
             /* Raw text: valid exactly when each '%' has two hex digits. */
             int ok = 1;
@@ -1611,10 +1611,10 @@ static void batch_c_matches_naive(void) {
             memcpy(out, h, hn);
             naive_wrap(out, hn, w);
             MyStr* wr = mystr_wrap(a, s, (uint32_t)w);
-            assert(wr != NULL && mystr_len(wr) == hn &&
+            assert(mystr_ok(wr) && mystr_len(wr) == hn &&
                    memcmp(mystr_cstr(wr), out, hn) == 0);
             MyStr* rv = mystr_reverse(a, s);
-            assert(rv != NULL && mystr_len(rv) == hn);
+            assert(mystr_ok(rv) && mystr_len(rv) == hn);
             for (size_t i = 0; i < hn; ++i) {
                 assert((unsigned char)mystr_cstr(rv)[i] == h[hn - 1 - i]);
             }
@@ -1807,7 +1807,7 @@ static void string_functions(void) {
         for (int t = 0; t < (int)(sizeof texts / sizeof texts[0]); ++t) {
             const MyStr* x = mystr_new(a, texts[t]);
             const uint32_t len = mystr_len(x);
-            assert(x != NULL);
+            assert(mystr_ok(x));
             for (uint32_t n = 0; n <= len + 1; ++n) {
                 char suffix[16];
                 /* A suffix longer than the string has no text to start
@@ -1864,11 +1864,11 @@ static void string_functions(void) {
     assert(none.len == 0);
     assert(mystr_sub(s, mystr_pos(13), 1).len == 0); /* past the end is empty */
     MyStr* hello = mystr_substr(a, s, mystr_pos(0), 5);
-    assert(hello != NULL && mystr_eq_cstr(hello, "Hello"));
+    assert(mystr_ok(hello) && mystr_eq_cstr(hello, "Hello"));
     assert(mystr_cstr(hello)[5] == '\0');
     assert(!mystr_ok(mystr_substr(a, s, mystr_pos(99), 1)));
     MyStr* world = mystr_from_slice(a, &w);
-    assert(world != NULL && mystr_eq_cstr(world, "World"));
+    assert(mystr_ok(world) && mystr_eq_cstr(world, "World"));
     const MyInterned iw = mystr_intern_slice(a, &w);
     assert(mystr_ok(iw.s) && mystr_interned_eq(iw, mystr_intern(a, "World")));
 
@@ -1913,17 +1913,17 @@ static void string_functions(void) {
     /* Making new strings. */
     MyStr* parts[] = {mystr_new(a, "x"), mystr_new(a, "yy"), mystr_new(a, "")};
     MyStr* j = mystr_join(a, parts, 3, ", ");
-    assert(j != NULL && mystr_eq_cstr(j, "x, yy, "));
+    assert(mystr_ok(j) && mystr_eq_cstr(j, "x, yy, "));
     j = mystr_join(a, parts, 2, NULL);
-    assert(j != NULL && mystr_eq_cstr(j, "xyy"));
+    assert(mystr_ok(j) && mystr_eq_cstr(j, "xyy"));
     j = mystr_join(a, parts, 0, ",");
-    assert(j != NULL && mystr_len(j) == 0);
+    assert(mystr_ok(j) && mystr_len(j) == 0);
     j = mystr_join(a, parts, 1, ",");
-    assert(j != NULL && mystr_eq_cstr(j, "x"));
+    assert(mystr_ok(j) && mystr_eq_cstr(j, "x"));
     MyStr* u = mystr_to_upper(a, mystr_new(a, "MiXed 123 \xc3\xa9z"));
-    assert(u != NULL && mystr_eq_cstr(u, "MIXED 123 \xc3\xa9Z"));
+    assert(mystr_ok(u) && mystr_eq_cstr(u, "MIXED 123 \xc3\xa9Z"));
     MyStr* l = mystr_to_lower(a, mystr_new(a, "MiXed [@`{]"));
-    assert(l != NULL && mystr_eq_cstr(l, "mixed [@`{]"));
+    assert(mystr_ok(l) && mystr_eq_cstr(l, "mixed [@`{]"));
     assert(mystr_len(mystr_to_upper(a, e)) == 0);
 
     /* Reading numbers. */
@@ -2209,7 +2209,7 @@ int mystr_test_main(void) {
     assert(a != NULL);
 
     MyStr* hello = mystr_new(a, "hello");
-    assert(hello != NULL);
+    assert(mystr_ok(hello));
     assert(strcmp(mystr_cstr(hello), "hello") == 0);
     assert(mystr_len(hello) == 5);
     assert(mystr_cstr(hello)[mystr_len(hello)] == '\0');
@@ -2240,23 +2240,23 @@ int mystr_test_main(void) {
 
     /* new_n stops at a NUL, like strndup; an empty string is fine. */
     MyStr* cut = mystr_new_n(a, "abcdef", 3);
-    assert(cut != NULL && mystr_len(cut) == 3);
+    assert(mystr_ok(cut) && mystr_len(cut) == 3);
     assert(memcmp(mystr_cstr(cut), "abc", 3) == 0);
 
     /* new_exact stores all n bytes and does not look for a NUL, so a NUL in
      * the middle is data, not a terminator - that is the whole difference from
      * new_n, and the reason it can skip the scan. */
     MyStr* mid = mystr_new_exact(a, "ab\0cd", 5);
-    assert(mid != NULL && mystr_len(mid) == 5);
+    assert(mystr_ok(mid) && mystr_len(mid) == 5);
     assert(memcmp(mystr_cstr(mid), "ab\0cd", 5) == 0);
     char no_nul3[3] = {'x', 'y', 'z'}; /* no NUL, no slack */
     MyStr* nx = mystr_new_exact(a, no_nul3, sizeof no_nul3);
-    assert(nx != NULL && mystr_len(nx) == 3);
+    assert(mystr_ok(nx) && mystr_len(nx) == 3);
     assert(memcmp(mystr_cstr(nx), "xyz", 3) == 0);
     MyStr* early = mystr_new_n(a, "ab\0cd", 5);
-    assert(early != NULL && mystr_len(early) == 2);
+    assert(mystr_ok(early) && mystr_len(early) == 2);
     MyStr* empty = mystr_new(a, "");
-    assert(empty != NULL && mystr_len(empty) == 0);
+    assert(mystr_ok(empty) && mystr_len(empty) == 0);
     assert(strcmp(mystr_cstr(empty), "") == 0);
 
     /* A source with no NUL and no slack must not be read past its n bytes.
@@ -2264,20 +2264,20 @@ int mystr_test_main(void) {
      * buffers stay inside what the caller promised. */
     char exact3[3] = {'x', 'y', 'z'};
     MyStr* e3 = mystr_new_n(a, exact3, sizeof exact3);
-    assert(e3 != NULL && mystr_len(e3) == 3);
+    assert(mystr_ok(e3) && mystr_len(e3) == 3);
     assert(memcmp(mystr_cstr(e3), "xyz", 3) == 0);
     char exact8[8] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
     MyStr* e8 = mystr_new_n(a, exact8, sizeof exact8);
-    assert(e8 != NULL && mystr_len(e8) == 8);
+    assert(mystr_ok(e8) && mystr_len(e8) == 8);
     assert(memcmp(mystr_cstr(e8), "abcdefgh", 8) == 0);
     char exact9[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     MyStr* e9 = mystr_new_n(a, exact9, sizeof exact9);
-    assert(e9 != NULL && mystr_len(e9) == 9);
+    assert(mystr_ok(e9) && mystr_len(e9) == 9);
     assert(memcmp(mystr_cstr(e9), "123456789", 9) == 0);
 
     /* Formatting. */
     MyStr* made = mystr_fmt(a, "%s-%03d", "item", 7);
-    assert(made != NULL && strcmp(mystr_cstr(made), "item-007") == 0);
+    assert(mystr_ok(made) && strcmp(mystr_cstr(made), "item-007") == 0);
 
     /* The fast path reserves room for the longest short result, formats into
      * it, then gives the unused tail back. Every length must come back with
@@ -2290,7 +2290,7 @@ int mystr_test_main(void) {
         char want[400];
         const int wl = snprintf(want, sizeof want, "%0*d", k, k);
         MyStr* f = mystr_fmt(fa, "%0*d", k, k);
-        assert(f != NULL);
+        assert(mystr_ok(f));
         assert(mystr_len(f) == (uint32_t)wl);
         assert(strcmp(mystr_cstr(f), want) == 0);
         /* Packed: the string begins where the previous one ended. */
@@ -2303,7 +2303,7 @@ int mystr_test_main(void) {
     memset(longtext, 'z', sizeof longtext);
     longtext[sizeof longtext - 1] = '\0';
     MyStr* fbig = mystr_fmt(fa, "%s", longtext);
-    assert(fbig != NULL && mystr_len(fbig) == sizeof longtext - 1);
+    assert(mystr_ok(fbig) && mystr_len(fbig) == sizeof longtext - 1);
     assert(strcmp(mystr_cstr(fbig), longtext) == 0);
     mymem_arena_destroy(fa);
 
@@ -2326,13 +2326,13 @@ int mystr_test_main(void) {
     assert(mystr_builder_add_str(b, hello));
     assert(mystr_builder_add_slice(b, &view));
     MyStr* built = mystr_builder_end(b);
-    assert(built != NULL);
+    assert(mystr_ok(built));
     assert(strcmp(mystr_cstr(built), "id=42:hellohello") == 0);
 
     /* An empty builder makes an empty string. */
     MyStrBuilder* eb = mystr_builder_begin(a);
     MyStr* ebuilt = mystr_builder_end(eb);
-    assert(ebuilt != NULL && mystr_len(ebuilt) == 0);
+    assert(mystr_ok(ebuilt) && mystr_len(ebuilt) == 0);
 
     /* A reservation covers every add up to the stated total and end()'s
      * header re-push, so a builder filled exactly to its reservation still
@@ -2344,7 +2344,7 @@ int mystr_test_main(void) {
     assert(mystr_builder_add(rb, "abcd", 4));
     assert(mystr_builder_add(rb, "efgh", 4));
     MyStr* rbuilt = mystr_builder_end(rb);
-    assert(rbuilt != NULL);
+    assert(mystr_ok(rbuilt));
     assert(strcmp(mystr_cstr(rbuilt), "abcdefgh") == 0);
 
     /* The reservation is a floor, not a limit: adding more than it promised
@@ -2360,7 +2360,7 @@ int mystr_test_main(void) {
     assert(mystr_builder_add(ob, "ef", 2)); /* past the reservation */
     assert(mystr_builder_add(ob, "ghijklmnop", 10));
     MyStr* obuilt = mystr_builder_end(ob);
-    assert(obuilt != NULL);
+    assert(mystr_ok(obuilt));
     assert(strcmp(mystr_cstr(obuilt), "abcdefghijklmnop") == 0);
 
     /* Same with pieces far larger than the reservation, so the overflow runs
@@ -2375,7 +2375,7 @@ int mystr_test_main(void) {
     big[sizeof(big) - 1] = '\0';
     assert(mystr_builder_add(lb, big, sizeof(big) - 1));
     MyStr* lbuilt = mystr_builder_end(lb);
-    assert(lbuilt != NULL && mystr_len(lbuilt) == sizeof(big) - 1);
+    assert(mystr_ok(lbuilt) && mystr_len(lbuilt) == sizeof(big) - 1);
     assert(strcmp(mystr_cstr(lbuilt), big) == 0);
     mymem_arena_destroy(roomy);
     mymem_arena_destroy(small);
@@ -2394,7 +2394,7 @@ int mystr_test_main(void) {
     /* Interning: the same bytes come back as the same string. */
     const MyStr* in1 = mystr_intern(a, "key").s;
     const MyInterned in2 = mystr_intern(a, "key");
-    assert(in1 != NULL && mystr_interned_eq(in2, mystr_intern(a, "key")));
+    assert(mystr_ok(in1) && mystr_interned_eq(in2, mystr_intern(a, "key")));
     const MyInterned in3 = mystr_intern(a, "other");
     assert(mystr_ok(in3.s) && !mystr_interned_eq(in3, in2));
     assert(mystr_ok(mystr_intern(a, "hello").s));

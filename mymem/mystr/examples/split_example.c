@@ -127,7 +127,7 @@ static void use_fields(MyArena* arena) {
 
     /* Keep the name as a string of its own, NUL-terminated. */
     const MyStr* kept = mystr_from_slice(arena, &name);
-    CHECK(kept != NULL && strcmp(mystr_cstr(kept), "Bob") == 0);
+    CHECK(mystr_ok(kept) && strcmp(mystr_cstr(kept), "Bob") == 0);
 
     printf("    name \"%s\", age %lld, score %g\n",
            mystr_cstr(kept),
