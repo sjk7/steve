@@ -9,16 +9,24 @@
             //   "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
             //     -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
             //     -property installationPath
+            // Keep the MSVC include folder below in step with this version.
             "compilerPath": "E:/VS2026/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe",
             "includePath": [
+                // Every folder that holds a public or private header, so that
+                // each #include "name.h" in the tree resolves by name (the
+                // tests include the private ones directly).
                 "${workspaceFolder}/mymem/include",
+                "${workspaceFolder}/mymem/include/private",
                 "${workspaceFolder}/mymem/mystr/include",
+                "${workspaceFolder}/mymem/mystr/include/private",
                 "${workspaceFolder}/mymem/bindings/cpp",
                 "${workspaceFolder}/mymem/mystr/bindings/cpp",
+                "${workspaceFolder}/mymem/mystr/src",
                 // Named, because the INCLUDE variable here points at a Visual
                 // Studio 6 tree whose <algorithm> and <cstring> are found
                 // first but which has no <string_view>. Update both version
-                // folders when Visual Studio or the Windows SDK updates.
+                // folders (and compilerPath above) when Visual Studio or the
+                // Windows SDK updates.
                 "E:/VS2026/VC/Tools/MSVC/14.52.37025/include",
                 "C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/ucrt"
             ],
@@ -33,7 +41,9 @@
             // C, .hpp and .cpp as C++. Deliberately not compileCommands: a
             // CMake tree here is configured with the VC98 cl.exe that is first
             // on PATH, whose command lines cannot find stdint.h, and the
-            // extension prefers that file over this configuration.
+            // extension prefers that file over this configuration. This file
+            // loads only because it is the nearest .vscode folder and
+            // compileCommands is empty; keep it that way.
         }
     ],
     "version": 4
