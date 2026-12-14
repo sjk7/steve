@@ -1,7 +1,7 @@
 # Handoff
 
 State at `785ed7e` (2026-12-14), checked against the repo, not remembered.
-Read `AGENTS.md` first (repo rules), then this file.
+Read `AGENTS.md` first (repo rules), then [GOTCHAS.md](GOTCHAS.md) (the traps), then this file.
 
 **The tree is clean.** MSVC and clang-cl both build with 0 warnings; 17/17 C
 tests, 11,490 C++ checks and the bench `--checks` pass on both. The user's
