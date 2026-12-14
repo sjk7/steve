@@ -646,7 +646,7 @@ uint32_t mystr_ends_with_nocase(const MyStr* s, const char* suffix);
 // The pieces mystr_split gives, each copied out as a string of its own in
 // `arena` (interned with MYSTR_SPLIT_INTERN: equal pieces are then one
 // string, so their pointers are equal), in an array of `*count` pointers.
-// The failed string (see mystr_ok) if `sep` is empty or they do not fit.
+// NULL (see mymem_last_error) if `sep` is empty or they do not fit.
 MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
                          uint32_t* count, uint32_t flags);
 

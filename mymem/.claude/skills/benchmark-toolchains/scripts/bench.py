@@ -2,6 +2,13 @@
 """Five timed runs of a built benchmark, one at a time, each reported.
 
     bench.py <mystr_bench_test> <runs-dir> [runs=5] [--timeout SECS]
+             [--cores 0,1]
+
+--cores (or the env var MYMEM_BENCH_CORES) pins this process, and so the
+benchmark it starts, to those cores: Linux sched_setaffinity, Windows
+SetProcessAffinityMask. Best effort; macOS has no affinity and ignores it.
+The convention: the Str-vs-std::string bench on core 2, every other test and
+bench on cores 0 and 1, so they can all run at once.
 
 Runs `--checks` first (it must print nothing and exit 0), then writes
 run1.txt .. runN.txt. After every run it prints and flushes one line, so the
@@ -22,6 +29,11 @@ if '--timeout' in args:
     j = args.index('--timeout')
     timeout = int(args[j + 1])
     del args[j:j + 2]
+cores = os.environ.get('MYMEM_BENCH_CORES', '')
+if '--cores' in args:
+    j = args.index('--cores')
+    cores = args[j + 1]
+    del args[j:j + 2]
 exe, d = args[0], args[1]
 runs = int(args[2]) if len(args) > 2 else 5
 
@@ -30,6 +42,29 @@ def say(msg):
     print(msg, flush=True)
 
 
+def pin(spec):
+    ids = {int(c) for c in spec.split(',') if c.strip()}
+    if not ids:
+        return
+    try:
+        if hasattr(os, 'sched_setaffinity'):
+            os.sched_setaffinity(0, ids)
+        elif sys.platform == 'win32':
+            import ctypes
+            mask = sum(1 << c for c in ids)
+            k = ctypes.windll.kernel32
+            k.SetProcessAffinityMask(k.GetCurrentProcess(),
+                                     ctypes.c_size_t(mask))
+        else:
+            say(f'pin: not supported on {sys.platform}, ignored')
+            return
+        say(f'pinned to cores {sorted(ids)}')
+    except (OSError, ValueError, AttributeError) as e:
+        say(f'pin: failed ({e}), running unpinned')
+
+
+if cores:
+    pin(cores)
 os.makedirs(d, exist_ok=True)
 for name in os.listdir(d):
     if name.startswith('run') or name == 'progress.txt':
