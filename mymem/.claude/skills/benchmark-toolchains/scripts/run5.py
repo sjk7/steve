@@ -90,8 +90,6 @@ def make_page(d, page, title, env_lines):
            '\n## 64-byte pieces\n\n', wf(tsv, 'std', RUNS, '64'),
            '\n## 8-byte pieces (SSO)\n\n', wf(tsv, 'std', RUNS, '8'),
            '\n## Operations std::string has no single call for\n\n',
-           'The std side is the loop a caller would write (a find loop, a '
-           'string_view trim, a split loop).\n',
            '\n### Losses\n\n', wf('--losses', '--composed', tsv, 'std', RUNS, '64', '8'),
            '\n### 64-byte pieces\n\n', wf('--composed', tsv, 'std', RUNS, '64'),
            '\n### 8-byte pieces (SSO)\n\n', wf('--composed', tsv, 'std', RUNS, '8')]

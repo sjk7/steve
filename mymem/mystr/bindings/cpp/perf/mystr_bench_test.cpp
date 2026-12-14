@@ -1601,6 +1601,23 @@ std::size_t std_count(const std::string& s, const char* needle) {
 SEARCH_ROW(count, 1 + (uint64_t)mystr_count(s, "x"),
            1 + (uint64_t)std_count(s, "x"))
 
+// The same find loop as std_count, written over mystr's own search: what the
+// library's count saves over a caller's loop, with the string type the only
+// difference from the std row.
+uint32_t hand_count(const MyStr* s, const char* needle) {
+
+    const uint32_t len = (uint32_t)std::strlen(needle);
+    uint32_t count = 0;
+    for (MyPos at = mystr_find(s, needle); mystr_pos_found(at);
+         at = mystr_find_from(s, mystr_pos(at.v + len), needle)) {
+        ++count;
+    }
+    return count;
+}
+
+SEARCH_ROW(count_loop, 1 + (uint64_t)hand_count(s, "x"),
+           1 + (uint64_t)std_count(s, "x"))
+
 // --- Compares of neighbours, as the eq and cmp rows --------------------------
 
 inline unsigned char fold_ascii(unsigned char c) {
@@ -2039,6 +2056,19 @@ VIEW_ROW(sub, strs, bench.pieces,
          mystr_sub(s, mystr_pos(2), (uint32_t)bench.piece_size / 2),
          s.substr(2, (std::size_t)bench.piece_size / 2))
 STRING_VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s), std_trim(s))
+
+// std_trim's find_first_not_of / find_last_not_of, as mystr's own search calls.
+MyStrView hand_trim(const MyStr* s) {
+
+    const MyPos b = mystr_find_not_any(s, kSpace);
+    if (!mystr_pos_found(b)) {
+        return mystr_sub(s, mystr_pos(0), 0);
+    }
+    const MyPos e = mystr_rfind_not_any(s, kSpace);
+    return mystr_sub(s, b, e.v - b.v + 1);
+}
+
+STRING_VIEW_ROW(trim_loop, padded_strs, bench.padded, hand_trim(s), std_trim(s))
 STRING_VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),
                 std_trim_left(s))
 STRING_VIEW_ROW(trim_right, padded_strs, bench.padded, mystr_trim_right(s),
@@ -4173,6 +4203,10 @@ int bench_main(int argc, char** argv) {
          ends_with_miss_std,
          0},
         {"count vs find loop", count_mystr, count_std, 0},
+        {"count (same find loop on mystr) vs find loop",
+         count_loop_mystr,
+         count_loop_std,
+         0},
         {"eq_cstr vs == const char*", eq_cstr_mystr, eq_cstr_std, 0},
         {"eq_nocase vs std::equal", eq_nocase_mystr, eq_nocase_std, 0},
         {"cmp_nocase vs lexicographical_compare",
@@ -4224,6 +4258,10 @@ int bench_main(int argc, char** argv) {
         {"sub vs string_view::substr", sub_mystr, sub_std, 0},
         {"sub vs string_view::substr [Str]", sub_view_cpp, sub_std, 0},
         {"trim vs string_view trim", trim_mystr, trim_std, 0},
+        {"trim (same find_first_not_of loop on mystr) vs string_view trim",
+         trim_loop_mystr,
+         trim_loop_std,
+         0},
         {"trim vs string_view trim [Str]", trim_cpp, trim_std, 0},
         {"trim_left vs string_view trim", trim_left_mystr, trim_left_std, 0},
         {"trim_left vs string_view trim [Str]",
