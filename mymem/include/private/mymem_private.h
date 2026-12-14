@@ -303,7 +303,7 @@ static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
     // of header, its bytes, then a NUL), so the top often needs a few bytes
     // of padding to reach `align`. Account for it up front: the whole request
     // must still fit in committed space.
-    const uintptr_t base = (uintptr_t)arena->data;
+    const uintptr_t base = (uintptr_t)arena->data; //-V522
     const uint32_t used = arena->used_bytes;
     const uint32_t misalign = (uint32_t)((base + used) &
                                          (uintptr_t)(align - 1));

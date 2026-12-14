@@ -26,6 +26,7 @@ int mymem_slice_test_main(void) {
 
     MySlice* all = mymem_slice_at(a, mymem_offset(0), 12);
     MySlice* world = mymem_slice_at(a, mymem_offset(7), 5);
+    assert(all != NULL && world != NULL); /* before they are used below */
     MySlice* empty = mymem_slice_at(a, mymem_offset(12), 0);
     MySlice* str = mymem_slice_str(a, "hello");
     MySlice* all2 = mymem_slice_str(a, "hello, world");

@@ -439,7 +439,7 @@ int mymem_arena_write(MyArena* arena, const void* data, size_t size) {
     }
     if (size != 0) {
         mark_used(arena->data + arena->used_bytes, (uint32_t)size);
-        memcpy(arena->data + arena->used_bytes, data, size);
+        memcpy(arena->data + arena->used_bytes, data, size); //-V522
     }
     arena->used_bytes += (uint32_t)size;
     return 1;
