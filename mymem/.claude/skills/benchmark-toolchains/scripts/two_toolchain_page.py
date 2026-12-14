@@ -49,9 +49,13 @@ def loss(r):
     return sp(r) < 1.0 and best(r) < 1.0
 
 
-def cells(r):
+def cells(r, ms=False):
     if r is None:
         return ['-'] * 4
+    if ms:
+        r = list(r)
+        r[2] = f'{float(r[2]) / 1e6:.1f} ms'
+        r[3] = f'{float(r[3]) / 1e6:.1f} ms'
     mark = '†' if sp(r) < 1.0 and best(r) >= 1.0 else ''
     s = f'{r[4]}{mark}'
     s = f'**{s}**' if loss(r) else s
@@ -76,7 +80,8 @@ def main():
         f'{n} mystr ns | {n} std ns | {n} speedup | {n} range'
         for n in (na, nb)) + ' |\n|---|' + '---:|' * 8 + '\n')
     for size, label in (('64', '64-byte pieces'), ('8', '8-byte pieces (SSO)')):
-        ops = [k[1] for k in keys if k[0] == size]
+        ops = [k[1] for k in keys if k[0] == size
+               and not k[1].startswith('shakespeare')]
         def worst(op):
             return min(sp(r) for r in (a.get((size, op)), b.get((size, op)))
                        if r is not None)
@@ -91,6 +96,19 @@ def main():
         out.append(head + ''.join(row(op) for op in lost) if lost
                    else 'None.\n')
         out.append(f'\n## {label}\n\n' + head + ''.join(row(op) for op in ops))
+    shake = [k for k in keys if k[1].startswith('shakespeare')]
+    if shake:
+        shake.sort(key=lambda k: min(sp(r) for r in (a.get(k), b.get(k))
+                                     if r is not None))
+        out.append('\n## Splitting shakespeare.txt (5.5 MB) by space\n\n'
+                   'Per whole file, not per piece. Every row on both sides '
+                   'produces the same pieces (checked: same count and same '
+                   'content sums). Views make no strings; the string rows '
+                   'make one per piece; interned makes one per distinct '
+                   'word, against std::unordered_set.\n\n' + head.replace(' ns', ' time'))
+        for k in shake:
+            out.append('| ' + ' | '.join([k[1]] + cells(a.get(k), True)
+                                          + cells(b.get(k), True)) + ' |\n')
     with open(page, 'w', encoding='utf-8', newline='\n') as f:
         f.write(''.join(out))
 
