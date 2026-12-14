@@ -85,14 +85,21 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   the configure line in the script's header. A build command that prints
   nothing may be failing silently: check the exit code and the library
   timestamps, not just a count of warning lines.
-- **IntelliSense `cannot open source file "vcruntime.h"`.** The repo-root
-  `.vscode/c_cpp_properties.json` had pinned the old
-  `...\Visual Studio\18\BuildTools` MSVC folder, which is now empty, so the
-  C/C++ extension found neither `vcruntime.h` nor `vcruntime_string.h`. It now
-  names `E:\VS2026` (what `vswhere` returns); when VS moves or updates, take
-  the path from `vswhere` rather than the old folder. A file only loads the
-  extension's config when `compileCommands` is empty and no nearer `.vscode`
-  folder supplies one (none here).
+- **IntelliSense `cannot open source file` in this repo.** The C/C++ extension
+  reads only the repo-root `.vscode/c_cpp_properties.json` (there is no nearer
+  one, and `compileCommands` must stay empty or that file wins). Two bugs
+  there, both fixed. Its `compilerPath`/MSVC include folder named
+  `...\Visual Studio\18\BuildTools`, which is now empty, so `vcruntime.h` and
+  `vcruntime_string.h` were missing: it now names `E:\VS2026`, which is what
+  `vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+  -property installationPath` returns; take the path from there when VS moves
+  or updates, never the old folder. And its includePath lacked the
+  `include/private` and `mystr/include/private` folders and `mystr/src`, so
+  `#include "mymem_private.h"`, `"mystr_private.h"` and
+  `"mystr_sort_impl.h"` failed. Every folder that holds a header is now on
+  it; adding a header in a new folder means adding that folder too (the
+  `perf/rapidstring` bench's `rapidstring.h` is fetched by CMake and is the
+  one deliberate exception).
 - **PVS-Studio triage (reports so far).** Fixed: self-comparisons in tests and
   examples (V501/V678), always-true/false terms (V547/V560), `n - skip <= 19`
   (V658), identical printf cases merged (V1037). **Not bugs, do not chase:**
