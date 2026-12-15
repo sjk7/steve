@@ -1,9 +1,14 @@
-# The tests, on every commit and pull request: MSVC (Windows) and macOS, each
-# in Debug and Release. Linux (gcc) is left out until it builds clean: add
-# ubuntu-latest to the matrix, with name: Linux, when it does. Tests only: the
-# comparison benchmarks are not built. The format tests are left out because
-# they depend on the clang-format version, which differs between a runner and
-# a developer.
+# The tests, on every commit and pull request: MSVC (Windows), clang on
+# macOS and GCC on Ubuntu, each in Debug and Release, and clang-cl (Windows)
+# in Release. The format tests are left out because they depend on the
+# clang-format version, which differs between a runner and a developer.
+#
+# Each Release job also builds the comparison benchmarks (C++23) and makes
+# its two pages, as the benchmark skill does locally: the C API page
+# (c_<bench>.md, five runs, run5.py) and the mystr::Str page
+# (str_<bench>.md, str_vs_std_bench). They are uploaded as the artifact
+# perf-<bench>, not committed: a runner is a shared VM, so its timings are
+# noisier than the local pages in mymem/perf/ and not comparable with them.
 name: tests
 
 on:
@@ -17,26 +22,97 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        config: [Debug, Release]
         include:
-          - os: windows-latest
-            name: MSVC
-          - os: macos-latest
-            name: macOS
+          - { name: MSVC, os: windows-latest, config: Debug }
+          - { name: MSVC, os: windows-latest, config: Release, bench: msvc }
+          - { name: clang-cl, os: windows-latest, config: Release, bench: clangcli, clang_cl: true }
+          - { name: macOS clang, os: macos-latest, config: Debug }
+          - { name: macOS clang, os: macos-latest, config: Release, bench: mac }
+          - { name: Linux GCC, os: ubuntu-latest, config: Debug }
+          - { name: Linux GCC, os: ubuntu-latest, config: Release, bench: gcc_linux }
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        if: matrix.bench
+        with:
+          python-version: '3.x'
+
+      # clang-cl builds with Ninja inside the Visual Studio environment, with
+      # LLVM's bin first on PATH, as scripts/windows/build_clang_cl.bat does.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.clang_cl
+        with:
+          arch: x64
+
+      # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
+      - name: Configure (clang-cl)
+        if: matrix.clang_cl
+        shell: pwsh
+        run: >
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH";
+          cmake -S mymem -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+          -DMYMEM_BUILD_BENCHMARKS=ON
+          -DMYMEM_BENCH_CXX_STANDARD=23
+          -DMYMEM_FORMAT_ON_BUILD=OFF
+
       - name: Configure
+        if: ${{ !matrix.clang_cl }}
         run: >
           cmake -S mymem -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-          -DMYMEM_BUILD_BENCHMARKS=OFF
+          -DMYMEM_BUILD_BENCHMARKS=${{ matrix.bench && 'ON' || 'OFF' }}
+          -DMYMEM_BENCH_CXX_STANDARD=23
           -DMYMEM_FORMAT_ON_BUILD=OFF
 
+      - name: Build (clang-cl)
+        if: matrix.clang_cl
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          cmake --build build
+
       - name: Build
+        if: ${{ !matrix.clang_cl }}
         run: cmake --build build --config ${{ matrix.config }}
 
       # One at a time: some examples write files in the working directory.
       - name: Test
         run: ctest --test-dir build -C ${{ matrix.config }} -E "^format" --output-on-failure --timeout 600
+
+      # The benchmark checks first (both sides must make the same bytes),
+      # then five timed runs of each program and the pages. The Shakespeare
+      # text is in the repo (mystr/testdata); the file rows write to the OS
+      # temp folder.
+      - name: Benchmark pages
+        if: matrix.bench
+        shell: bash
+        working-directory: mymem
+        run: |
+          set -e
+          S=.claude/skills/benchmark-toolchains/scripts
+          OUT="$(cd "$RUNNER_TEMP" && pwd)/perf"
+          mkdir -p "$OUT/runs/c" "$OUT/runs/str"
+          exe() { find ../build -type f \( -name "$1" -o -name "$1.exe" \) | head -1; }
+          C_EXE=$(exe mystr_bench_test)
+          STR_EXE=$(exe str_vs_std_bench)
+          CXX=$(sed -En 's/^set\(CMAKE_CXX_COMPILER_(ID|VERSION) "(.*)"\)/\2/p' \
+                ../build/CMakeFiles/*/CMakeCXXCompiler.cmake | head -2 | tr '\n' ' ')
+          ENV="GitHub Actions ${{ matrix.os }} runner ($RUNNER_ARCH), ${CXX}(a shared VM: noisier than a local machine). Release, LTO on, C++23."
+          TITLE="${{ matrix.name }}, CI, C++23"
+          python -u $S/run5.py "$C_EXE" "$OUT/runs/c" "$OUT/c_${{ matrix.bench }}.md" \
+            "mystr vs std::string - $TITLE" "$ENV"
+          python -u $S/bench.py "$STR_EXE" "$OUT/runs/str" 5
+          python $S/median_runs.py "$OUT/runs/str" > "$OUT/runs/str/runs.tsv"
+          python $S/str_page.py "$OUT/runs/str" "$OUT/str_${{ matrix.bench }}.md" \
+            "mystr::Str vs std::string - $TITLE" "$ENV Program str_vs_std_bench." \
+            "[Str]" "shakespeare"
+          grep -h -A4 "Losses" "$OUT"/*.md
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.bench
+        with:
+          name: perf-${{ matrix.bench }}
+          path: ${{ runner.temp }}/perf
