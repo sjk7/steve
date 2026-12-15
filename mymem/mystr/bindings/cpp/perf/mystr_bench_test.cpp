@@ -3558,8 +3558,21 @@ struct Row {
 
 // --- Checks: the two sides make the same bytes ------------------------------
 
+// With MYSTR_BENCH_TRACE set, each part of the checks names itself on
+// stderr before it runs, so a check that hangs (as on native Windows CI)
+// shows where. Silent otherwise.
+void check_step(const char* what) {
+
+    static const bool trace = std::getenv("MYSTR_BENCH_TRACE") != NULL;
+    if (trace) {
+        std::fprintf(stderr, "check: %s\n", what);
+        std::fflush(stderr);
+    }
+}
+
 int run_checks() {
 
+    check_step("start");
     MyArena* a = mymem_arena_create(4u * MYMEM_MIB);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_bench_test: %s\n", mymem_last_error());
@@ -3567,6 +3580,7 @@ int run_checks() {
     }
     int fails = 0;
 
+    check_step("Builders.");
     // Builders.
     std::string ref;
     MyStrBuilder* b = mystr_builder_begin(a);
@@ -3584,6 +3598,7 @@ int run_checks() {
     }
     mymem_arena_clear(a);
 
+    check_step("Fmt, against the same expression the std side uses.");
     // Fmt, against the same expression the std side uses.
     const long v = 42;
     const long item = v % kPieceMax; //-V1064 (v is small on purpose)
@@ -3605,6 +3620,7 @@ int run_checks() {
         std::fprintf(stderr, "  concat disagrees with to_string\n");
         ++fails;
     }
+    check_step("numbers");
     for (long i = 0; i < 2000; ++i) {
         mymem_arena_clear(a);
         const MyStr* n32 = mystr_from_i32(a, number32_for(i));
@@ -3631,6 +3647,7 @@ int run_checks() {
         for (long sz : sizes) {
             Bench bench(sz, 300);
             int bad = 0;
+            check_step("size");
             // Every set walked side by side with the std strings.
             const MyStr* s = mystr_first(bench.strs);
             const MyStr* p = NULL;
@@ -3643,6 +3660,7 @@ int run_checks() {
                 const std::string& t = bench.pieces[i];
                 bad += !mystr_ok(s) || mystr_sv(s) != t;
                 const char* needles[] = {"xxy", "k", ":", "x", "xx", ""};
+                check_step("needles");
                 for (const char* nd : needles) {
                     const std::size_t f = t.find(nd);
                     const std::size_t r = t.rfind(nd);
@@ -3676,6 +3694,7 @@ int run_checks() {
                 }
                 const MyStr* up = mystr_to_upper(a, s);
                 std::string want = t;
+                check_step("want");
                 for (char& c : want) {
                     c = (char)upper_ascii((unsigned char)c);
                 }
@@ -3701,6 +3720,7 @@ int run_checks() {
                 uint32_t count = 0;
                 MyStrView* parts = mystr_split(a, csv_s, ",", &count);
                 std::vector<std::string_view> want_parts;
+                check_step("block 3719");
                 {
                     const std::string_view cs = bench.csv[i];
                     std::size_t pos = 0;
@@ -3718,12 +3738,14 @@ int run_checks() {
                     }
                 }
                 bad += parts == NULL || count != want_parts.size();
+                check_step("k loop");
                 for (uint32_t k = 0;
                      parts != NULL && k < count && k < want_parts.size();
                      ++k) {
                     bad += std::string_view((const char*)parts[k].data,
                                             parts[k].len) != want_parts[k];
                 }
+                check_step("batch A");
                 // Batch A, each against the std code its row times.
                 const auto same = [](const MyStr* m, const std::string& w) {
                     return m != NULL && mystr_sv(m) == w;
@@ -3732,6 +3754,7 @@ int run_checks() {
                     return std::string_view((const char*)vd.data, vd.len);
                 };
 #ifdef HAVE_STRING_VIEW
+                check_step("C++ wrapper");
                 // The C++ wrapper, on each set, against the same std code.
                 {
                     // MyArena is opaque here: the wrapper makes one.
@@ -3811,6 +3834,7 @@ int run_checks() {
                 bad += !same(mystr_replace_char(a, s, 'x', 'y'),
                              std_replace_char(t, 'x', 'y'));
                 const char* seps[] = {":", "#", "x", "xx"};
+                check_step("seps");
                 for (const char* sep : seps) {
                     MyCut cc;
                     const std::string_view tv2 = t;
@@ -3834,6 +3858,7 @@ int run_checks() {
                 bad += sv(mystr_trim_chars(ps, " \n")) !=
                        std_trim_set(bench.padded[i], " \n");
                 const char* folded[] = {":X", "XXY", "K", "Q", "XX", "XY"};
+                check_step("folded");
                 for (const char* nd : folded) {
                     bad += mystr_find_nocase(s, nd).v !=
                            (uint32_t)std_find_nocase(t, nd);
@@ -3842,6 +3867,7 @@ int run_checks() {
                     bad += mystr_ends_with_nocase(s, nd) !=
                            (uint32_t)std_ends_with_nocase(t, nd);
                 }
+                check_step("tails");
                 // The rows time these needles: a hit (the pieces end in
                 // "xx") and a miss.
                 const char* const tails[] = {"XX", "XY"};
@@ -3851,6 +3877,7 @@ int run_checks() {
                 }
                 bad += mystr_rfind_any(s, ":;").v !=
                        (uint32_t)t.find_last_of(":;");
+                check_step("block 3869");
                 {
                     uint32_t wn = 0;
                     MyStrView* w = mystr_fields(a, bench.word_strs_at[i], &wn);
@@ -3904,6 +3931,7 @@ int run_checks() {
                         bad += mystr_sv(istr[k]) != want_parts[k];
                     }
                 }
+                check_step("batch B");
                 // Batch B, each against the std code its row times.
                 bad += mystr_utf8_valid(s) != (uint32_t)std_utf8_valid(t);
                 bad += mystr_utf8_len(s) != (uint32_t)std_utf8_len(t);
@@ -3922,6 +3950,7 @@ int run_checks() {
                     bad += mystr_cmp_natural(p, s) !=
                            std_cmp_natural(bench.pieces[i - 1], t);
                 }
+                check_step("batch C");
                 // Batch C, each against the std code its row times.
                 bad += !same(mystr_to_base64(a, s), std_to_base64(t));
                 bad += !same(mystr_from_base64(a, bench.b64_strs_at[i]), t);
@@ -3947,6 +3976,7 @@ int run_checks() {
                 csv_s = mystr_next(bench.csv_strs, csv_s);
             }
             bad += s != NULL; // the walk ends where the strings do
+            check_step("join");
             // join, against the std loop.
             const MyStr* j = mystr_join(a, bench.join_parts, 8, ", ");
             std::string jw;
@@ -3967,6 +3997,7 @@ int run_checks() {
     }
     mymem_arena_clear(a);
 
+    check_step("The text split by space: the same pieces, in the same order,");
     // The text split by space: the same pieces, in the same order, on both
     // sides, and one string per distinct word when interned.
     if (shakespeare_ok()) {

@@ -24,8 +24,11 @@ on:
 jobs:
   diag:
     runs-on: windows-latest
+    env:
+      # Each part of --checks names itself on stderr before it runs.
+      MYSTR_BENCH_TRACE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: No crash dialogs
         shell: pwsh
