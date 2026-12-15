@@ -1827,6 +1827,32 @@ static void string_functions(void) {
             }
         }
     }
+    /* A suffix longer than the string made of the very bytes in front of
+     * its text (the end of its 12-byte header, then the text): a compare
+     * that reads before the text for a short string (GCC's branchless
+     * ends_with) finds them equal, and only the length must say no. */
+    {
+        static const char* const shorts[] = {
+            "", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg"};
+        for (int t = 0; t < (int)(sizeof shorts / sizeof shorts[0]); ++t) {
+            const MyStr* x = mystr_new(a, shorts[t]);
+            const uint32_t len = mystr_len(x);
+            assert(mystr_ok(x));
+            for (uint32_t n = len + 1; n <= 8; ++n) {
+                char suffix[9];
+                memcpy(suffix, mystr_cstr(x) + len - n, n);
+                suffix[n] = '\0';
+                /* A NUL among the header bytes would end the suffix early:
+                 * the length form takes the bytes as they are. */
+                assert(!mystr_ends_with_len(x, suffix, n));
+                assert(mystr_ends_with(x, suffix) ==
+                       (uint32_t)(strlen(suffix) <= len &&
+                                  memcmp(mystr_cstr(x) + len - strlen(suffix),
+                                         suffix,
+                                         strlen(suffix)) == 0));
+            }
+        }
+    }
     const MyStr* failed = mystr_from_hex(
         a, mystr_new(a, "zz")); /* a failed make */
     assert(!mystr_ok(failed));

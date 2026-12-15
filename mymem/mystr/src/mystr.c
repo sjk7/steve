@@ -2675,6 +2675,42 @@ MYSTR_HOT uint32_t mystr_ends_with(const MyStr* s, const char* suffix) {
 MYSTR_HOT_HELPER uint32_t ends_with_body(const MyStr* s, const char* suffix,
                                          size_t n) {
 
+#if defined(__GNUC__) && !defined(__clang__)
+    // GCC only: a suffix of 1 to 8 bytes with no branch on the length. The
+    // 12-byte header comes just before the bytes, so for a string shorter
+    // than the suffix the load is still inside the MyStr (from its header),
+    // and `len >= n` makes the answer 0. Measured with GCC 16 at 8 bytes:
+    // the branch and its constant were 0.7 ns against std's 0.6.
+    if (n - 1 < 8) {
+        const uint32_t len = s->head.len;
+        const char* tail = (const char*)s + offsetof(MyStr, bytes) + len - n;
+        uint32_t eq = 0;
+        if (n >= 4) {
+            uint32_t a0 = 0;
+            uint32_t a1 = 0;
+            uint32_t b0 = 0;
+            uint32_t b1 = 0;
+            memcpy(&a0, tail, 4);
+            memcpy(&a1, tail + n - 4, 4);
+            memcpy(&b0, suffix, 4);
+            memcpy(&b1, suffix + n - 4, 4);
+            eq = ((a0 ^ b0) | (a1 ^ b1)) == 0;
+        } else if (n >= 2) {
+            uint16_t a0 = 0;
+            uint16_t a1 = 0;
+            uint16_t b0 = 0;
+            uint16_t b1 = 0;
+            memcpy(&a0, tail, 2);
+            memcpy(&a1, tail + n - 2, 2);
+            memcpy(&b0, suffix, 2);
+            memcpy(&b1, suffix + n - 2, 2);
+            eq = ((a0 ^ b0) | (a1 ^ b1)) == 0;
+        } else {
+            eq = *tail == *suffix;
+        }
+        return eq & (uint32_t)(len >= n);
+    }
+#endif
     if (n > s->head.len) {
         return 0;
     }
