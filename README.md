@@ -17,6 +17,10 @@ Benchmarks against `std::string`, per toolchain:
 - **GCC on macOS:** [C API](mymem/perf/c_gcc_mac.md), [mystr::Str](mymem/perf/str_gcc_mac.md)
 - **GCC on Ubuntu** (x86-64, timed on a GitHub Actions runner): [C API](mymem/perf/c_gcc_linux.md), [mystr::Str](mymem/perf/str_gcc_linux.md)
 
+String map (`mystr_map` vs `std::unordered_map`):
+
+- **clang on macOS:** [map](mymem/perf/map_mac.md)
+
 Static analysis: see [SAST Tools](#sast-tools).
 
 ## Arena (C)
