@@ -307,6 +307,9 @@ static int table_holds(const MyStrMap* map, const MyStrMapTable* t,
             return 0; // a bit past the last slot
         }
     }
+    if (t->count >= t->slots) {
+        return 0; // no empty slot: a probe would never end
+    }
     uint32_t occupied = 0;
     for (uint32_t i = 0; i < t->slots; ++i) {
         const MyStrMapSlot* slot = &t->entries[i];
