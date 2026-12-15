@@ -347,9 +347,12 @@ uint32_t mystr_map_put(MyStrMap* map, const MyStr* key, MyStrMapValue value) {
             t->entries[i.v].value = value;
             return 1;
         }
-        // A put that would take the load factor past 70% grows first, so
-        // the new entry goes straight into the bigger table.
-        if ((uint64_t)(t->count + 1) * 10 >= (uint64_t)t->slots * 7) {
+        // A put that would take the load factor past 80% grows first, so
+        // the new entry goes straight into the bigger table. The higher
+        // ceiling keeps the table half the size at 50,000 entries (65,536
+        // slots instead of 131,072), which is what makes iteration fast;
+        // linear probing still keeps lookups within a few probes.
+        if ((uint64_t)(t->count + 1) * 10 >= (uint64_t)t->slots * 8) {
             if (!grow_table(map)) {
                 return 0;
             }
