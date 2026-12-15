@@ -76,6 +76,12 @@ def make_page(d, page, title, env_lines):
     last = max(f for f in os.listdir(d) if f.startswith('run') and f.endswith('.txt'))
     en = os.stat(os.path.join(d, last)).st_mtime
     stamp = datetime.datetime.fromtimestamp
+    # The CPU, unless the env lines already name it (CI's do): the std side's
+    # vector paths depend on it (the MSVC STL takes AVX2 / SSE4.2 paths only
+    # where the CPU has them), so a page without it cannot be compared.
+    cpu = py('cpu_name.py').strip()
+    if cpu and cpu not in env_lines:
+        env_lines = f'{env_lines} CPU: {cpu}.'
     out = [f'# {title}\n\n',
            f'Date {datetime.datetime.now():%Y-%m-%d %H:%M}. {env_lines}\n',
            f'Runs made {stamp(st):%Y-%m-%d %H:%M:%S} to '

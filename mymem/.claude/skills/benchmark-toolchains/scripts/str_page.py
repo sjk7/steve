@@ -55,6 +55,14 @@ def main():
     if not rows:
         sys.exit(f'no rows carry {labels} in {runs}/runs.tsv')
 
+    # The CPU, unless the env lines already name it (as run5.py).
+    import subprocess
+    cpu = subprocess.run([sys.executable,
+                          os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       'cpu_name.py')],
+                         capture_output=True, text=True).stdout.strip()
+    if cpu and cpu not in env_lines:
+        env_lines = f'{env_lines} CPU: {cpu}.'
     stamp = datetime.datetime.fromtimestamp
     first = stamp(os.stat(os.path.join(runs, 'run1.txt')).st_mtime)
     last = stamp(os.stat(os.path.join(runs, 'run5.txt')).st_mtime)
