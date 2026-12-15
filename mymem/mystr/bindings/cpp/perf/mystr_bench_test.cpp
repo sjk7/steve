@@ -3100,6 +3100,66 @@ static bool std_map_build(Bench& bench, const MapKeys& q, long n) {
     return true;
 }
 
+// A built map, ready for the lookup rows to time only the operation. The
+// synthetic rows cache one per bench (piece size) and call count; the
+// building (key copies, inserts) happens here, once, not on every timed
+// call. The mutating remove rows rebuild it after they run, so the next
+// call finds a whole map again.
+struct BuiltMap {
+    MyArena* arena;
+    MyStrMap map;
+    const MyStr** keys;
+    std::unordered_map<std::string, uint64_t> std_map;
+    const Bench* owner;
+    long n;
+    long piece_size;
+};
+
+static void built_map_release(BuiltMap* b) {
+
+    if (b->arena != NULL) {
+        mymem_arena_destroy(b->arena);
+        b->arena = NULL;
+    }
+    b->keys = NULL;
+    b->std_map.clear();
+}
+
+static bool built_map_matches(const BuiltMap* b, const Bench& bench, long n) {
+
+    return b->owner == &bench && b->n == n && b->piece_size == bench.piece_size;
+}
+
+static bool built_map_build_synthetic(BuiltMap* b, Bench& bench, long n) {
+
+    map_keys_once(bench, &g_map_keys, n);
+    b->owner = &bench;
+    b->n = n;
+    b->piece_size = bench.piece_size;
+    b->arena = start_arena((std::size_t)map_bytes_for(bench, n));
+    if (!map_build(bench, b->arena, &b->map, g_map_keys, n, &b->keys)) {
+        return false;
+    }
+    b->std_map.clear();
+    b->std_map.reserve((std::size_t)n);
+    for (long i = 0; i < n; ++i) {
+        b->std_map.emplace(*map_std_key(g_map_keys, i), (uint64_t)i + 1);
+    }
+    return true;
+}
+
+static BuiltMap* built_map_get(Bench& bench, long n) {
+
+    static BuiltMap cache = {NULL, {}, NULL, {}, NULL, 0, 0};
+    if (!built_map_matches(&cache, bench, n)) {
+        built_map_release(&cache);
+        if (!built_map_build_synthetic(&cache, bench, n)) {
+            return NULL;
+        }
+    }
+    return &cache;
+}
+
 uint64_t map_insert_mystr(Bench& bench, long n) {
 
     map_keys_once(bench, &g_map_keys, n);
@@ -3131,58 +3191,56 @@ uint64_t map_insert_std(Bench& bench, long n) {
 
 uint64_t map_find_hit_mystr(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
-    MyStrMap map;
-    const MyStr** keys = NULL;
-    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         MyStrMapValue v;
-        if (mystr_map_get(&map, keys[i], &v) == 0) {
+        if (mystr_map_get(&b->map, b->keys[i], &v) == 0) {
             continue;
         }
         sum += v.v;
     }
-    return sum + (uint64_t)mystr_map_len(&map) + 1;
+    return sum + (uint64_t)mystr_map_len(&b->map) + 1;
 }
 
 uint64_t map_find_hit_std(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    if (!std_map_build(bench, g_map_keys, n)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const auto it = bench.umap.find(*map_std_key(g_map_keys, i));
-        if (it == bench.umap.end()) {
+        const auto it = b->std_map.find(*map_std_key(g_map_keys, i));
+        if (it == b->std_map.end()) {
             continue;
         }
         sum += it->second;
     }
     // Every key is in the map, so the count is what both sides make: the
     // sum cannot be zero, but the map-size term keeps a short run non-zero.
-    return sum + (uint64_t)bench.umap.size() + 1;
+    return sum + (uint64_t)b->std_map.size() + 1;
 }
 
 uint64_t map_find_miss_mystr(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
-    MyStrMap map;
-    const MyStr** keys = NULL;
-    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
+    // A lookup key need not live in the map's arena (only a stored key
+    // does), so these go in the per-call scratch arena: the cached map
+    // must not grow, and the construction cost matches std's std::string.
+    MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string missing = map_missing(*map_std_key(g_map_keys, i));
         const MyStr* key = mystr_new_exact(a, missing.data(), missing.size());
         MyStrMapValue v;
-        if (mystr_map_get(&map, key, &v) == 0) {
+        if (mystr_map_get(&b->map, key, &v) == 0) {
             sum += 1;
         }
     }
@@ -3191,64 +3249,68 @@ uint64_t map_find_miss_mystr(Bench& bench, long n) {
 
 uint64_t map_find_miss_std(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    if (!std_map_build(bench, g_map_keys, n)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         const std::string missing = map_missing(*map_std_key(g_map_keys, i));
-        if (bench.umap.find(missing) == bench.umap.end()) {
+        if (b->std_map.find(missing) == b->std_map.end()) {
             sum += 1;
         }
     }
     return sum + (uint64_t)n;
 }
 
+// The remove rows take every other entry and put those same entries back, so
+// the cached map is whole again for the next timed call. Both sides pay the
+// same half-restore; the row is "remove, then re-add what was removed".
 uint64_t map_remove_mystr(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
-    MyStrMap map;
-    const MyStr** keys = NULL;
-    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t removed = 0;
     for (long i = 0; i < n; i += 2) {
-        if (mystr_map_remove(&map, keys[i]) != 0) {
+        if (mystr_map_remove(&b->map, b->keys[i]) != 0) {
             ++removed;
         }
+    }
+    for (long i = 0; i < n; i += 2) {
+        (void)mystr_map_put(
+            &b->map, b->keys[i], mystr_map_value((uint64_t)i + 1));
     }
     return removed + (uint64_t)n;
 }
 
 uint64_t map_remove_std(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    if (!std_map_build(bench, g_map_keys, n)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t removed = 0;
     for (long i = 0; i < n; i += 2) {
-        removed += (uint64_t)bench.umap.erase(*map_std_key(g_map_keys, i));
+        removed += (uint64_t)b->std_map.erase(*map_std_key(g_map_keys, i));
+    }
+    for (long i = 0; i < n; i += 2) {
+        b->std_map.emplace(*map_std_key(g_map_keys, i), (uint64_t)i + 1);
     }
     return removed + (uint64_t)n;
 }
 
 uint64_t map_iter_mystr(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
-    MyStrMap map;
-    const MyStr** keys = NULL;
-    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
         MyStrMapWalk walk;
-        mystr_map_walk_begin(&map, &walk);
+        mystr_map_walk_begin(&b->map, &walk);
         const MyStr* key = NULL;
         MyStrMapValue v;
         MyStrMapIt it;
@@ -3256,18 +3318,18 @@ uint64_t map_iter_mystr(Bench& bench, long n) {
             sum += v.v;
         }
     }
-    return sum + (uint64_t)mystr_map_len(&map);
+    return sum + (uint64_t)mystr_map_len(&b->map);
 }
 
 uint64_t map_iter_std(Bench& bench, long n) {
 
-    map_keys_once(bench, &g_map_keys, n);
-    if (!std_map_build(bench, g_map_keys, n)) {
+    BuiltMap* b = built_map_get(bench, n);
+    if (b == NULL) {
         return 0;
     }
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
-        for (const auto& e : bench.umap) {
+        for (const auto& e : b->std_map) {
             sum += e.second;
         }
     }
@@ -3338,6 +3400,37 @@ static bool shake_map_build(const std::vector<std::string>& words, MyArena* a,
     return true;
 }
 
+// The Shakespeare words do not change between calls and have no remove
+// row, so the built maps are made once and reused; the rows time only their
+// operation. The lookup keys (and std's std::string) are still built per
+// call, in a per-call scratch arena on the mystr side.
+struct ShakeMap {
+    MyArena* arena;
+    MyStrMap map;
+    std::unordered_map<std::string, uint64_t> std_map;
+    bool built;
+};
+
+static ShakeMap* shake_map_get() {
+
+    static ShakeMap cache = {NULL, {}, {}, false};
+    if (cache.built) {
+        return &cache;
+    }
+    const std::vector<std::string>& words = shake_words_std();
+    cache.arena = start_arena(shakespeare_arena_bytes() * 2);
+    if (!shake_map_build(words, cache.arena, &cache.map)) {
+        return NULL;
+    }
+    cache.std_map.clear();
+    cache.std_map.reserve(words.size());
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        cache.std_map.emplace(words[i], (uint64_t)i + 1);
+    }
+    cache.built = true;
+    return &cache;
+}
+
 static bool shake_std_map_build(const std::vector<std::string>& words,
                                 Bench& bench) {
 
@@ -3371,84 +3464,91 @@ uint64_t shake_map_insert_std(Bench& bench, long) {
 uint64_t shake_map_find_hit_mystr(Bench& bench, long) {
 
     const std::vector<std::string>& words = shake_words_std();
-    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
-    MyStrMap map;
-    if (!shake_map_build(words, a, &map)) {
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
         return 0;
     }
+    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
     uint64_t sum = 0;
     for (const std::string& w : words) {
         const MyStr* key = mystr_new_exact(a, w.data(), w.size());
         MyStrMapValue v;
-        if (mystr_map_get(&map, key, &v) == 0) {
+        if (mystr_map_get(&m->map, key, &v) == 0) {
             return 0;
         }
         sum += 1; // every word is in the map; the hitters are the words
         (void)v;
     }
-    return sum + (uint64_t)map.count.v;
+    return sum + (uint64_t)m->map.count.v;
 }
 
 uint64_t shake_map_find_hit_std(Bench& bench, long) {
 
     const std::vector<std::string>& words = shake_words_std();
-    (void)shake_std_map_build(words, bench);
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
+        return 0;
+    }
+    (void)bench;
     uint64_t sum = 0;
     for (const std::string& w : words) {
-        if (bench.umap.find(w) == bench.umap.end()) {
+        if (m->std_map.find(w) == m->std_map.end()) {
             return 0;
         }
         sum += 1;
     }
-    return sum + (uint64_t)bench.umap.size();
+    return sum + (uint64_t)m->std_map.size();
 }
 
 uint64_t shake_map_find_miss_mystr(Bench& bench, long) {
 
     const std::vector<std::string>& words = shake_words_std();
-    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
-    MyStrMap map;
-    if (!shake_map_build(words, a, &map)) {
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
         return 0;
     }
+    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
     uint64_t sum = 0;
     for (const std::string& w : words) {
         const std::string missing = map_missing(w);
         const MyStr* key = mystr_new_exact(a, missing.data(), missing.size());
         MyStrMapValue v;
-        if (mystr_map_get(&map, key, &v) == 0) {
+        if (mystr_map_get(&m->map, key, &v) == 0) {
             sum += 1;
         }
     }
-    return sum + (uint64_t)map.count.v;
+    return sum + (uint64_t)m->map.count.v;
 }
 
 uint64_t shake_map_find_miss_std(Bench& bench, long) {
 
     const std::vector<std::string>& words = shake_words_std();
-    (void)shake_std_map_build(words, bench);
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
+        return 0;
+    }
+    (void)bench;
     uint64_t sum = 0;
     for (const std::string& w : words) {
         const std::string missing = map_missing(w);
-        if (bench.umap.find(missing) == bench.umap.end()) {
+        if (m->std_map.find(missing) == m->std_map.end()) {
             sum += 1;
         }
     }
-    return sum + (uint64_t)bench.umap.size();
+    return sum + (uint64_t)m->std_map.size();
 }
 
 uint64_t shake_map_iter_mystr(Bench& bench, long) {
 
-    const std::vector<std::string>& words = shake_words_std();
-    MyArena* a = bench.scratch(shakespeare_arena_bytes() * 2);
-    MyStrMap map;
-    if (!shake_map_build(words, a, &map)) {
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
         return 0;
     }
+    (void)bench;
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
         MyStrMapWalk walk;
-        mystr_map_walk_begin(&map, &walk);
+        mystr_map_walk_begin(&m->map, &walk);
         const MyStr* key = NULL;
         MyStrMapValue v;
         MyStrMapIt it;
@@ -3456,21 +3556,24 @@ uint64_t shake_map_iter_mystr(Bench& bench, long) {
             sum += 1;
         }
     }
-    return sum + (uint64_t)map.count.v;
+    return sum + (uint64_t)m->map.count.v;
 }
 
 uint64_t shake_map_iter_std(Bench& bench, long) {
 
-    const std::vector<std::string>& words = shake_words_std();
-    (void)shake_std_map_build(words, bench);
+    ShakeMap* m = shake_map_get();
+    if (m == NULL) {
+        return 0;
+    }
+    (void)bench;
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
-        for (const auto& e : bench.umap) {
+        for (const auto& e : m->std_map) {
             sum += 1;
             (void)e;
         }
     }
-    return sum + (uint64_t)bench.umap.size();
+    return sum + (uint64_t)m->std_map.size();
 }
 
 // --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
