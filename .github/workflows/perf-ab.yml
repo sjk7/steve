@@ -76,7 +76,9 @@ jobs:
         run: |
           exe() { find "$1" -type f \( -name mystr_bench_test -o -name mystr_bench_test.exe \) | head -1; }
           OLD=$(exe build-old); NEW=$(exe build-new)
+          CPU=$(python mymem/.claude/skills/benchmark-toolchains/scripts/cpu_name.py)
+          echo "CPU: $CPU"
           "$NEW" --checks
           python -u mymem/.claude/skills/benchmark-toolchains/scripts/ab_rows.py \
             "$OLD" "$NEW" "$ROWS" ${{ inputs.rounds }} | tee ab.md
-          { echo "### ${{ inputs.label }} on ${{ inputs.os }}"; echo; cat ab.md; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ inputs.label }} on ${{ inputs.os }}, $CPU"; echo; cat ab.md; } >> "$GITHUB_STEP_SUMMARY"
