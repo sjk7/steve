@@ -214,9 +214,13 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # never runs for it, but the storage is not const, so GCC cannot
         # know. A pragma there is not honoured at link time; this is the
         # link step only, so compile-time warnings stay on.
+        # A bare -flto makes GCC compile the LTRANS partitions one at a time
+        # and warn so ("using serial compilation of N LTRANS jobs"); =auto
+        # runs them in parallel (make's jobserver, else one per core). The
+        # partitions, and so the code, are the same either way.
         if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
             target_link_options(mymem PUBLIC
-                $<${MYMEM_IF_LTO}:-Wno-stringop-overread>)
+                $<${MYMEM_IF_LTO}:-flto=auto -Wno-stringop-overread>)
         endif()
         # Apple's linker compiles the LTO code into a temporary /tmp/lto.o
         # and deletes it after the link, but that object is where the debug
