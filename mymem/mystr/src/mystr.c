@@ -3903,7 +3903,10 @@ static MyStr* replace_in(MyArena* arena, const MyStr* s, const char* from,
     uint32_t pos = 0;
     uint32_t done = 0;
 #ifdef MYSTR_SWAR
-    if (most > 1 && fn >= 2 && fn <= 8) {
+    // Only when a word step fits after the first match: a shorter string
+    // keeps that match, where entering found it again, a second find call
+    // per string (at 8 bytes most of the row).
+    if (most > 1 && fn >= 2 && fn <= 8 && at + 7 <= len - (uint32_t)fn) {
         // Many matches close together: candidates where the first and last
         // bytes of `from` both match, eight starts a word, each checked in
         // place, so there is no search call per match.
