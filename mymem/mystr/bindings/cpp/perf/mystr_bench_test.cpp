@@ -2981,17 +2981,20 @@ int shake_results_differ(Bench& bench) {
 
 uint64_t map_bytes_for(const Bench& bench, long n) {
 
-    return (uint64_t)n * 128 + (uint64_t)bench.piece_size * (uint64_t)n * 2;
+    // The first table alone (16 slots) is 272 bytes plus the key array and
+    // the key copies, so small call counts need a floor as well as the
+    // linear term.
+    const uint64_t linear = (uint64_t)n * 128 +
+                            (uint64_t)bench.piece_size * (uint64_t)n * 2;
+    return linear < 4096 ? 4096 : linear;
 }
 
 // A map key at index `i`: distinct from every other index and exactly
 // `piece_size` bytes, so the map has n entries, not 1000 (the harness's
-// pieces repeat every kPieceMax). Made once for all map rows and kept in
-// the arena for the row's lifetime: building keys is not part of the timed
-// operation.
+// pieces repeat every kPieceMax). The text is cached once for all map rows
+// (and the std side's unordered_map); the MyStr copies are made in the map's
+// own arena, because a map slot names its key by an offset into that arena.
 struct MapKeys {
-    MyArena* arena;
-    const MyStr** keys;
     std::vector<std::string> std_texts;
     const Bench* owner;
     long n;
@@ -3005,21 +3008,15 @@ static const std::string* map_std_key(const MapKeys& q, long i) {
 
 static bool map_keys_once(Bench& bench, MapKeys* q, long n) {
 
-    if (q->owner == &bench && q->n == n) {
+    // `Bench bench` is a new object per piece size at the same stack
+    // address, so the owner pointer alone cannot tell an old cache from a
+    // current one: compare what the keys depend on as well.
+    if (q->owner == &bench && q->n == n && q->piece_size == bench.piece_size) {
         return true;
     }
-    if (q->arena != NULL && q->owner != &bench) {
-        mymem_arena_destroy(q->arena);
-        q->arena = NULL;
-    }
     q->owner = &bench;
-    q->arena = start_arena((std::size_t)map_bytes_for(bench, n));
     q->n = n;
-    q->keys = (const MyStr**)mymem_arena_push(
-        q->arena,
-        sizeof(MyStr*),
-        mymem_count((std::size_t)n),
-        mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    q->piece_size = bench.piece_size;
     q->std_texts.clear();
     q->std_texts.reserve((std::size_t)n);
     for (long i = 0; i < n; ++i) {
@@ -3035,12 +3032,11 @@ static bool map_keys_once(Bench& bench, MapKeys* q, long n) {
             s.resize(total);
         }
         q->std_texts.push_back(s);
-        q->keys[i] = mystr_new_exact(q->arena, s.data(), s.size());
     }
     return true;
 }
 
-static MapKeys g_map_keys = {NULL, NULL, {}, NULL, 0, 0};
+static MapKeys g_map_keys = {{}, NULL, 0, 0};
 
 static uint64_t map_sum(const MyStrMap* map) {
 
@@ -3066,18 +3062,29 @@ std::string map_missing(const std::string& s) {
     return out;
 }
 
+// A key must live in the map's arena: its slot stores an offset into that
+// arena, not a pointer. Copy each cached text into `a` here, outside the
+// timed operation, and hand the array back for the lookup loops.
 static bool map_build(const Bench& bench, MyArena* a, MyStrMap* map,
-                      const MapKeys& q, long n) {
+                      const MapKeys& q, long n, const MyStr*** keys_out) {
 
-    if (mystr_map_init(map, a) == 0) {
+    const MyStr** keys = (const MyStr**)mymem_arena_push(
+        a,
+        sizeof(MyStr*),
+        mymem_count((std::size_t)n),
+        mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    if (keys == NULL || mystr_map_init(map, a) == 0) {
         return false;
     }
     for (long i = 0; i < n; ++i) {
-        if (mystr_map_put(map, q.keys[i], mystr_map_value((uint64_t)i + 1)) ==
-            0) {
+        const std::string* text = map_std_key(q, i);
+        const MyStr* key = mystr_new_exact(a, text->data(), text->size());
+        keys[i] = key;
+        if (mystr_map_put(map, key, mystr_map_value((uint64_t)i + 1)) == 0) {
             return false;
         }
     }
+    *keys_out = keys;
     (void)bench;
     return true;
 }
@@ -3102,9 +3109,9 @@ uint64_t map_insert_mystr(Bench& bench, long n) {
         return 0;
     }
     for (long i = 0; i < n; ++i) {
-        if (mystr_map_put(&map,
-                          g_map_keys.keys[i],
-                          mystr_map_value((uint64_t)i + 1)) == 0) {
+        const std::string* text = map_std_key(g_map_keys, i);
+        const MyStr* key = mystr_new_exact(a, text->data(), text->size());
+        if (mystr_map_put(&map, key, mystr_map_value((uint64_t)i + 1)) == 0) {
             return 0;
         }
     }
@@ -3127,13 +3134,14 @@ uint64_t map_find_hit_mystr(Bench& bench, long n) {
     map_keys_once(bench, &g_map_keys, n);
     MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
     MyStrMap map;
-    if (!map_build(bench, a, &map, g_map_keys, n)) {
+    const MyStr** keys = NULL;
+    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
         return 0;
     }
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         MyStrMapValue v;
-        if (mystr_map_get(&map, g_map_keys.keys[i], &v) == 0) {
+        if (mystr_map_get(&map, keys[i], &v) == 0) {
             continue;
         }
         sum += v.v;
@@ -3165,7 +3173,8 @@ uint64_t map_find_miss_mystr(Bench& bench, long n) {
     map_keys_once(bench, &g_map_keys, n);
     MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
     MyStrMap map;
-    if (!map_build(bench, a, &map, g_map_keys, n)) {
+    const MyStr** keys = NULL;
+    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
         return 0;
     }
     uint64_t sum = 0;
@@ -3201,12 +3210,13 @@ uint64_t map_remove_mystr(Bench& bench, long n) {
     map_keys_once(bench, &g_map_keys, n);
     MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
     MyStrMap map;
-    if (!map_build(bench, a, &map, g_map_keys, n)) {
+    const MyStr** keys = NULL;
+    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
         return 0;
     }
     uint64_t removed = 0;
     for (long i = 0; i < n; i += 2) {
-        if (mystr_map_remove(&map, g_map_keys.keys[i]) != 0) {
+        if (mystr_map_remove(&map, keys[i]) != 0) {
             ++removed;
         }
     }
@@ -3231,7 +3241,8 @@ uint64_t map_iter_mystr(Bench& bench, long n) {
     map_keys_once(bench, &g_map_keys, n);
     MyArena* a = bench.scratch((std::size_t)map_bytes_for(bench, n));
     MyStrMap map;
-    if (!map_build(bench, a, &map, g_map_keys, n)) {
+    const MyStr** keys = NULL;
+    if (!map_build(bench, a, &map, g_map_keys, n, &keys)) {
         return 0;
     }
     uint64_t sum = 0;
