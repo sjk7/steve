@@ -3237,16 +3237,16 @@ uint64_t map_iter_mystr(Bench& bench, long n) {
     }
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
-        for (MyStrMapIt it = mystr_map_first(&map); mystr_map_it_found(it);
-             it = mystr_map_next(&map, it)) {
-            MyStrMapValue v;
-            if (mystr_map_it_value(&map, it, &v) == 0) {
-                return 0;
-            }
+        MyStrMapWalk walk;
+        mystr_map_walk_begin(&map, &walk);
+        const MyStr* key = NULL;
+        MyStrMapValue v;
+        MyStrMapIt it;
+        while (mystr_map_walk_next(&walk, &key, &v, &it)) {
             sum += v.v;
         }
     }
-    return sum;
+    return sum + (uint64_t)mystr_map_len(&map);
 }
 
 uint64_t map_iter_std(Bench& bench, long n) {
@@ -3437,8 +3437,12 @@ uint64_t shake_map_iter_mystr(Bench& bench, long) {
     }
     uint64_t sum = 0;
     for (int round = 0; round < 4; ++round) {
-        for (MyStrMapIt it = mystr_map_first(&map); mystr_map_it_found(it);
-             it = mystr_map_next(&map, it)) {
+        MyStrMapWalk walk;
+        mystr_map_walk_begin(&map, &walk);
+        const MyStr* key = NULL;
+        MyStrMapValue v;
+        MyStrMapIt it;
+        while (mystr_map_walk_next(&walk, &key, &v, &it)) {
             sum += 1;
         }
     }

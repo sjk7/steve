@@ -414,6 +414,37 @@ uint32_t mystr_map_remove(MyStrMap* map, const MyStr* key) {
     return 1;
 }
 
+uint32_t mystr_map_walk_begin(const MyStrMap* map, MyStrMapWalk* walk) {
+
+    const MyStrMapTable* t = table_at(map);
+    walk->map = map;
+    walk->slot = 0;
+    walk->slots = t != NULL ? t->slots : 0;
+    return t != NULL ? 1u : 0u;
+}
+
+uint32_t mystr_map_walk_next(MyStrMapWalk* walk, const MyStr** key,
+                             MyStrMapValue* value, MyStrMapIt* it) {
+
+    const MyStrMapTable* t = table_at(walk->map);
+    if (t == NULL) {
+        return 0;
+    }
+    while (walk->slot < walk->slots && t->entries[walk->slot].hash == 0) {
+        ++walk->slot;
+    }
+    if (walk->slot >= walk->slots) {
+        return 0;
+    }
+    *key = slot_key(walk->map, t, map_slot(walk->slot));
+    *value = t->entries[walk->slot].value;
+    if (it != NULL) {
+        *it = mystr_map_it(walk->slot);
+    }
+    ++walk->slot;
+    return 1;
+}
+
 MyStrMapIt mystr_map_first(const MyStrMap* map) {
 
     const MyStrMapTable* t = table_at(map);
