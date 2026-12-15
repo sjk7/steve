@@ -42,6 +42,31 @@ int main(void) {
     assert(seen == 5);
     assert(sum == 10 + 11 + 12 + 13 + 14);
 
+    /* The walk cursor visits the same entries in the same order. */
+    MyStrMapWalk walk;
+    assert(mystr_map_walk_begin(&map, &walk) == 1);
+    uint32_t walked = 0;
+    uint64_t wsum = 0;
+    const MyStr* wkey = NULL;
+    MyStrMapValue wval;
+    MyStrMapIt wit;
+    while (mystr_map_walk_next(&walk, &wkey, &wval, &wit)) {
+        assert(mystr_ok(wkey));
+        assert(mystr_map_it_found(wit));
+        ++walked;
+        wsum += wval.v;
+    }
+    assert(walked == 5 && wsum == sum);
+
+    /* A cursor from an empty map yields nothing; a NULL it is allowed. */
+    MyStrMap empty;
+    map_make(&empty, arena);
+    assert(mystr_map_walk_begin(&empty, &walk) == 0);
+    while (mystr_map_walk_next(&walk, &wkey, &wval, NULL)) {
+        ++walked;
+    }
+    assert(walked == 5);
+
     /* next("none") starts over at the first entry. */
     const MyStrMapIt first = mystr_map_first(&map);
     const MyStrMapIt again = mystr_map_next(&map, mystr_map_it_none());

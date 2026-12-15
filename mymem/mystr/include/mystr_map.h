@@ -169,6 +169,37 @@ uint32_t mystr_map_it_key(const MyStrMap* map, MyStrMapIt it,
 uint32_t mystr_map_it_value(const MyStrMap* map, MyStrMapIt it,
                             MyStrMapValue* value);
 
+// --- Walking every entry -----------------------------------------------------
+//
+// A map is a flat slot array, so a walk is a slot index from 0 to the table's
+// slot count, reading one entry per occupied slot. The three calls below are
+// that walk without a callback and without the handle being looked up again
+// for each step: start with mystr_map_walk_begin, then call
+// mystr_map_walk_next until it returns 0. A cursor is valid until the map's
+// next put or remove.
+typedef struct MyStrMapWalk {
+    const MyStrMap* map;
+    uint32_t slot;
+    uint32_t slots;
+} MyStrMapWalk;
+
+// Start a walk. 1 if the map has a table (even an empty one), 0 if it has no
+// table yet; the cursor then yields nothing.
+uint32_t mystr_map_walk_begin(const MyStrMap* map, MyStrMapWalk* walk);
+
+// The next entry: `key`, `value` and the slot index it came from. Returns 1
+// for an entry and 0 at the end (leaving the out-parameters alone).
+uint32_t mystr_map_walk_next(MyStrMapWalk* walk, const MyStr** key,
+                             MyStrMapValue* value, MyStrMapIt* it);
+
+// The same in one call from the caller's side of the table: a single loop
+// body is an inline scan of `w->slots` slots with no per-entry call, for a
+// caller that wants the fastest walk. `MyStrMapWalk` is read-only.
+//   MyStrMapWalk w;
+//   mystr_map_walk_begin(&map, &w);
+//   MyStrMapIt it;
+//   while (mystr_map_walk_next(&w, &key, &value, &it)) { ... }
+
 #ifdef __cplusplus
 }
 #endif
