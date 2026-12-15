@@ -3009,6 +3009,10 @@ static bool map_keys_once(Bench& bench, MapKeys* q, long n) {
     if (q->owner == &bench && q->n == n) {
         return true;
     }
+    if (q->arena != NULL && q->owner != &bench) {
+        mymem_arena_destroy(q->arena);
+        q->arena = NULL;
+    }
     q->owner = &bench;
     q->arena = start_arena((std::size_t)map_bytes_for(bench, n) * 4);
     q->n = n;
