@@ -15,6 +15,12 @@ on:
   push:
   pull_request:
 
+# A newer push to the same branch cancels the run still going for the old
+# one: its results no longer matter, and a hung job holds a runner.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     name: ${{ matrix.name }} ${{ matrix.config }}
