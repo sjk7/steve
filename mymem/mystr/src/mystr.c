@@ -1795,7 +1795,14 @@ MYSTR_HOT uint32_t mystr_builder_add(MyStrBuilder* b, const void* data,
                                      size_t n) {
 
     if (b != NULL && b->end != NULL && n <= (size_t)(b->end - b->cur)) {
-#ifdef MYSTR_WORD_PATHS
+#if defined(MYSTR_WORD_PATHS) && defined(__GNUC__) && !defined(__clang__)
+        // GCC: the new end stored first, from a register. After the copy's
+        // stores, which may alias the builder, it was loaded back.
+        char* const at = b->cur;
+        b->cur = at + n;
+        mystr_copy_small(at, data, n);
+        return 1u;
+#elif defined(MYSTR_WORD_PATHS)
         mystr_copy_small(b->cur, data, n);
 #else
         if (n != 0) {
@@ -2284,8 +2291,10 @@ static inline uint32_t rfind_byte(const char* p, uint32_t len, char c) {
 }
 
 // Do the needle's middle bytes (all but its first and last, which the caller
-// has matched) agree at `p`?
-static inline int middle_matches(const char* p, const char* needle, size_t n) {
+// has matched) agree at `p`? Forced inline on GCC, which kept it a call
+// even for a 2-byte needle, where it is the constant 1.
+MYSTR_GCC_HOT_HELPER int middle_matches(const char* p, const char* needle,
+                                        size_t n) {
 
     return n <= 2 || mystr_bytes_equal(p + 1, needle + 1, n - 2);
 }
@@ -2967,8 +2976,8 @@ MYSTR_HOT_HELPER uint32_t split_into(MyStrView* views, const MyStr* s,
 // written straight into it and the room not used is given back, as a
 // builder gives back its spare room. Only a string whose worst case does not
 // fit counts its separators first, to push exactly what it needs.
-MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
-                       uint32_t* count) {
+MYSTR_GCC_HOT MyStrView* mystr_split(MyArena* arena, const MyStr* s,
+                                     const char* sep, uint32_t* count) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
@@ -4181,7 +4190,8 @@ MYSTR_HOT_HELPER uint32_t lines_into(MyStrView* views, const char* p,
     return k;
 }
 
-MyStrView* mystr_lines(MyArena* arena, const MyStr* s, uint32_t* count) {
+MYSTR_GCC_HOT MyStrView* mystr_lines(MyArena* arena, const MyStr* s,
+                                     uint32_t* count) {
 
     const char* p = s->bytes;
     const uint32_t len = s->head.len;
@@ -4743,8 +4753,9 @@ static MyStr** split_strs_one(MyArena* arena, const char* p, uint32_t len,
 }
 #endif
 
-MyStr** mystr_split_strs(MyArena* arena, const MyStr* s, const char* sep,
-                         uint32_t* count, uint32_t flags) {
+MYSTR_GCC_HOT MyStr** mystr_split_strs(MyArena* arena, const MyStr* s,
+                                       const char* sep, uint32_t* count,
+                                       uint32_t flags) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
