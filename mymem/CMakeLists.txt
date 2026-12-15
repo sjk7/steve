@@ -218,9 +218,14 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # and warn so ("using serial compilation of N LTRANS jobs"); =auto
         # runs them in parallel (make's jobserver, else one per core). The
         # partitions, and so the code, are the same either way.
+        # -Wno-stringop-overflow likewise: inlined into the map tests'
+        # map_key, mystr_new_exact's word copy (mystr_copy_small) is read as
+        # an 8-byte store into "a region of size 0", the failed string it
+        # returns when the arena is full, which that path never writes.
         if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
             target_link_options(mymem PUBLIC
-                $<${MYMEM_IF_LTO}:-flto=auto -Wno-stringop-overread>)
+                $<${MYMEM_IF_LTO}:-flto=auto -Wno-stringop-overread
+                -Wno-stringop-overflow>)
         endif()
         # Apple's linker compiles the LTO code into a temporary /tmp/lto.o
         # and deletes it after the link, but that object is where the debug

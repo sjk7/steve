@@ -157,6 +157,12 @@ uint32_t mystr_map_get_view(const MyStrMap* map, const MyStrView* key,
 // unchanged.
 uint32_t mystr_map_put(MyStrMap* map, const MyStr* key, MyStrMapValue value);
 
+// Make room for `count` entries in all, so that many puts never grow the
+// table (what std::unordered_map::reserve does). Returns 1, or 0 (see
+// mymem_last_error) when the arena cannot take the table; then the map is
+// unchanged. A map already that large is left alone.
+uint32_t mystr_map_reserve(MyStrMap* map, uint32_t count);
+
 // Remove `key`: 1 if an entry was removed, 0 if the key was not there (a
 // miss is not an error). The slots after the hole move back to close it, so
 // no empty mark is left behind.
