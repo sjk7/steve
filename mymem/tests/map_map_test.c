@@ -45,10 +45,12 @@ int main(void) {
      * cannot happen in the real arena, so check magic by writing to the
      * table's first word directly. */
     uchar* raw = mymem_arena_get_data(arena) + at.v;
+    uchar saved[4];
+    memcpy(saved, raw, 4);
     memcpy(raw, "NOPE", 4);
     assert(mystr_map_load(&other, arena, at) == 0);
     assert(other.table_offset.v == rebuilt.table_offset.v);
-    memcpy(raw, "MSM1", 4); /* restore the layout's magic for the next check */
+    memcpy(raw, saved, 4); /* put the layout's magic back for the next check */
     assert(mystr_map_load(&other, arena, at) == 1);
     assert(mystr_map_len(&other) == 1);
 

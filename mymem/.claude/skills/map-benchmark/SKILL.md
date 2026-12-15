@@ -46,8 +46,12 @@ rule for generated pages).
 
 ## Judging a map change
 
-An iteration row below 1x is a real loss on the synthetic rows: the C map
-walks a 131,072-slot array of 16-byte slots, while `std::unordered_map` walks
-its bucket chain. A find or insert row below 1x is a regression in the probe
-or growth path. Do not call a row a win from one pass: five runs, and a row
-whose range does not clear 1x carries the dagger, not a win.
+Iteration goes through the table's occupancy bitmap (one bit per slot): the
+inline `mystr_map_walk_next` drains a 64-slot word with a bit scan, so it
+costs the entries, not the table's size, and should be several times ahead of
+`std::unordered_map`'s bucket chain. A row at or below 1x means the bitmap
+was not kept in step (a put, remove, backshift or grow missed a bit) or the
+walk stopped inlining; check that before believing the number. A find or
+insert row below 1x is a regression in the probe or growth path. Do not call
+a row a win from one pass: five runs, and a row whose range does not clear 1x
+carries the dagger, not a win.
