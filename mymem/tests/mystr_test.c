@@ -687,6 +687,35 @@ static void eq_cstr_at_page_edges(void) {
 #endif
 }
 
+/* rfind_char at every length 0..80 (the 16-byte steps, the 8-byte words
+ * and the bytes before them), the byte at each place, at two, or absent. */
+static void rfind_char_every_place(void) {
+
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
+    assert(a != NULL);
+    char h[81];
+    for (uint32_t n = 0; n <= 80; ++n) {
+        for (uint32_t at = 0; at <= n; ++at) {
+            for (uint32_t also = 0; also <= at; ++also) {
+                mymem_arena_clear(a);
+                memset(h, 'a', n);
+                h[n] = '\0';
+                uint32_t want = MYSTR_NPOS;
+                if (at < n) {
+                    h[at] = 'x';
+                    h[also] = 'x';
+                    want = at;
+                }
+                MyStr* s = mystr_new(a, h);
+                assert(s != NULL);
+                assert(mystr_rfind_char(s, 'x').v == want);
+                assert(mystr_rfind(s, "x").v == want);
+            }
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void search_matches_naive(void) {
 
     MyArena* a = mymem_arena_create(MYMEM_MIB);
@@ -2218,6 +2247,7 @@ int mystr_test_main(void) {
 
     failed_string();
     walk_matches_made();
+    rfind_char_every_place();
     search_matches_naive();
     batch_a_matches_naive();
     batch_b_matches_naive();
