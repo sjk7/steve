@@ -1,0 +1,82 @@
+# A/B timing of one change on a CI runner, for a platform there is no local
+# machine for (x86-64 Linux from an M1 Mac). Run by hand:
+#
+#   gh workflow run perf-ab.yml -f rows='eq_cstr|sub vs' \
+#     -f patch="$(git diff | gzip | base64)"     # from the repo root
+#
+# The job builds mystr_bench_test twice on the same runner: as the checked-out
+# commit, and with the patch applied. Then ab_rows.py alternates them (old,
+# new, old, new) on the rows whose label contains any of `rows`, and prints
+# the table to the log and the job summary. An empty patch times the commit
+# against itself: the noise floor. Nothing is committed.
+name: perf-ab
+
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: Row labels to time, '|' between them
+        required: true
+      patch:
+        description: git diff from the repo root, gzipped and base64-encoded
+        required: false
+        default: ''
+      os:
+        description: Runner
+        required: false
+        default: ubuntu-latest
+      rounds:
+        description: Alternating rounds
+        required: false
+        default: '5'
+      label:
+        description: A name for this experiment, shown in the run's title
+        required: false
+        default: ''
+
+run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }})
+
+jobs:
+  ab:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Build old
+        shell: bash
+        run: |
+          cmake -S mymem -B build-old -DCMAKE_BUILD_TYPE=Release \
+            -DMYMEM_BENCH_CXX_STANDARD=23 -DMYMEM_FORMAT_ON_BUILD=OFF
+          cmake --build build-old --config Release --target mystr_bench_test
+
+      - name: Apply the patch
+        if: inputs.patch != ''
+        shell: bash
+        env:
+          PATCH_B64: ${{ inputs.patch }}
+        run: |
+          printf '%s' "$PATCH_B64" | base64 -d | gunzip | git apply --verbose
+          git diff --stat
+
+      - name: Build new
+        shell: bash
+        run: |
+          cmake -S mymem -B build-new -DCMAKE_BUILD_TYPE=Release \
+            -DMYMEM_BENCH_CXX_STANDARD=23 -DMYMEM_FORMAT_ON_BUILD=OFF
+          cmake --build build-new --config Release --target mystr_bench_test
+
+      - name: A/B
+        shell: bash
+        env:
+          ROWS: ${{ inputs.rows }}
+        run: |
+          exe() { find "$1" -type f \( -name mystr_bench_test -o -name mystr_bench_test.exe \) | head -1; }
+          OLD=$(exe build-old); NEW=$(exe build-new)
+          "$NEW" --checks
+          python -u mymem/.claude/skills/benchmark-toolchains/scripts/ab_rows.py \
+            "$OLD" "$NEW" "$ROWS" ${{ inputs.rounds }} | tee ab.md
+          { echo "### ${{ inputs.label }} on ${{ inputs.os }}"; echo; cat ab.md; } >> "$GITHUB_STEP_SUMMARY"
