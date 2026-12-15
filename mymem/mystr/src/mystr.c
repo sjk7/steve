@@ -2273,6 +2273,27 @@ MYSTR_GCC_HOT_HELPER uint32_t find_byte(const char* p, uint32_t len,
 static inline uint32_t rfind_byte(const char* p, uint32_t len, char c) {
 
     uint32_t i = len;
+#if defined(MYSTR_V16) && MYSTR_V16_BITS == 1u
+    // x86 (SSE2) only: 16 bytes a step from the end. The newer MSVC STL's
+    // rfind(char) is vectorised, and the 8-byte words below lost to it
+    // 0.54-0.71x at 64 bytes on CI. ARM keeps the words, measured there.
+    if (i >= 16) {
+        const MyStrV16 c16 = v16_splat(c);
+        for (; i >= 16; i -= 16) {
+            const uint64_t m = v16_matches(p + i - 16, c16);
+            if (m != 0) {
+                return i - 16 + high_bit(m);
+            }
+        }
+        if (i == 0) {
+            return MYSTR_NPOS;
+        }
+        // The first 1 to 15 bytes: the vector that starts the string, only
+        // its bits below i.
+        const uint64_t m = v16_matches(p, c16) & ((1ull << i) - 1u);
+        return m != 0 ? high_bit(m) : MYSTR_NPOS;
+    }
+#endif
 #ifdef MYSTR_SWAR
     const uint64_t c8 = BYTES_01 * (uchar)c;
     for (; i >= 8; i -= 8) {
