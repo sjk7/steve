@@ -1723,7 +1723,12 @@ uint64_t len_std(Bench& bench, long n) {
     return sum;
 }
 
-PAIR_ROW(eq_cstr, mystr_eq_cstr(a, b_text), a == b_text)
+// The C string is the next piece's text from each side's own storage
+// (mystr_cstr(b), b.c_str()): each side then reads one region and meets
+// its previous right operand again as the next left one. With the mystr
+// side reading std's heap for it, it read two regions to std's one, and a
+// CPU with a 2 MB L2 timed that (64 B, Intel Xeon 6973P: 0.58x).
+PAIR_ROW(eq_cstr, mystr_eq_cstr(a, mystr_cstr(b)), a == b_text)
 PAIR_ROW(eq_nocase, mystr_eq_nocase(a, b),
          a.size() == b.size() &&
              std::equal(a.begin(), a.end(), b.begin(), eq_folded))
