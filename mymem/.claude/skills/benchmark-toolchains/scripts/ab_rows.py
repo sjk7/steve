@@ -20,14 +20,24 @@ for _ in range(rounds):
         out = subprocess.run([exe, '--only', only], capture_output=True,
                              text=True, timeout=600).stdout
         size = None
+        last = None  # the row above, for its "(ns, 3 dp)" companion line
         for line in out.splitlines():
             m = re.match(r'--- pieces of (\d+) bytes', line)
             if m:
                 size = m.group(1)
                 continue
             m = re.match(r'(.+?)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)x', line)
+            if m and size and m.group(1).strip() == '(ns, 3 dp)':
+                # Under a row whose times are both under 2 ns: the same
+                # times to 3 dp. Not a row: it refines the one above, and
+                # comes only in the runs where that row is under 2 ns.
+                if last:
+                    data[last][tag][-1] = (float(m.group(2)),
+                                           float(m.group(4)))
+                continue
             if m and size:
                 k = (size, m.group(1).strip())
+                last = k
                 if k not in data:
                     data[k] = {'old': [], 'new': []}
                     order.append(k)
@@ -36,8 +46,11 @@ for _ in range(rounds):
 
 def cell(v, i, unit):
     xs = [t[i] for t in v]
-    return (f'{statistics.median(xs):,.1f}{unit} '
-            f'({min(xs):,.1f}-{max(xs):,.1f})')
+    if not xs:
+        return '-'  # the row came from the other binary only
+    dp = 2 if statistics.median(xs) < 2.0 else 1  # sub-2 ns rows, 3dp-fed
+    return (f'{statistics.median(xs):,.{dp}f}{unit} '
+            f'({min(xs):,.{dp}f}-{max(xs):,.{dp}f})')
 
 
 print('| size | row | old mystr ns | new mystr ns | old speedup '
