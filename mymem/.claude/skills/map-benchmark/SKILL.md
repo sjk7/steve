@@ -18,6 +18,19 @@ each against `std::unordered_map<std::string, uint64_t>`. Keys and the maps are
 built before the timed operation on both sides, so a row is not charged for
 constructing either input set.
 
+Fairness, kept by the harness (do not undo it):
+- insert: both sides reserve first (`mystr_map_reserve`, `reserve`). std also
+  frees its previous map's nodes inside the call; the arena needs no free.
+  Say so on the page.
+- find hit has two rows. "stored key": mystr looks up the MyStr* it stored
+  (hash cached in the string, matched by offset, no byte compare), its
+  intended use. "bytes": `mystr_map_get_view` on std's own strings, hashed
+  and compared every call as std does: the like-for-like row.
+- find miss: the missing keys are made once (outside the timing); both
+  sides hash them per call, mystr by view.
+- `--checks` runs every map row pair and fails unless both sides return
+  the same checksum: a new row must be added to `map_rows_agree` too.
+
 Run only the map rows while iterating:
 
     build/bench-clang-release-23/mystr/bindings/cpp/mystr_bench_test --checks
@@ -45,6 +58,14 @@ first. Always open the page with `code -r perf/map_mac.md` (the bench skill's
 rule for generated pages).
 
 ## Judging a map change
+
+Measure a design change on CI as well (`perf-ab.yml`, `ci_ab.py 'label'`,
+rows `map `) on macos-latest, ubuntu-latest and windows-latest: the M1 alone
+missed what an x86 cache does. Measured and kept: linear probing with the
+hash in each 16-byte slot, a 60% ceiling. Measured and dropped (Dec 2026):
+an 80% ceiling (hits 30-55% slower), Robin Hood order (misses +2-8%, hits
+5-12% slower). A ceiling only changes the table where it crosses a power of
+two: 50% and 60% gave the same 131,072 slots for 50,000 keys.
 
 Iteration goes through the table's occupancy bitmap (one bit per slot): the
 inline `mystr_map_walk_next` drains a 64-slot word with a bit scan, so it
