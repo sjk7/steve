@@ -1,6 +1,6 @@
 ---
 name: benchmark-toolchains
-description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstring) on Mac clang and real MSVC under Wine, and turn the runs into the perf/*.md pages. Use for any benchmark rerun, table regeneration, or A/B timing of a mystr change.
+description: Run the mystr benchmarks (mystr vs std::string, C API and the mystr::Str class) on Mac clang and real MSVC under Wine, and turn the runs into the perf/*.md pages. Use for any benchmark rerun, table regeneration, or A/B timing of a mystr change.
 ---
 
 # Benchmarking mystr
