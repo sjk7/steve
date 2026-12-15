@@ -112,7 +112,8 @@ jobs:
           STR_EXE=$(exe str_vs_std_bench)
           CXX=$(sed -En 's/^set\(CMAKE_CXX_COMPILER_(ID|VERSION) "(.*)"\)/\2/p' \
                 ../build/CMakeFiles/*/CMakeCXXCompiler.cmake | head -2 | tr '\n' ' ')
-          ENV="GitHub Actions ${{ matrix.os }} runner ($RUNNER_ARCH), ${CXX}(a shared VM: noisier than a local machine). Release, LTO on, C++23."
+          CPU=$(python $S/cpu_name.py)
+          ENV="GitHub Actions ${{ matrix.os }} runner ($RUNNER_ARCH, $CPU), ${CXX}(a shared VM: noisier than a local machine, and the CPU differs from run to run). Release, LTO on, C++23."
           TITLE="${{ matrix.name }}, CI, C++23"
           python -u $S/run5.py "$C_EXE" "$OUT/runs/c" "$OUT/c_${{ matrix.bench }}.md" \
             "mystr vs std::string - $TITLE" "$ENV"
