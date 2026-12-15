@@ -481,6 +481,16 @@ static inline uint32_t mystr_hash_short(const char* text, uint32_t n) {
 // More than 16 bytes. Internal: call mystr_hash.
 uint32_t mystr_hash_long(const char* text, uint32_t n);
 
+// The hash of bytes that are not a MyStr (a MyStrView): the same value
+// mystr_hash would give a string holding them, with nothing stored.
+static inline uint32_t mystr_hash_bytes(const char* text, uint32_t n) {
+
+    if (n > 16) {
+        return mystr_hash_long(text, n);
+    }
+    return mystr_hash_short(text, n);
+}
+
 // Computes and stores the hash. Call mystr_hash, not this.
 uint64_t mystr_hash_compute(const MyStr* s);
 

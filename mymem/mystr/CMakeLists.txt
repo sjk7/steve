@@ -6,6 +6,8 @@
 # and their tests see the same diagnostics.
 add_library(mystr STATIC
     src/mystr.c
+    src/mystr_map.c
+    include/mystr_map.h
     include/private/mystr_private.h)
 add_library(mystr::mystr ALIAS mystr)
 # File names: libmymem.a / libmystr.a on POSIX (CMake's default), mymem.lib /
