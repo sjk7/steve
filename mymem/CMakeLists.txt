@@ -311,15 +311,6 @@ endif()
 # (mystr.hpp). The mystr example links mymem::cpp, so it includes
 # "mymem.hpp" by name, with no relative path. C++ is enabled for those
 # folders only; the libraries are C.
-# --- mystr vs rapidstring ------------------------------------------------------
-# A separate comparison program, off by default: it fetches the third-party
-# rapidstring header at configure time (see perf/rapidstring/CMakeLists.txt).
-option(MYMEM_BENCH_RAPIDSTRING
-       "Build perf/rapidstring: mystr against rapidstring (fetches it)" OFF)
-if(MYMEM_BENCH_RAPIDSTRING)
-    add_subdirectory(perf/rapidstring)
-endif()
-
 option(MYMEM_BUILD_CPP_BINDINGS "Build the C++ wrapper examples in bindings/cpp and mystr/bindings/cpp" ON)
 if(MYMEM_BUILD_CPP_BINDINGS)
     enable_language(CXX)

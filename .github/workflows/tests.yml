@@ -32,7 +32,6 @@ jobs:
           cmake -S mymem -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           -DMYMEM_BUILD_BENCHMARKS=OFF
-          -DMYMEM_BENCH_RAPIDSTRING=OFF
           -DMYMEM_FORMAT_ON_BUILD=OFF
 
       - name: Build

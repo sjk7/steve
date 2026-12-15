@@ -20,7 +20,7 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
 - **CI.** `.github/workflows/tests.yml`: MSVC (Visual Studio 2022 generator)
   and macOS, Debug and Release, on every push and pull request; `ctest -E
   "^format"` (36 tests), benches off (`-DMYMEM_BUILD_BENCHMARKS=OFF`, also
-  `MYMEM_BENCH_RAPIDSTRING=OFF`, `MYMEM_FORMAT_ON_BUILD=OFF`). Green at
+  `MYMEM_FORMAT_ON_BUILD=OFF`). Green at
   `785ed7e`. **Linux is not in the matrix**: gcc 15 plus clang-tidy failed on
   `-Wshadow` (ctor params, fixed), `-Wpedantic`, `-Wsign-conversion`, and more
   may follow. Re-add `ubuntu-latest` (name `Linux`) when ready, and expect a
@@ -110,9 +110,7 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   `include/private` and `mystr/include/private` folders and `mystr/src`, so
   `#include "mymem_private.h"`, `"mystr_private.h"` and
   `"mystr_sort_impl.h"` failed. Every folder that holds a header is now on
-  it; adding a header in a new folder means adding that folder too (the
-  `perf/rapidstring` bench's `rapidstring.h` is fetched by CMake and is the
-  one deliberate exception).
+  it; adding a header in a new folder means adding that folder too.
 - **PVS-Studio triage (reports so far).** Fixed: self-comparisons in tests and
   examples (V501/V678), always-true/false terms (V547/V560), `n - skip <= 19`
   (V658), identical printf cases merged (V1037). **Not bugs, do not chase:**
