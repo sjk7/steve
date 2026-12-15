@@ -65,6 +65,37 @@ foreach(test IN LISTS MYMEM_TESTS)
     add_test(NAME ${test} COMMAND mymem_test ${test})
 endforeach()
 
+# One program per map function, each its own CTest entry: a break or a failed
+# assert in one stops only that function. Uses the same flags as mystr
+# itself, and with MYMEM_FORMAT_ON_BUILD the format target already covers
+# these files.
+set(MYMEM_MAP_TESTS
+    map_map
+    map_init
+    map_get
+    map_get_slice
+    map_put
+    map_remove
+    map_iterate
+    map_save_load
+    map_failure)
+foreach(map_test IN LISTS MYMEM_MAP_TESTS)
+    add_executable(mystr_${map_test}_test ${map_test}_test.c)
+    target_link_libraries(mystr_${map_test}_test PRIVATE mystr::mystr)
+    target_compile_options(mystr_${map_test}_test PRIVATE ${MYMEM_WARNING_FLAGS})
+    if(MSVC)
+        target_compile_definitions(mystr_${map_test}_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mystr_${map_test}_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(mystr_${map_test}_test PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME mystr_${map_test}_test COMMAND mystr_${map_test}_test)
+    if(CMAKE_CROSSCOMPILING_EMULATOR AND MYMEM_WINE AND MYMEM_WINE_ENSURE_SERVER)
+        set_tests_properties(mystr_${map_test}_test PROPERTIES FIXTURES_REQUIRED wine_server)
+    endif()
+endforeach()
+
 # Under Wine (the msvc-wine build) the tests need a wineserver: starting
 # one per test would cost ~4 s each, and parallel cold starts can deadlock.
 # A setup step runs ensure-wineserver (see there), which starts one server
