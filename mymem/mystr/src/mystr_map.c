@@ -8,17 +8,17 @@
 // key's offset, so the whole thing saves and loads with the arena. hash is
 // the key's cached mystr_hash, read from its header, so a lookup does not
 // hash the key's bytes again. 0 in hash means an empty slot, because a real
-// hash is never 0 (see mystr_hash_fold).
-typedef struct MyStrMapSlot {
-    uint32_t hash;       // 0 = empty; the key's mystr_hash otherwise
-    uint32_t key_offset; // the key's offset in the arena
-    MyStrMapValue value;
-} MyStrMapSlot;
+// hash is never 0 (see mystr_hash_fold). The slot layout is in mystr_map.h,
+// where the inline walk reads it.
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(push)
 #pragma warning(disable : 4200)
 #endif
+// The slots, then one occupancy bit per slot: a word per 64 slots, 0 bit
+// empty, 1 bit occupied. Walking follows the bits a word at a time (one
+// ctz per entry) instead of testing every slot's hash, so a sparse table
+// still iterates at the speed of its entries.
 typedef struct MyStrMapTable {
     uint32_t magic; // MYSTR_MAP_MAGIC
     uint32_t slots; // a power of two
@@ -30,10 +30,44 @@ typedef struct MyStrMapTable {
 #pragma warning(pop)
 #endif
 
-// "MSM1": the {hash, offset, value} layout. A different layout gets a new
-// value, so a table loaded from an old save is refused rather than misread.
-#define MYSTR_MAP_MAGIC 0x314D534Du
+// "MSM2": the {hash, offset, value} slots plus the occupancy bitmap. A
+// different layout gets a new value, so a table loaded from an old save is
+// refused rather than misread.
+#define MYSTR_MAP_MAGIC 0x324D534Du
 #define MYSTR_MAP_MIN 16u
+
+// Slots are followed by `bits_for(slots)` bitmap words. Kept in a helper so
+// the table's size and the walk's word count can never disagree.
+static size_t map_bit_words(uint32_t slots) {
+
+    return ((size_t)slots + 63u) / 64u;
+}
+
+static size_t map_table_bytes(uint32_t slots) {
+
+    return sizeof(MyStrMapTable) + (size_t)slots * sizeof(MyStrMapSlot) +
+           map_bit_words(slots) * sizeof(uint64_t);
+}
+
+static uint64_t* table_bits(MyStrMapTable* t) {
+
+    return (uint64_t*)(void*)(t->entries + t->slots);
+}
+
+static const uint64_t* table_bits_const(const MyStrMapTable* t) {
+
+    return (const uint64_t*)(const void*)(t->entries + t->slots);
+}
+
+static void bit_set(uint64_t* bits, uint32_t slot) {
+
+    bits[slot >> 6] |= 1ull << (slot & 63u);
+}
+
+static void bit_clear(uint64_t* bits, uint32_t slot) {
+
+    bits[slot >> 6] &= ~(1ull << (slot & 63u));
+}
 
 // Internal single-member types: the hash, a key's offset, a key's length and
 // a slot index are all uint32_t, and passing one where another belongs would
@@ -147,7 +181,7 @@ static MyStrMapTable* new_table(MyArena* arena, uint32_t slots) {
 
     MyStrMapTable* t = (MyStrMapTable*)mymem_arena_push_zero(
         arena,
-        sizeof(MyStrMapTable) + (size_t)slots * sizeof(MyStrMapSlot),
+        map_table_bytes(slots),
         mymem_count(1),
         mymem_align((uint32_t)MYMEM_ALIGNOF(MyStrMapTable)));
     if (t != NULL) {
@@ -169,6 +203,7 @@ static void table_put_raw(MyStrMapTable* t, MyStrMapHash hash,
     t->entries[i].hash = hash.v;
     t->entries[i].key_offset = key_offset.v;
     t->entries[i].value = value;
+    bit_set(table_bits(t), i);
     ++t->count;
 }
 
@@ -225,15 +260,31 @@ static int table_holds(const MyStrMap* map, const MyStrMapTable* t,
         (uint64_t)table_offset.v + sizeof(MyStrMapTable) > used) {
         return 0;
     }
-    if ((uint64_t)t->slots * sizeof(MyStrMapSlot) + sizeof(MyStrMapTable) >
-        used - table_offset.v) {
+    if ((uint64_t)map_table_bytes(t->slots) > used - table_offset.v) {
         return 0;
+    }
+    const uint64_t* bits = table_bits_const(t);
+    const size_t words = map_bit_words(t->slots);
+    for (size_t w = 0; w < words; ++w) {
+        const uint64_t tail = w + 1 == words && (t->slots & 63u) != 0
+                                  ? (1ull << (t->slots & 63u)) - 1ull
+                                  : ~0ull;
+        if ((bits[w] & ~tail) != 0) {
+            return 0; // a bit past the last slot
+        }
     }
     uint32_t occupied = 0;
     for (uint32_t i = 0; i < t->slots; ++i) {
         const MyStrMapSlot* slot = &t->entries[i];
+        const uint32_t bit = (uint32_t)((bits[i >> 6] >> (i & 63u)) & 1u);
         if (slot->hash == 0) {
+            if (bit != 0) {
+                return 0; // an occupied bit on an empty slot
+            }
             continue;
+        }
+        if (bit == 0) {
+            return 0; // a filled slot with no occupied bit
         }
         ++occupied;
         if (slot->key_offset >= used ||
@@ -388,8 +439,11 @@ static void backshift(MyStrMapTable* t, MyStrMapSlotIndex hole) {
         // middle of its probe run, so it moves into the hole and the hole
         // becomes the slot's old position.
         if (((hole_at - home) & mask) < ((scan - home) & mask)) {
+            uint64_t* bits = table_bits(t);
             t->entries[hole_at] = t->entries[scan];
             t->entries[scan].hash = 0;
+            bit_set(bits, hole_at);
+            bit_clear(bits, scan);
             hole_at = scan;
         }
         scan = (scan + 1) & mask;
@@ -408,6 +462,7 @@ uint32_t mystr_map_remove(MyStrMap* map, const MyStr* key) {
         return 0;
     }
     t->entries[i.v].hash = 0;
+    bit_clear(table_bits(t), i.v);
     backshift(t, i);
     --t->count;
     --map->count.v;
@@ -417,60 +472,55 @@ uint32_t mystr_map_remove(MyStrMap* map, const MyStr* key) {
 uint32_t mystr_map_walk_begin(const MyStrMap* map, MyStrMapWalk* walk) {
 
     const MyStrMapTable* t = table_at(map);
-    walk->map = map;
-    walk->slot = 0;
-    walk->slots = t != NULL ? t->slots : 0;
+    walk->entries = t != NULL ? t->entries : NULL;
+    walk->base = arena_bytes(map);
+    walk->bits = t != NULL ? table_bits_const(t) : NULL;
+    walk->left = 0;
+    walk->word = 0xFFFFFFFFu;
+    walk->words = t != NULL ? (uint32_t)map_bit_words(t->slots) : 0;
     return t != NULL ? 1u : 0u;
 }
 
-uint32_t mystr_map_walk_next(MyStrMapWalk* walk, const MyStr** key,
-                             MyStrMapValue* value, MyStrMapIt* it) {
+// The first occupied slot at or after `from` (or "none"), through the
+// occupancy bitmap: a word per 64 slots, a bit scan per entry.
+static MyStrMapIt map_bit_find(const MyStrMapTable* t, uint32_t from) {
 
-    const MyStrMapTable* t = table_at(walk->map);
-    if (t == NULL) {
-        return 0;
+    if (t == NULL || from >= t->slots) {
+        return mystr_map_it_none();
     }
-    while (walk->slot < walk->slots && t->entries[walk->slot].hash == 0) {
-        ++walk->slot;
+    const uint64_t* bits = table_bits_const(t);
+    const uint32_t words = (uint32_t)map_bit_words(t->slots);
+    uint32_t w = from >> 6;
+    uint64_t b = bits[w];
+    const uint32_t in_word = from & 63u;
+    if (in_word != 0) {
+        b &= ~0ull << in_word;
     }
-    if (walk->slot >= walk->slots) {
-        return 0;
+    while (b == 0) {
+        ++w;
+        if (w >= words) {
+            return mystr_map_it_none();
+        }
+        b = bits[w];
     }
-    *key = slot_key(walk->map, t, map_slot(walk->slot));
-    *value = t->entries[walk->slot].value;
-    if (it != NULL) {
-        *it = mystr_map_it(walk->slot);
-    }
-    ++walk->slot;
-    return 1;
+    return mystr_map_it(w * 64u + mystr_map_low_bit(b));
 }
 
 MyStrMapIt mystr_map_first(const MyStrMap* map) {
 
-    const MyStrMapTable* t = table_at(map);
-    if (t == NULL) {
-        return mystr_map_it_none();
-    }
-    for (uint32_t i = 0; i < t->slots; ++i) {
-        if (t->entries[i].hash != 0) {
-            return mystr_map_it(i);
-        }
-    }
-    return mystr_map_it_none();
+    return map_bit_find(table_at(map), 0);
 }
 
 MyStrMapIt mystr_map_next(const MyStrMap* map, MyStrMapIt it) {
 
     const MyStrMapTable* t = table_at(map);
-    if (t == NULL || it.v >= t->slots) {
-        return mystr_map_first(map);
+    if (t == NULL) {
+        return mystr_map_it_none();
     }
-    for (uint32_t i = it.v + 1; i < t->slots; ++i) {
-        if (t->entries[i].hash != 0) {
-            return mystr_map_it(i);
-        }
+    if (!mystr_map_it_found(it)) {
+        return map_bit_find(t, 0);
     }
-    return mystr_map_it_none();
+    return map_bit_find(t, it.v + 1u);
 }
 
 uint32_t mystr_map_it_key(const MyStrMap* map, MyStrMapIt it,

@@ -104,6 +104,15 @@ static inline MyStrMapValue mystr_map_value(uint64_t v) {
     return out;
 }
 
+// One slot of the open-addressed table: the key's cached hash (0 = empty),
+// the key's offset in the map's arena, and the value. 16 bytes, no pointers,
+// so the table saves and loads with the arena.
+typedef struct MyStrMapSlot {
+    uint32_t hash;
+    uint32_t key_offset;
+    MyStrMapValue value;
+} MyStrMapSlot;
+
 // An empty map in `arena`. Pushes nothing and cannot fail. Returns 1.
 uint32_t mystr_map_init(MyStrMap* map, MyArena* arena);
 
@@ -171,34 +180,72 @@ uint32_t mystr_map_it_value(const MyStrMap* map, MyStrMapIt it,
 
 // --- Walking every entry -----------------------------------------------------
 //
-// A map is a flat slot array, so a walk is a slot index from 0 to the table's
-// slot count, reading one entry per occupied slot. The three calls below are
-// that walk without a callback and without the handle being looked up again
-// for each step: start with mystr_map_walk_begin, then call
-// mystr_map_walk_next until it returns 0. A cursor is valid until the map's
-// next put or remove.
+// A map is a flat slot array with an occupancy bitmap (one bit per slot), so
+// the walk jumps straight from one occupied slot to the next: a word of 64
+// slots is tested at once and a bit scan names the entry. That makes the
+// walk cost follow the entries, not the table's size. Start with
+// mystr_map_walk_begin, then call mystr_map_walk_next until it returns 0.
+// The call is inline: the loop body is in the header with no per-entry call.
+// A cursor is valid until the map's next put or remove.
+//
+// The cursor holds the parts of the table it walks, so the loop does not look
+// the map up again for every entry.
 typedef struct MyStrMapWalk {
-    const MyStrMap* map;
-    uint32_t slot;
-    uint32_t slots;
+    const MyStrMapSlot* entries;
+    const uchar* base;
+    const uint64_t* bits;
+    uint64_t left;
+    uint32_t word;
+    uint32_t words;
 } MyStrMapWalk;
 
 // Start a walk. 1 if the map has a table (even an empty one), 0 if it has no
 // table yet; the cursor then yields nothing.
 uint32_t mystr_map_walk_begin(const MyStrMap* map, MyStrMapWalk* walk);
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#pragma intrinsic(_BitScanForward64)
+static inline uint32_t mystr_map_low_bit(uint64_t m) {
+
+    unsigned long i = 0;
+    _BitScanForward64(&i, m);
+    return (uint32_t)i;
+}
+#else
+static inline uint32_t mystr_map_low_bit(uint64_t m) {
+
+    return (uint32_t)__builtin_ctzll(m);
+}
+#endif
+
 // The next entry: `key`, `value` and the slot index it came from. Returns 1
 // for an entry and 0 at the end (leaving the out-parameters alone).
-uint32_t mystr_map_walk_next(MyStrMapWalk* walk, const MyStr** key,
-                             MyStrMapValue* value, MyStrMapIt* it);
+static inline uint32_t mystr_map_walk_next(MyStrMapWalk* walk,
+                                           const MyStr** key,
+                                           MyStrMapValue* value,
+                                           MyStrMapIt* it) {
 
-// The same in one call from the caller's side of the table: a single loop
-// body is an inline scan of `w->slots` slots with no per-entry call, for a
-// caller that wants the fastest walk. `MyStrMapWalk` is read-only.
-//   MyStrMapWalk w;
-//   mystr_map_walk_begin(&map, &w);
-//   MyStrMapIt it;
-//   while (mystr_map_walk_next(&w, &key, &value, &it)) { ... }
+    if (walk->left == 0) {
+        do {
+            ++walk->word;
+            if (walk->word >= walk->words) {
+                return 0;
+            }
+            walk->left = walk->bits[walk->word];
+        } while (walk->left == 0);
+    }
+    const uint64_t bits = walk->left;
+    walk->left = bits & (bits - 1u);
+    const uint32_t at = walk->word * 64u + mystr_map_low_bit(bits);
+    const MyStrMapSlot* s = &walk->entries[at];
+    *key = (const MyStr*)(const void*)(walk->base + s->key_offset);
+    *value = s->value;
+    if (it != NULL) {
+        *it = mystr_map_it(at);
+    }
+    return 1;
+}
 
 #ifdef __cplusplus
 }
