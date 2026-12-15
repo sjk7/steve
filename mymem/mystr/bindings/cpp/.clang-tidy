@@ -1,0 +1,12 @@
+# The mystr C++ wrapper: same case rules as bindings/.clang-tidy (which in
+# turn inherits the root config and drops the C prefixes). The wrapper's
+# classes and free functions live in namespace mystr, so they need the same
+# exemptions as the mymem wrapper.
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.GlobalFunctionPrefix: ''
+  readability-identifier-naming.GlobalFunctionCase: CamelCase
+  readability-identifier-naming.StructPrefix: ''
+  readability-identifier-naming.TypedefPrefix: ''
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.NamespaceCase: lower_case

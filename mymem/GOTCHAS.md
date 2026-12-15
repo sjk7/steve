@@ -142,3 +142,15 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   markers cover the rest. The V658 markers on the `len - i >= 8` SWAR loops
   were checked: `i <= len` holds on entry to every one (callers pass `i + 1`
   with `i < len`; `find_byte`'s `from` is guarded at each caller).
+
+- **clangd/clang-tidy on the mystr C++ wrapper.** The root `.clang-tidy`
+  demands the `My` prefix for structs and `mymem_`/`mystr_` prefixes for
+  global functions, which is wrong for the C++ wrappers whose types and
+  functions live in a namespace. `bindings/.clang-tidy` overrides this for
+  the mymem wrapper; `mystr/bindings/cpp/` had no `.clang-tidy`, so clangd
+  flagged `Str`, `Pos`, `View`, and `concat`, and the include-cleaner flagged
+  `mymem.hpp` in `mystr.hpp`. The fix: a `mystr/bindings/cpp/.clang-tidy`
+  that inherits the root config and drops the prefixes (plus `ClassCase:
+  CamelCase`), and `mystr.hpp` includes `mymem.h`, not `mymem.hpp`, because
+  it only needs the C declarations. Any new C++ wrapper directory needs its
+  own `.clang-tidy` the same way.

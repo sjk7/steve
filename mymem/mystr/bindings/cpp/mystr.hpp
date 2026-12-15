@@ -19,7 +19,7 @@
 // so a Str goes straight into any mystr_ function, and a C result comes back
 // as one. A C make never returns NULL (a failed one is the failed string,
 // which ok() reports), so a Str is never null; every member is noexcept.
-#include "mymem.hpp"
+#include "mymem.h"
 #include "mystr.h"
 #include <cassert>
 #include <cstddef>
