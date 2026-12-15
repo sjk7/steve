@@ -1353,6 +1353,8 @@ void make_blocks(std::vector<unsigned char>& blocks,
     }
 }
 
+void check_step(const char* what); // with the checks, below
+
 Bench::Bench(long size, long n)
     : piece_size(size), strs(NULL), padded_strs(NULL), csv_strs(NULL),
       int_strs(NULL), uint_strs(NULL), double_strs(NULL), word_strs(NULL),
@@ -1379,6 +1381,7 @@ Bench::Bench(long size, long n)
     // order missed the cache on most pieces, and a row timed the memory, not
     // the call. Mac clang, 64 B builder rows: 15.9 ns mystr (0.70x) with the
     // pieces scattered, 3.1 ns (1.14x) with them together.
+    check_step("ctor: pieces");
     for (long i = 0; i < n; ++i) {
         char out[16];
         std::string piece;
@@ -1410,12 +1413,15 @@ Bench::Bench(long size, long n)
         std::snprintf(buf, sizeof buf, "%.3f", (double)v / 1000.0);
         doubles.push_back(buf);
     }
+    check_step("ctor: strs");
     strs = strings_arena(pieces);
+    check_step("ctor: hash walk");
     // Fill every hash cache, so the "cached" row is a hit.
     for (const MyStr* s = mystr_first(strs); s != NULL;
          s = mystr_next(strs, s)) {
         (void)mystr_hash(s);
     }
+    check_step("ctor: other arenas");
     padded_strs = strings_arena(padded);
     csv_strs = strings_arena(csv);
     int_strs = strings_arena(ints);
@@ -1428,6 +1434,7 @@ Bench::Bench(long size, long n)
     b64_strs = strings_arena(b64s);
     url_strs = strings_arena(urls);
 
+    check_step("ctor: pointer arrays");
     // The 13 sets of MyStr* below, plus the Strs the class rows hold: one
     // pointer each, three sets using them (strs, int_strs, uint_strs), so 16
     // pointer-sized arrays. The 512 is the padding the counts and alignments
@@ -1484,9 +1491,11 @@ Bench::Bench(long size, long n)
                                            sizeof(MyStr*),
                                            mymem_count(count),
                                            mymem_align(MYMEM_ALIGNOF(MyStr*)));
+    check_step("ctor: join parts");
     for (long i = 0; i < n; ++i) {
         join_parts[i] = const_cast<MyStr*>(strs_at[i]);
     }
+    check_step("ctor: done");
 }
 
 Bench::~Bench() {
@@ -3646,6 +3655,7 @@ int run_checks() {
             break;
         }
     }
+    check_step("numbers: done");
     // The string functions: each against the std code its row times.
     {
         const long sizes[] = {8, 64};
