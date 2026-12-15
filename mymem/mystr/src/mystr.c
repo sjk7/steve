@@ -4394,6 +4394,48 @@ MYSTR_HOT MyStrView mystr_trim_chars(const MyStr* s, const char* set) {
     return view((const char*)b + start, end - start);
 }
 
+#if defined(MYSTR_V16) && MYSTR_V16_BITS == 1u && defined(__GNUC__) &&         \
+    !defined(__clang__)
+#define MYSTR_SET16 1
+// GCC on x86 (SSE2) only: a set of 4 to 16 bytes as one splat vector per
+// byte, so 16 bytes of the string are tested a step. CI A/B, 64 B
+// find_not_any / rfind_not_any (miss): 1.6-3.2x to 3.0-8.0x on three
+// runners. MSVC made the splats slowly (0.69x to 0.43x), so it keeps its
+// byte table; clang is unmeasured, so unchanged.
+typedef struct MyStrSet16 {
+    MyStrV16 v[16];
+    uint32_t n;
+} MyStrSet16;
+
+// 1, with `s` made, if `set` has 4 to 16 bytes; 0 otherwise.
+MYSTR_HOT_HELPER uint32_t set16_make(MyStrSet16* s, const char* set) {
+
+    uint32_t n = 0;
+    while (n <= 16 && set[n] != '\0') {
+        ++n;
+    }
+    if (n < 4 || n > 16) {
+        return 0;
+    }
+    for (uint32_t k = 0; k < n; ++k) {
+        s->v[k] = v16_splat(set[k]);
+    }
+    s->n = n;
+    return 1;
+}
+
+// Bit i set for each of the 16 bytes at `p` that is in the set.
+MYSTR_HOT_HELPER uint32_t set16_matches(const MyStrSet16* s, const char* p) {
+
+    const __m128i x = _mm_loadu_si128((const __m128i*)(const void*)p);
+    __m128i m = _mm_cmpeq_epi8(x, s->v[0]);
+    for (uint32_t k = 1; k < s->n; ++k) {
+        m = _mm_or_si128(m, _mm_cmpeq_epi8(x, s->v[k]));
+    }
+    return (uint32_t)_mm_movemask_epi8(m);
+}
+#endif
+
 // The four any-set searches share a shape: a set of one to three bytes is
 // matched eight bytes a word (the last word overlapping, or the first one
 // for a backward search), any other set a byte at a time from a bitmap.
@@ -4428,6 +4470,24 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
         }
         const uint64_t m = few_matches(p + len - 8, set) ^ flip;
         return m != 0 ? len - 8 + (low_bit(m) >> 3) : MYSTR_NPOS;
+    }
+#endif
+#ifdef MYSTR_SET16
+    MyStrSet16 s16;
+    if (len >= 16 && set16_make(&s16, set)) {
+        const uint32_t flip = want ? 0 : 0xFFFFu;
+        uint32_t i = 0;
+        for (; len - i > 16; i += 16) {
+            const uint32_t m = set16_matches(&s16, p + i) ^ flip;
+            if (m != 0) {
+                return i + low_bit(m);
+            }
+        }
+        // The last 1 to 16 bytes: the vector that ends the string, without
+        // the bytes before i that it overlaps.
+        const uint32_t m = (set16_matches(&s16, p + len - 16) ^ flip) >>
+                           (16u - (len - i));
+        return m != 0 ? i + low_bit(m) : MYSTR_NPOS;
     }
 #endif
 #ifdef _MSC_VER
@@ -4477,6 +4537,23 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
         }
         const uint64_t m = few_matches(p, set) ^ flip;
         return m != 0 ? high_bit(m) >> 3 : MYSTR_NPOS;
+    }
+#endif
+#ifdef MYSTR_SET16
+    MyStrSet16 s16;
+    if (len >= 16 && set16_make(&s16, set)) {
+        const uint32_t flip = want ? 0 : 0xFFFFu;
+        uint32_t i = len;
+        for (; i > 16; i -= 16) {
+            const uint32_t m = set16_matches(&s16, p + i - 16) ^ flip;
+            if (m != 0) {
+                return i - 16 + high_bit(m);
+            }
+        }
+        // The first 1 to 16 bytes: the vector that starts the string, only
+        // its bits below i.
+        const uint32_t m = (set16_matches(&s16, p) ^ flip) & ((1u << i) - 1u);
+        return m != 0 ? high_bit(m) : MYSTR_NPOS;
     }
 #endif
 #ifdef _MSC_VER

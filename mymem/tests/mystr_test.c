@@ -716,6 +716,63 @@ static void rfind_char_every_place(void) {
     mymem_arena_destroy(a);
 }
 
+/* The four any-set searches at every length 0..70 and set size 1..18
+ * (the word, 16-byte and byte paths), against a naive scan: strings of set
+ * bytes with one or two others in them, and the other way round. */
+static uint32_t naive_set_pos(const char* h, uint32_t n, const char* set,
+                              int want, int last) {
+
+    uint32_t found = MYSTR_NPOS;
+    for (uint32_t i = 0; i < n; ++i) {
+        if ((strchr(set, h[i]) != NULL) == (want != 0)) {
+            found = i;
+            if (!last) {
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+static void any_set_every_place(void) {
+
+    static const char all[] = "abcdefghijklmnopqr";
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
+    assert(a != NULL);
+    char h[71];
+    char set[19];
+    for (uint32_t size = 1; size <= 18; ++size) {
+        memcpy(set, all, size);
+        set[size] = '\0';
+        for (uint32_t n = 0; n <= 70; ++n) {
+            for (uint32_t at = 0; at <= n; ++at) {
+                for (int flip = 0; flip < 2; ++flip) {
+                    mymem_arena_clear(a);
+                    for (uint32_t i = 0; i < n; ++i) {
+                        h[i] = flip ? 'Z' : set[i % size];
+                    }
+                    if (at < n) {
+                        h[at] = flip ? set[at % size] : 'Z';
+                        h[at / 3] = h[at];
+                    }
+                    h[n] = '\0';
+                    MyStr* s = mystr_new(a, h);
+                    assert(s != NULL);
+                    assert(mystr_find_any(s, set).v ==
+                           naive_set_pos(h, n, set, 1, 0));
+                    assert(mystr_find_not_any(s, set).v ==
+                           naive_set_pos(h, n, set, 0, 0));
+                    assert(mystr_rfind_any(s, set).v ==
+                           naive_set_pos(h, n, set, 1, 1));
+                    assert(mystr_rfind_not_any(s, set).v ==
+                           naive_set_pos(h, n, set, 0, 1));
+                }
+            }
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void search_matches_naive(void) {
 
     MyArena* a = mymem_arena_create(MYMEM_MIB);
@@ -2248,6 +2305,7 @@ int mystr_test_main(void) {
     failed_string();
     walk_matches_made();
     rfind_char_every_place();
+    any_set_every_place();
     search_matches_naive();
     batch_a_matches_naive();
     batch_b_matches_naive();
