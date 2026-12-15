@@ -17,6 +17,9 @@ class (`mystr::Str`), and the suffix is the machine or toolchain.
   `[Str]` rows plus the shakespeare split rows), clang-cl and MSVC as
   columns, losses first, from `str_vs_std_bench` (same harness, its own
   program, pinned to core 2), written by `two_toolchain_page.py`.
+- [str_mac.md](str_mac.md) — `mystr::Str` against `std::string` on the Mac
+  (the `[Str]` and shakespeare rows), from `str_vs_std_bench`, Mac clang,
+  C++23, median of five runs, written by `str_page.py`.
 - [rapid_mac.md](rapid_mac.md) — mystr against the rapidstring C library,
   from the separate, opt-in program `perf/rapidstring/rapidstring_bench.c`
   (target `rapidstring_bench`). Median of three runs.
