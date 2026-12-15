@@ -33,6 +33,10 @@ on:
         description: A name for this experiment, shown in the run's title
         required: false
         default: ''
+      disasm:
+        description: Optional regex of function names to disassemble (new binary, Linux)
+        required: false
+        default: ''
 
 run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }})
 
@@ -82,3 +86,20 @@ jobs:
           python -u mymem/.claude/skills/benchmark-toolchains/scripts/ab_rows.py \
             "$OLD" "$NEW" "$ROWS" ${{ inputs.rounds }} | tee ab.md
           { echo "### ${{ inputs.label }} on ${{ inputs.os }}, $CPU"; echo; cat ab.md; } >> "$GITHUB_STEP_SUMMARY"
+
+      # The code the compiler made, for reading from a machine without this
+      # compiler: each function whose (demangled) name matches `disasm`.
+      - name: Disassembly
+        if: inputs.disasm != '' && runner.os == 'Linux'
+        shell: bash
+        env:
+          PATTERN: ${{ inputs.disasm }}
+        run: |
+          NEW=$(find build-new -type f -name mystr_bench_test | head -1)
+          nm -C --defined-only "$NEW" | grep -E " [tT] " | grep -E "$PATTERN" | head -20
+          for sym in $(nm --defined-only "$NEW" | grep -E " [tT] " | awk '{print $3}' | while read m; do
+                         d=$(echo "$m" | c++filt); echo "$d" | grep -qE "$PATTERN" && echo "$m"; done | head -8); do
+            echo "=== $(echo $sym | c++filt)"
+            objdump -d --no-show-raw-insn -M intel --disassemble="$sym" "$NEW" | sed -n '/>:$/,$p' | head -400
+          done
+
