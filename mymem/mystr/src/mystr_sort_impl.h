@@ -10,7 +10,7 @@
 // for short runs, heapsort if the recursion goes too deep, so the worst case
 // is O(n log n) whatever the input. Needs SORT_SHORT_RUN and sort_swap.
 //
-// With MYSTR_SORT_EQUAL_RUNS (Apple only, see mystr.c), intro also takes
+// With MYSTR_SORT_EQUAL_RUNS (see mystr.c), intro also takes
 // `leftmost`, and a range that is not leftmost has a[-1] <= every element in
 // it. When the pivot compares equal to a[-1], every element equal to the
 // pivot is gathered at the front in one pass and left there: equal keys are
