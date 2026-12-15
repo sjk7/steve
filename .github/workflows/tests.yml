@@ -39,18 +39,30 @@ jobs:
           python-version: '3.x'
 
       # clang-cl builds with Ninja inside the Visual Studio environment, with
-      # LLVM's bin first on PATH, as scripts/windows/build_clang_cl.bat does.
+      # clang-cl's bin first on PATH, as scripts/windows/build_clang_cl.bat does.
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.clang_cl
         with:
           arch: x64
+
+      # The clang-cl that ships with Visual Studio: its C++ library refuses an
+      # older clang (STL1000), and the runner's own LLVM can be older.
+      - name: Find clang-cl (Visual Studio's)
+        if: matrix.clang_cl
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $bin = Join-Path $vs "VC\Tools\Llvm\x64\bin"
+          if (-not (Test-Path (Join-Path $bin "clang-cl.exe"))) { throw "no clang-cl in $bin" }
+          & (Join-Path $bin "clang-cl.exe") --version
+          "LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
       - name: Configure (clang-cl)
         if: matrix.clang_cl
         shell: pwsh
         run: >
-          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH";
+          $env:PATH = "$env:LLVM_BIN;$env:PATH";
           cmake -S mymem -B build -G Ninja
           -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
@@ -71,7 +83,7 @@ jobs:
         if: matrix.clang_cl
         shell: pwsh
         run: |
-          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          $env:PATH = "$env:LLVM_BIN;$env:PATH"
           cmake --build build
 
       - name: Build

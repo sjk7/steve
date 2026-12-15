@@ -20,6 +20,14 @@ class (`mystr::Str`), and the suffix is the machine or toolchain.
 - [str_mac.md](str_mac.md) — `mystr::Str` against `std::string` on the Mac
   (the `[Str]` and shakespeare rows), from `str_vs_std_bench`, Mac clang,
   C++23, median of five runs, written by `str_page.py`.
+- [c_gcc_mac.md](c_gcc_mac.md) and [str_gcc_mac.md](str_gcc_mac.md) — the
+  same two pages for Homebrew GCC 16 (libstdc++) on the Mac, build tree
+  `build/gcc16-Release-bench`.
+- [c_gcc_linux.md](c_gcc_linux.md) and [str_gcc_linux.md](str_gcc_linux.md)
+  — GCC on Ubuntu x86-64 (libstdc++), made by the CI's Linux Release job on a
+  GitHub Actions runner: a shared VM, so noisier than the pages above. Every
+  Release job in `.github/workflows/tests.yml` makes its pages as the
+  artifact `perf-<toolchain>`; `perf-ab.yml` times one change there (A/B).
 
 Each page has a 64-byte table first, then an 8-byte one, each sorted worst
 first, and lists the rows that are not yet a clear win and why. The two MSVC
