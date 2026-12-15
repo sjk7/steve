@@ -773,6 +773,61 @@ static void any_set_every_place(void) {
     mymem_arena_destroy(a);
 }
 
+/* cmp_natural for numbers at every offset 0..17 behind a shared prefix of
+ * letters, digits or both, so the numbers start and differ on each side of
+ * an 8-byte word edge, with leading zeros and runs of 1 to 12 digits. */
+static int naive_natural(const char* a, size_t an, const char* b, size_t bn);
+
+static void natural_every_offset(void) {
+
+    MyArena* a = mymem_arena_create(MYMEM_MIB);
+    assert(a != NULL);
+    unsigned seed = 777u;
+    char x[64];
+    char y[64];
+    for (uint32_t pre = 0; pre <= 17; ++pre) {
+        for (int round = 0; round < 400; ++round) {
+            mymem_arena_clear(a);
+            for (uint32_t i = 0; i < pre; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                x[i] = "ab0z9-"[(seed >> 16) % 6];
+                y[i] = x[i];
+            }
+            uint32_t xn = pre;
+            uint32_t yn = pre;
+            seed = seed * 1103515245u + 12345u;
+            const uint32_t dx = 1 + (seed >> 16) % 12;
+            seed = seed * 1103515245u + 12345u;
+            const uint32_t dy = (seed >> 20) % 3 == 0 ? dx
+                                                      : 1 + (seed >> 16) % 12;
+            for (uint32_t i = 0; i < dx; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                x[xn++] = (char)('0' +
+                                 (seed >> 16) % ((seed >> 28) % 2 ? 10 : 2));
+            }
+            for (uint32_t i = 0; i < dy; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                y[yn++] = i < dx && (seed >> 16) % 3 != 0
+                              ? x[pre + i]
+                              : (char)('0' + (seed >> 16) % 10);
+            }
+            seed = seed * 1103515245u + 12345u;
+            const uint32_t tail = (seed >> 16) % 4;
+            for (uint32_t i = 0; i < tail; ++i) {
+                x[xn++] = "q7"[i % 2];
+                y[yn++] = "q8"[i % 2];
+            }
+            MyStr* s = mystr_new_exact(a, x, xn);
+            MyStr* t = mystr_new_exact(a, y, yn);
+            assert(s != NULL && t != NULL);
+            const int want = naive_natural(x, xn, y, yn);
+            assert(mystr_cmp_natural(s, t) == want);
+            assert(mystr_cmp_natural(t, s) == -want);
+        }
+    }
+    mymem_arena_destroy(a);
+}
+
 static void search_matches_naive(void) {
 
     MyArena* a = mymem_arena_create(MYMEM_MIB);
@@ -2306,6 +2361,7 @@ int mystr_test_main(void) {
     walk_matches_made();
     rfind_char_every_place();
     any_set_every_place();
+    natural_every_offset();
     search_matches_naive();
     batch_a_matches_naive();
     batch_b_matches_naive();
