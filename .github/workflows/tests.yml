@@ -31,23 +31,16 @@ jobs:
           - { name: Linux GCC, os: ubuntu-latest, config: Debug }
           - { name: Linux GCC, os: ubuntu-latest, config: Release, bench: gcc_linux }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: matrix.bench
         with:
           python-version: '3.x'
 
-      # clang-cl builds with Ninja inside the Visual Studio environment, with
-      # clang-cl's bin first on PATH, as scripts/windows/build_clang_cl.bat does.
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.clang_cl
-        with:
-          arch: x64
-
-      # The clang-cl that ships with Visual Studio: its C++ library refuses an
+            # The clang-cl that ships with Visual Studio: its C++ library refuses an
       # older clang (STL1000), and the runner's own LLVM can be older.
-      - name: Find clang-cl (Visual Studio's)
+      - name: Visual Studio environment and its clang-cl
         if: matrix.clang_cl
         shell: pwsh
         run: |
@@ -56,6 +49,12 @@ jobs:
           if (-not (Test-Path (Join-Path $bin "clang-cl.exe"))) { throw "no clang-cl in $bin" }
           & (Join-Path $bin "clang-cl.exe") --version
           "LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          # The Visual Studio x64 environment (INCLUDE, LIB, PATH, ...) for
+          # the later steps: vcvars64.bat's variables, written to GITHUB_ENV.
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append }
+          }
 
       # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
       - name: Configure (clang-cl)
@@ -100,6 +99,7 @@ jobs:
       # temp folder.
       - name: Benchmark pages
         if: matrix.bench
+        timeout-minutes: 20
         shell: bash
         working-directory: mymem
         run: |
@@ -124,7 +124,7 @@ jobs:
             "[Str]" "shakespeare"
           grep -h -A4 "Losses" "$OUT"/*.md
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.bench
         with:
           name: perf-${{ matrix.bench }}

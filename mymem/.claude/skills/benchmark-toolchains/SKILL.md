@@ -18,11 +18,15 @@ description: Run the mystr benchmarks (mystr vs std::string, C API and the mystr
 ## Builds
 
 - Mac clang, C++23: `cmake --build build/bench-clang-release-23`, binary
-  `build/bench-clang-release-23/bindings/cpp/mystr_bench_test`.
+  `build/bench-clang-release-23/mystr/bindings/cpp/mystr_bench_test`
+  (and `str_vs_std_bench` beside it). Not `.../bindings/cpp/mystr_bench_test`:
+  a stale binary from before the bench moved under mystr/ can still sit
+  there, and timing or `--checks` on it tests old code.
 - MSVC (real cl.exe, never clang-cl), C++23: only through the windows-build
   skill (`tools/build_windows.sh release ...`, one phase per command), tree
   `build/msvc-wine-release` with `MYMEM_BENCH_CXX_STANDARD=23`. Binary
-  `build/msvc-wine-release/bindings/cpp/mystr_bench_test.exe`, run with
+  `build/msvc-wine-release/mystr/bindings/cpp/mystr_bench_test.exe` (check
+  its date: a `bindings/cpp/` copy is from before the move, stale), run with
   `scripts/bench.sh`'s `run_exe` settings: `WINEPREFIX=$HOME/msvc/wine-prefix
   WINEDEBUG=-all wine <exe>` (a bare `wine` makes a second, slow server).
   These are x64 code emulated on the M1, which the MSVC pages say.

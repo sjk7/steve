@@ -3540,7 +3540,7 @@ static uint32_t to_double_fast(const char* p, size_t n, double* out) {
     // GCC only: leading zeros skipped once, then each loop only accumulates;
     // the significant digits are counted from positions afterwards. More
     // than 19 can wrap `w`, but then it is never used. GCC 16, to_double vs
-    // from_chars: 0.99x to 1.13x. clang: no gain, so left as it was.
+    // from_chars: 0.99x to 1.13x. Measured on GCC only; others unchanged.
     const size_t int_at = i;
     while (i < n && p[i] == '0') {
         ++i;
@@ -4389,7 +4389,7 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
         // GCC only: the first word first, from `p` alone, so its load need
         // not wait for `len` as the overlapping last word's does; at 8 bytes
         // it is the only word. GCC 16, find_not_any (hit): 8 B 0.71x to
-        // 0.96x, 64 B 0.77x to 1.04x. clang: no change, so left as it was.
+        // 0.96x, 64 B 0.77x to 1.04x. Measured on GCC only; others unchanged.
         const uint64_t m0 = few_matches(p, set) ^ flip;
         if (m0 != 0) {
             return low_bit(m0) >> 3;
