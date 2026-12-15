@@ -3013,7 +3013,7 @@ static bool map_keys_once(Bench& bench, MapKeys* q, long n) {
         q->arena = NULL;
     }
     q->owner = &bench;
-    q->arena = start_arena((std::size_t)map_bytes_for(bench, n) * 4);
+    q->arena = start_arena((std::size_t)map_bytes_for(bench, n));
     q->n = n;
     q->keys = (const MyStr**)mymem_arena_push(
         q->arena,
