@@ -8,7 +8,7 @@ target_include_directories(mymem_cpp INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mymem_cpp INTERFACE mymem::mymem)
 add_library(mymem::cpp ALIAS mymem_cpp)
 
-target_include_directories(mymem mymem_cpp_scratch_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(mymem_cpp_scratch_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mymem_cpp_scratch_example PRIVATE mymem::mymem)
 set_target_properties(mymem_cpp_scratch_example PROPERTIES
     CXX_STANDARD 11
