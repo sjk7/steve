@@ -17,6 +17,13 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   a loop of their own, 3.1 ns (1.14x). The pair timer also ran mystr first
   every time, which handed std the warm cache (0.58x vs 0.73x alternating).
   A row 2-4x slower than a standalone loop of the same calls is the harness.
+- **Ubuntu's warnings without Ubuntu.** `tools/linux_headers_check.py` reruns a
+  Homebrew-GCC tree's compile commands (`CC=gcc-13 CXX=g++-13`, what
+  ubuntu-latest ships) with `-fsyntax-only` against noble's own glibc,
+  libstdc++ and GCC headers, `__APPLE__` undefined, Linux's macros defined, and
+  `_GNU_SOURCE` for C++ (g++ on Linux always sets it). Its docstring says which
+  four arm64 packages to fetch and unpack. Clean at `aa9e507`; it reproduces
+  the lambda `v` shadow that `a57189e` fixed. Run it before touching CI.
 - **CI.** `.github/workflows/tests.yml`: MSVC (Visual Studio 2022 generator)
   and macOS, Debug and Release, on every push and pull request; `ctest -E
   "^format"` (36 tests), benches off (`-DMYMEM_BUILD_BENCHMARKS=OFF`, also
