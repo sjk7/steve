@@ -217,13 +217,18 @@ void ns_per_unit_paired(const Clock& clock, FnA fa, FnB fb, long n, int pairs,
     double best_a = 0;
     double best_b = 0;
     for (int t = 0; t < pairs; ++t) {
+        // Each side goes first in every other pair. The side that runs
+        // second finds the first side's inputs (the pieces) still in cache:
+        // with a fixed order, that warm start always went to std. Mac clang,
+        // 64 B builder rows: 0.58x with mystr always first, 0.73x alternating.
+        const bool a_first = t % 2 == 0;
         const int64_t t0 = clock.now_ns();
-        *sink += fa();
+        *sink += a_first ? fa() : fb();
         const int64_t t1 = clock.now_ns();
-        *sink += fb();
+        *sink += a_first ? fb() : fa();
         const int64_t t2 = clock.now_ns();
-        const double a = (double)(t1 - t0);
-        const double b = (double)(t2 - t1);
+        const double a = (double)(a_first ? t1 - t0 : t2 - t1);
+        const double b = (double)(a_first ? t2 - t1 : t1 - t0);
         if (t == 0 || a < best_a) {
             best_a = a;
         }
@@ -1369,11 +1374,21 @@ Bench::Bench(long size, long n)
     doubles.reserve(count);
     words.reserve(count);
     lines.reserve(count);
+    // The pieces first, on their own: made in the loop below, each one sat
+    // between a dozen other strings of the same index, so reading them in
+    // order missed the cache on most pieces, and a row timed the memory, not
+    // the call. Mac clang, 64 B builder rows: 15.9 ns mystr (0.70x) with the
+    // pieces scattered, 3.1 ns (1.14x) with them together.
     for (long i = 0; i < n; ++i) {
         char out[16];
         std::string piece;
         piece_text(i, size, out, &piece);
         pieces.push_back(piece);
+    }
+    for (long i = 0; i < n; ++i) {
+        char out[16];
+        std::string piece;
+        piece_text(i, size, out, &piece);
         padded.push_back("  " + piece + " \n");
         std::string c = piece;
         for (std::size_t k = 3; k < c.size(); k += 4) {
@@ -3643,8 +3658,9 @@ int run_checks() {
                            (int)(f != std::string::npos);
                     // count() returns uint32_t and caps at UINT32_MAX.
                     const std::size_t have = std_count(t, nd);
-                    const uint32_t expected =
-                        have > UINT32_MAX ? UINT32_MAX : (uint32_t)have;
+                    const uint32_t expected = have > UINT32_MAX
+                                                  ? UINT32_MAX
+                                                  : (uint32_t)have;
                     bad += *nd != '\0' &&
                            (uint32_t)mystr_count(s, nd) != expected;
                     bad += (int)mystr_starts_with(s, nd) !=

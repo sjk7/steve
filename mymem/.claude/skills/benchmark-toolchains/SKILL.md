@@ -74,5 +74,13 @@ description: Run the mystr benchmarks (mystr vs std::string, mystr vs rapidstrin
    alternate old, new, old, new, and the table gives median and range of
    ns and speedup for each.
 
+8. When a row moves and its source did not, look at the code before timing
+   more: `scripts/fn_calls.py <symbol-text> old.exe new.exe` shows each
+   binary's instruction count and calls for that function (a `bl` to a
+   helper on every iteration means it stopped inlining), and
+   `scripts/inline_remarks.py <build-dir> <target> <name>` relinks with
+   LLVM's inliner remarks and prints why (`too costly to inline (cost=230,
+   threshold=225)`). Both Mac clang; the relink leaves the build alone.
+
 `scripts/gen_tables.py` is the older all-toolchains format (clang, MSVC and
 MinGW at 17 and 23 side by side); `scripts/md_to_html.py` renders a page.

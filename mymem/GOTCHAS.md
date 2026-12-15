@@ -4,6 +4,19 @@ Traps that have already cost time, newest knowledge included. Add a new one
 here (not in `HANDOFF.md`) the moment it bites; fix the cause if you can and
 keep the note short. `AGENTS.md` has the shortest list; this is the full one.
 
+- **A never-NULL wrapper can stop a maker inlining (Mac clang LTO).**
+  `or_failed(new_exact(...))` put a NULL test after the fast path too; clang
+  merged it into the slow path's return, `mystr_new_exact` cost 230 against
+  LTO's threshold of 225, and every 8-byte string paid a call (new 2.0 to
+  2.7 ns). The Apple build now tests only the slow path
+  (`new_exact_or_failed`) and inlines at cost 220: five units of slack, so
+  re-check with `inline_remarks.py` after touching that path.
+- **The bench harness can time the memory, not the call.** Pieces made in
+  the same loop as a dozen other strings sat scattered on the heap, and the
+  64 B builder rows read them from far cache (mystr 15.9 ns, 0.70x); made in
+  a loop of their own, 3.1 ns (1.14x). The pair timer also ran mystr first
+  every time, which handed std the warm cache (0.58x vs 0.73x alternating).
+  A row 2-4x slower than a standalone loop of the same calls is the harness.
 - **CI.** `.github/workflows/tests.yml`: MSVC (Visual Studio 2022 generator)
   and macOS, Debug and Release, on every push and pull request; `ctest -E
   "^format"` (36 tests), benches off (`-DMYMEM_BUILD_BENCHMARKS=OFF`, also
