@@ -100,6 +100,14 @@ MYMEM_STATIC_ASSERT(offsetof(struct MySlice, len) == sizeof(const void*),
 #define MYMEM_ALWAYS_INLINE inline
 #endif
 
+// Forced inline for GCC only: a helper clang's LTO inlines on its own and
+// GCC's does not (measured). Every other compiler builds it as before.
+#if defined(__GNUC__) && !defined(__clang__)
+#define MYMEM_GCC_ALWAYS_INLINE MYMEM_ALWAYS_INLINE
+#else
+#define MYMEM_GCC_ALWAYS_INLINE inline
+#endif
+
 // The largest size anything in mymem can be: arenas, pushes, writes, reads
 // and files. Sizes are taken as size_t (or uint64_t) so that nothing larger is
 // cut short on the way in; it fails with a message naming this limit.
@@ -295,8 +303,9 @@ static inline void mymem_arena_write_reserved(MyArena* arena, const void* data,
 // `align` must be a power of two. Alignment padding is only skipped when
 // used_bytes already lands on it, which is the case for the strings this
 // library pushes (every push is at least 4-aligned, and MyStr needs 4).
-static inline void* mymem_arena_push_fast(MyArena* arena, size_t size,
-                                          uint32_t align, int* fast) {
+// GCC 16 kept it a call in mystr_split and mystr_lines: forced there.
+static MYMEM_GCC_ALWAYS_INLINE void*
+mymem_arena_push_fast(MyArena* arena, size_t size, uint32_t align, int* fast) {
 
     *fast = 0;
     // Push sizes here are not multiples of the alignment (a MyStr is 12 bytes
