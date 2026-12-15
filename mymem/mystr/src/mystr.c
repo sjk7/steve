@@ -20,6 +20,17 @@
 #pragma clang diagnostic ignored "-Wstatic-in-inline"
 #endif
 
+// Public functions that clang's LTO inlines into a caller's loop on its own
+// but GCC's does not (each one measured): forced for GCC only, so every
+// other compiler builds them as before.
+#if defined(__GNUC__) && !defined(__clang__)
+#define MYSTR_GCC_HOT MYSTR_HOT
+#define MYSTR_GCC_HOT_HELPER MYSTR_HOT_HELPER // a static helper likewise
+#else
+#define MYSTR_GCC_HOT
+#define MYSTR_GCC_HOT_HELPER static inline
+#endif
+
 // A loaded arena holds copies of strings from the arena they were made in,
 // so their recorded id is the old one. The check that matters after a load
 // is that the pointer is inside this arena with room for the header and the
@@ -2199,8 +2210,8 @@ static inline uint64_t v16_matches(const char* p, MyStrV16 c16) {
 #endif
 
 // The first `c` in [from, len) of `p`, or MYSTR_NPOS.
-static inline uint32_t find_byte(const char* p, uint32_t len, uint32_t from,
-                                 char c) {
+MYSTR_GCC_HOT_HELPER uint32_t find_byte(const char* p, uint32_t len,
+                                        uint32_t from, char c) {
 
     uint32_t i = from;
 #ifdef MYSTR_V16
@@ -2872,8 +2883,9 @@ static MYMEM_COLD uint32_t empty_separator(void) {
     return mymem_fail("cannot split at an empty separator");
 }
 
-uint32_t mystr_split_next(const MyStr* s, const char* sep, MySplit* it,
-                          MyPos* start, uint32_t* len) {
+MYSTR_GCC_HOT uint32_t mystr_split_next(const MyStr* s, const char* sep,
+                                        MySplit* it, MyPos* start,
+                                        uint32_t* len) {
 
     const size_t n = strlen(sep);
     if (n == 0) {
