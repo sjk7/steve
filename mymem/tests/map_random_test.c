@@ -41,13 +41,13 @@ int main(void) {
             model[k] = v;
         } else if (what < 8) {
             const uint32_t had = mystr_map_remove(&map, keys[k]);
-            assert(had == (model[k] != 0));
+            assert(had == (uint32_t)(model[k] != 0));
             live -= had;
             model[k] = 0;
         } else if (what < 9) {
             MyStrMapValue out;
             const uint32_t hit = mystr_map_get(&map, keys[k], &out);
-            assert(hit == (model[k] != 0));
+            assert(hit == (uint32_t)(model[k] != 0));
             assert(!hit || out.v == model[k]);
         } else if (next(&seed) % 50 == 0) {
             assert(mystr_map_reserve(&map, live + next(&seed) % 5000) == 1);
@@ -58,7 +58,7 @@ int main(void) {
             for (unsigned i = 0; i < KEYS; ++i) {
                 MyStrMapValue out;
                 const uint32_t hit = mystr_map_get(&map, keys[i], &out);
-                assert(hit == (model[i] != 0));
+                assert(hit == (uint32_t)(model[i] != 0));
                 assert(!hit || out.v == model[i]);
                 /* by bytes, as a key from outside the map */
                 const MyStrView view = {(const uchar*)mystr_cstr(keys[i]),
