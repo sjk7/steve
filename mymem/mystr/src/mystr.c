@@ -973,11 +973,10 @@ int mystr_cmp_desc(const MyStr* a, const MyStr* b) {
 
 enum { SORT_SHORT_RUN = 16 };
 
-// Equal keys gathered in one pass (mystr_sort_impl.h). Apple only for now:
-// measured on Mac clang, not yet on the Windows toolchains.
-#if defined(__APPLE__)
+// Equal keys gathered in one pass (mystr_sort_impl.h), on every platform:
+// first measured on Mac clang, then on CI (MSVC, GCC; Intel and AMD), where
+// sort_by gained 10-25% and mystr_sort / sort_desc 5-15%.
 #define MYSTR_SORT_EQUAL_RUNS 1
-#endif
 
 static void sort_swap(MyStr** a, size_t i, size_t j) {
 
