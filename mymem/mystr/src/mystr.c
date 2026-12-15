@@ -289,8 +289,20 @@ typedef struct MyStrHotFunctions {
 // Every string new_exact does not make inline: longer than 16 bytes, an
 // unaligned top, no committed room, or too long. Store `len` bytes that are
 // known to contain no NUL, so nothing is scanned.
+//
+// On Apple this is the body behind two non-inlined wrappers below
+// (new_exact_other, NULL on failure, and new_exact_other_or_failed, the
+// failed string), so each slow path is one call. Elsewhere it is the one
+// non-inlined function, as before.
+#if defined(__APPLE__)
+#define MYSTR_MAKE_FAST_OR_FAILED 1
+MYSTR_HOT_HELPER MyStr* new_exact_other_body(MyArena* arena, const char* s,
+                                             size_t len) {
+
+#else
 static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
                                              size_t len) {
+#endif
 
     if ((uint64_t)len > MYSTR_MAX_LEN) {
         return too_long(len); // before the sum below, which it could wrap
@@ -348,6 +360,20 @@ static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
     return out;
 }
 
+#ifdef MYSTR_MAKE_FAST_OR_FAILED
+static MYSTR_NOINLINE MyStr* new_exact_other(MyArena* arena, const char* s,
+                                             size_t len) {
+
+    return new_exact_other_body(arena, s, len);
+}
+
+static MYSTR_NOINLINE MyStr*
+new_exact_other_or_failed(MyArena* arena, const char* s, size_t len) {
+
+    return or_failed(new_exact_other_body(arena, s, len));
+}
+#endif
+
 // Store `len` bytes that are known to contain no NUL, so nothing is scanned.
 // This is the whole body of new_n; the scan that decides `len` lives in the
 // callers. Measured at 8 bytes: scanning with memchr cost 2.05 ns of a 3.95 ns
@@ -383,6 +409,49 @@ MYSTR_HOT_HELPER MyStr* new_exact(MyArena* arena, const char* s, size_t len) {
     return new_exact_other(arena, s, len);
 }
 
+#ifdef MYSTR_MAKE_FAST_OR_FAILED
+// new_exact for the public makers, Apple only: never NULL. or_failed around
+// new_exact put a NULL test after the fast path too, which clang merged into
+// the slow path's return; the maker then grew past what link-time
+// optimisation inlines, and every short string paid a call (Mac clang, 8 B:
+// new 2.0 to 2.7 ns, hash 2.7 to 3.2 ns). Here the test is in the slow path
+// only. The fast path is new_exact's, line for line: keep the two the same.
+MYSTR_HOT_HELPER MyStr* new_exact_or_failed(MyArena* arena, const char* s,
+                                            size_t len) {
+
+    if (len <= 16) {
+        const uint32_t at = arena->used_bytes; //-V522
+        const uint32_t need = (uint32_t)mystr_slot_bytes(len);
+        if ((at & 3u) == 0 && need < arena->committed_bytes - at) {
+            MyStr* out = (MyStr*)(void*)(arena->data + at);
+#ifdef MYMEM_ASAN
+            ASAN_UNPOISON_MEMORY_REGION(out, need);
+#endif
+            mystr_copy_short(out->bytes, s, len);
+            arena->used_bytes = at + need;
+            return finish(arena, out, (uint32_t)len);
+        }
+    }
+    return new_exact_other_or_failed(arena, s, len);
+}
+
+MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+
+    return new_exact_or_failed(arena, s, bounded_len(s, n));
+}
+
+MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
+
+    return new_exact_or_failed(arena, s, n);
+}
+
+MyStr* mystr_new(MyArena* arena, const char* s) {
+
+    // strlen already found the length and the NUL, so skip new_n's rescan of
+    // the same bytes and store straight away with the exact length.
+    return new_exact_or_failed(arena, s, strlen(s)); //-V522
+}
+#else
 MYSTR_HOT_HELPER MyStr* mystr_new_n_raw(MyArena* arena, const char* s,
                                         size_t n) {
 
@@ -416,6 +485,7 @@ MyStr* mystr_new(MyArena* arena, const char* s) {
 
     return or_failed(mystr_new_raw(arena, s));
 }
+#endif
 
 // The printf conversions mystr formats itself: %d %i %u %x %X %s %c and %%,
 // with the - and 0 flags, a width, and the h hh l ll z j t lengths. That is
@@ -903,6 +973,12 @@ int mystr_cmp_desc(const MyStr* a, const MyStr* b) {
 
 enum { SORT_SHORT_RUN = 16 };
 
+// Equal keys gathered in one pass (mystr_sort_impl.h). Apple only for now:
+// measured on Mac clang, not yet on the Windows toolchains.
+#if defined(__APPLE__)
+#define MYSTR_SORT_EQUAL_RUNS 1
+#endif
+
 static void sort_swap(MyStr** a, size_t i, size_t j) {
 
     MyStr* const t = a[i];
@@ -942,7 +1018,7 @@ void mystr_sort(MyStr** strs, size_t n) {
     if (strs == NULL || n < 2) {
         return;
     }
-    sort_fixed_intro(strs, n, sort_depth(n), NULL);
+    sort_fixed_intro(strs, n, sort_depth(n), NULL SORT_LM(1));
 }
 
 void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp) {
@@ -950,7 +1026,7 @@ void mystr_sort_by(MyStr** strs, size_t n, MyStrCmp cmp) {
     if (strs == NULL || n < 2 || cmp == NULL) {
         return;
     }
-    sort_by_intro(strs, n, sort_depth(n), cmp);
+    sort_by_intro(strs, n, sort_depth(n), cmp SORT_LM(1));
 }
 
 void mystr_sort_desc(MyStr** strs, size_t n) {
@@ -958,7 +1034,7 @@ void mystr_sort_desc(MyStr** strs, size_t n) {
     if (strs == NULL || n < 2) {
         return;
     }
-    sort_desc_intro(strs, n, sort_depth(n), NULL);
+    sort_desc_intro(strs, n, sort_depth(n), NULL SORT_LM(1));
 }
 
 // The wyhash construction: each 16 bytes folded by one 64x64->128 multiply
