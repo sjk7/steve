@@ -313,8 +313,8 @@ uint32_t mystr_map_get(const MyStrMap* map, const MyStr* key,
     return 1;
 }
 
-uint32_t mystr_map_get_slice(const MyStrMap* map, const MyStrView* key,
-                             MyStrMapValue* out) {
+uint32_t mystr_map_get_view(const MyStrMap* map, const MyStrView* key,
+                            MyStrMapValue* out) {
 
     const MyStrMapTable* t = table_at(map);
     if (t == NULL) {

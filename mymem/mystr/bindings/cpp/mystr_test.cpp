@@ -659,14 +659,14 @@ void check_view(MyArena* a) {
     EXPECT(copy.ok() && copy.size() == 5);
     EXPECT(sv(copy.view()) == std::string_view(raw, 5));
 
-    // The slice forms take the view itself: a trimmed view, and a number
+    // The view forms take the view itself: a trimmed view, and a number
     // read from one.
     const mystr::View padded = mystr::Str::make(a, "  12  ").view();
     EXPECT(padded.substr(2, 2).sv() == std::string_view("12"));
     const mystr::View num = mystr::Str::make(a, "-42").view();
     int64_t v64 = 0;
     const MyStrView num_c = num; // the C form, as any C call takes it
-    EXPECT(mystr_slice_to_i64(&num_c, &v64) && v64 == -42);
+    EXPECT(mystr_view_to_i64(&num_c, &v64) && v64 == -42);
     mymem_arena_clear(a);
 }
 

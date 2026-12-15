@@ -148,7 +148,7 @@ class View {
     // at a time), not std::search.
     Pos find(View needle) const noexcept {
 
-        return mystr_slice_find(&v, needle.v.data, needle.v.len);
+        return mystr_view_find(&v, needle.v.data, needle.v.len);
     }
     bool contains(View needle) const noexcept { return find(needle).found(); }
 
@@ -268,7 +268,7 @@ class Str {
     }
 
     // Views: no copy, no allocation, no failure.
-    View view() const noexcept { return View(mystr_slice(s)); }
+    View view() const noexcept { return View(mystr_view(s)); }
     View sub(Pos start, uint32_t len) const noexcept {
 
         return View(mystr_sub(s, start, len));

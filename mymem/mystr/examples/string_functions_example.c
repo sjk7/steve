@@ -5,7 +5,7 @@
  * exits non-zero if a function stops doing what its line here says.
  *
  * The views (MyStrView) copy nothing: they point into the string they came
- * from. Make a string from one (mystr_from_slice) to keep it.
+ * from. Make a string from one (mystr_from_view) to keep it.
  */
 #include "mystr.h"
 
@@ -137,16 +137,16 @@ static void pieces(MyArena* arena) {
     CHECK(view_is(mystr_trim_left(line), "name = value \n"));
     CHECK(view_is(mystr_trim_right(line), "   name = value"));
 
-    /* split gives every field at once; slice_trim tidies one. */
+    /* split gives every field at once; view_trim tidies one. */
     MyStr* csv = mystr_new(arena, "alice, 30 ,,London");
     uint32_t n = 0;
     MyStrView* fields = mystr_split(arena, csv, ",", &n);
     printf("    split(\",\") gives %u fields\n", n);
     for (uint32_t i = 0; i < n; ++i) {
-        show("  field, trimmed", mystr_slice_trim(&fields[i]));
+        show("  field, trimmed", mystr_view_trim(&fields[i]));
     }
     CHECK(n == 4);
-    CHECK(view_is(mystr_slice_trim(&fields[1]), "30"));
+    CHECK(view_is(mystr_view_trim(&fields[1]), "30"));
     CHECK(fields[2].len == 0);
 
     /* split_next walks the same fields with no allocation at all. */
@@ -206,7 +206,7 @@ static void numbers(MyArena* arena) {
     CHECK(!mystr_to_u64(mystr_new(arena, "99999999999999999999"), &big));
     printf("    to_u64(too big) fails: %s\n", mymem_last_error());
 
-    /* The slice forms read fields straight out of a split. */
+    /* The view forms read fields straight out of a split. */
     MyStr* row = mystr_new(arena, "7,2.5,-1");
     uint32_t n = 0;
     MyStrView* f = mystr_split(arena, row, ",", &n);
@@ -214,9 +214,9 @@ static void numbers(MyArena* arena) {
     double price = 0;
     int64_t delta = 0;
     CHECK(n == 3);
-    CHECK(mystr_slice_to_u64(&f[0], &count) && count == 7);
-    CHECK(mystr_slice_to_double(&f[1], &price) && price == 2.5); //-V550
-    CHECK(mystr_slice_to_i64(&f[2], &delta) && delta == -1);
+    CHECK(mystr_view_to_u64(&f[0], &count) && count == 7);
+    CHECK(mystr_view_to_double(&f[1], &price) && price == 2.5); //-V550
+    CHECK(mystr_view_to_i64(&f[2], &delta) && delta == -1);
     printf("    fields of \"%s\":     %llu, %g, %lld\n",
            mystr_cstr(row),
            (unsigned long long)count,

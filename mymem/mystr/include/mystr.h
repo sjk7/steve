@@ -21,9 +21,9 @@
 //  - mystr_cmp, mystr_sort and mystr_cmp_qsort are alphabetical by bytes, as
 //    strcmp is, and mystr_sort_desc is that order reversed. Only
 //    mystr_cmp_len groups by length, and says so.
-//  - A MyStrView (from mystr_slice, mystr_sub, mystr_trim, mystr_split, ...)
+//  - A MyStrView (from mystr_view, mystr_sub, mystr_trim, mystr_split, ...)
 //    points into its string and dies with it: when the arena is cleared,
-//    popped or destroyed. Keep the bytes with mystr_from_slice.
+//    popped or destroyed. Keep the bytes with mystr_from_view.
 //  - Lengths and offsets are uint32_t, so a string is under 4 GiB (and under
 //    the arena's own limit, MYMEM_MAX_SIZE). MYSTR_NPOS (0xFFFFFFFF) means
 //    "not found" / "to the end".
@@ -149,8 +149,8 @@ const MyStr* mystr_next(const MyArena* arena, const MyStr* s);
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
 #define mystr_len(s) (MYSTR_HEAD(MYSTR_CHECKED(s))->len)
 
-// A view of a string's bytes: the slice's pointer and length, returned by
-// value as std::string_view is. A slice owns nothing; it points into an
+// A view of a string's bytes: the view's pointer and length, returned by
+// value as std::string_view is. A view owns nothing; it points into an
 // arena, so it is valid while the string it came from is.
 typedef struct MyStrView {
     const uchar* data;
@@ -160,14 +160,14 @@ typedef struct MyStrView {
 // A view of `s`, without copying: two words by value, no arena push and so
 // no failure, as cheap as std::string_view::substr. Valid while the arena
 // holding `s` lives (or forever, if `s` is interned).
-MyStrView mystr_slice(const MyStr* s);
+MyStrView mystr_view(const MyStr* s);
 
-// The length of a slice, read in place like mystr_len: a slice is a borrowed
+// The length of a view, read in place like mystr_len: a view is a borrowed
 // range, a pointer and a uint32_t at offset sizeof(void*) in its 16-byte
 // struct. A macro, not a call, so a loop over views (a split, a trim) stays
 // vectorisable. mymem_slice_len gives the same number as a call.
 // NOLINTNEXTLINE(readability-identifier-naming): a public mystr_ name
-#define mystr_slice_len(v)                                                     \
+#define mystr_view_len(v)                                                      \
     (*(const uint32_t*)(const void*)((const char*)(const void*)(v) +           \
                                      sizeof(const void*)))
 
@@ -340,7 +340,7 @@ uint32_t mystr_count(const MyStr* s, const char* needle);
 //
 // The MyStrView results are views of the string's bytes, returned by value:
 // they copy nothing, take nothing from any arena, cannot fail, and are valid
-// while the string is. Turn one into a string with mystr_from_slice when it
+// while the string is. Turn one into a string with mystr_from_view when it
 // must be kept, saved or interned. The functions that read a view take a
 // `const MyStrView*`, so a field is passed as &fields[i], with no cast.
 
@@ -353,9 +353,9 @@ MyStrView mystr_sub(const MyStr* s, MyPos start, uint32_t len);
 // The same piece as a new string: a copy, NUL-terminated, kept in `arena`.
 MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos start, uint32_t len);
 
-// A copy of a slice's bytes as a string (the interned form is in the
+// A copy of a view's bytes as a string (the interned form is in the
 // interning section, below).
-MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice);
+MyStr* mystr_from_view(MyArena* arena, const MyStrView* view);
 
 // A view of `s` without its leading and trailing ASCII white space (space,
 // \t, \n, \v, \f, \r): both ends, the front only, or the back only.
@@ -363,20 +363,20 @@ MyStrView mystr_trim(const MyStr* s);
 MyStrView mystr_trim_left(const MyStr* s);
 MyStrView mystr_trim_right(const MyStr* s);
 
-// mystr_trim of a slice, such as a field from mystr_split.
-MyStrView mystr_slice_trim(const MyStrView* slice);
+// mystr_trim of a view, such as a field from mystr_split.
+MyStrView mystr_view_trim(const MyStrView* view);
 
-// Where the `n` bytes at `needle` first occur in `slice`: the same search as
+// Where the `n` bytes at `needle` first occur in `view`: the same search as
 // mystr_find (a word at a time), for bytes that are not a MyStr. An empty
 // needle is found at 0.
-MyPos mystr_slice_find(const MyStrView* slice, const void* needle, size_t n);
+MyPos mystr_view_find(const MyStrView* view, const void* needle, size_t n);
 
 // Splits `s` at every `sep`, into views of the pieces between: "a,,b" at ","
 // is "a", "" and "b". A string with no `sep` is one piece, itself, and the
 // empty string is one empty piece. Returns an array of `*count` views by
 // value, 16 bytes each in `arena` (one push, and one pass over `s` when the
 // arena has the room), or NULL (see mymem_last_error) if `sep` is empty or
-// they do not fit. Pass a field to the slice functions as &fields[i].
+// they do not fit. Pass a field to the view functions as &fields[i].
 //   uint32_t n = 0;
 //   MyStrView* fields = mystr_split(arena, line, ",", &n);
 MyStrView* mystr_split(MyArena* arena, const MyStr* s, const char* sep,
@@ -458,11 +458,11 @@ uint32_t mystr_to_i64(const MyStr* s, int64_t* out);
 uint32_t mystr_to_u64(const MyStr* s, uint64_t* out);
 uint32_t mystr_to_double(const MyStr* s, double* out);
 
-// The same, reading a slice: a field from mystr_split or mystr_trim, with no
+// The same, reading a view: a field from mystr_split or mystr_trim, with no
 // copy to a string first.
-uint32_t mystr_slice_to_i64(const MyStrView* s, int64_t* out);
-uint32_t mystr_slice_to_u64(const MyStrView* s, uint64_t* out);
-uint32_t mystr_slice_to_double(const MyStrView* s, double* out);
+uint32_t mystr_view_to_i64(const MyStrView* s, int64_t* out);
+uint32_t mystr_view_to_u64(const MyStrView* s, uint64_t* out);
+uint32_t mystr_view_to_double(const MyStrView* s, double* out);
 
 // --- Interning ---------------------------------------------------------------
 //
@@ -489,8 +489,8 @@ MyInterned mystr_intern(MyArena* arena, const char* s);
 // the length is already the whole string (see mystr_new_exact).
 MyInterned mystr_intern_exact(MyArena* arena, const char* s, size_t n);
 
-// mystr_from_slice as the interned string.
-MyInterned mystr_intern_slice(MyArena* arena, const MyStrView* slice);
+// mystr_from_view as the interned string.
+MyInterned mystr_intern_view(MyArena* arena, const MyStrView* view);
 
 // 1 if `a` and `b` are the same interned string (the same arena and text),
 // else 0. This is the pointer compare interning exists for; two equal texts
@@ -547,7 +547,7 @@ uint32_t mystr_builder_add(MyStrBuilder* b, const void* data, size_t n);
 uint32_t mystr_builder_add_cstr(MyStrBuilder* b, const char* s);
 uint32_t mystr_builder_add_str(MyStrBuilder* b, const MyStr* s);
 uint32_t mystr_builder_add_char(MyStrBuilder* b, char c);
-uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MyStrView* s);
+uint32_t mystr_builder_add_view(MyStrBuilder* b, const MyStrView* s);
 
 // A number's digits, as mystr_from_i64 / mystr_from_u64 write them.
 uint32_t mystr_builder_add_int(MyStrBuilder* b, long long v);

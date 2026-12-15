@@ -42,7 +42,7 @@ struct MyArena {
 // an arena) and `len` is how many. The bytes are never changed through it.
 struct MySlice {
     const uchar* data;
-    uint32_t len; // at sizeof(void*): mystr_slice_len relies on it
+    uint32_t len; // at sizeof(void*): mystr_view_len relies on it
 };
 
 // A compile-time check. _Static_assert is C11, and -pedantic-errors rejects it
@@ -60,10 +60,10 @@ struct MySlice {
 
 //-V:MYMEM_STATIC_ASSERT:547 // a static assert is meant to be constant
 
-// mystr_slice_len in mystr.h reads the length in place; hold the two to one
+// mystr_view_len in mystr.h reads the length in place; hold the two to one
 // comment, and to sizeof(void*) for the offset it uses.
 MYMEM_STATIC_ASSERT(offsetof(struct MySlice, len) == sizeof(const void*),
-                    "mystr_slice_len's offset is wrong");
+                    "mystr_view_len's offset is wrong");
 
 // Per-thread variables: the scratch arenas and the failure message buffer.
 // Thread-local storage arrived only in C11 (_Thread_local); in C99 use each
