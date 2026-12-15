@@ -3690,12 +3690,16 @@ int run_checks() {
                     bad += (int)mystr_contains(s, nd) !=
                            (int)(f != std::string::npos);
                     // count() returns uint32_t and caps at UINT32_MAX.
-                    const std::size_t have = std_count(t, nd);
-                    const uint32_t expected = have > UINT32_MAX
-                                                  ? UINT32_MAX
-                                                  : (uint32_t)have;
-                    bad += *nd != '\0' &&
-                           (uint32_t)mystr_count(s, nd) != expected;
+                    // Only for a needle with bytes: std_count's find loop
+                    // never ends on "" (find("", at) is at). clang and GCC
+                    // dropped the unused call; MSVC ran it and hung.
+                    if (*nd != '\0') {
+                        const std::size_t have = std_count(t, nd);
+                        const uint32_t expected = have > UINT32_MAX
+                                                      ? UINT32_MAX
+                                                      : (uint32_t)have;
+                        bad += (uint32_t)mystr_count(s, nd) != expected;
+                    }
                     bad += (int)mystr_starts_with(s, nd) !=
                            (int)(t.rfind(nd, 0) == 0);
                 }
