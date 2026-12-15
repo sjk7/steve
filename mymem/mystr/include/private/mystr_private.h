@@ -124,6 +124,22 @@ uint32_t mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 #define MYSTR_HOT_HELPER static inline
 #endif
 
+// Functions that clang's LTO inlines into a caller's loop on its own but
+// GCC's does not (each one measured): forced for GCC only, so every other
+// compiler builds them as before. MYSTR_GCC_HOT for a public function,
+// MYSTR_GCC_HOT_HELPER for a static one. MYSTR_GCC_COLD is the other way
+// round: a slow path that GCC builds into its caller's fast path (a stack
+// buffer's frame) and so is kept out of line for GCC only.
+#if defined(__GNUC__) && !defined(__clang__)
+#define MYSTR_GCC_HOT MYSTR_HOT
+#define MYSTR_GCC_HOT_HELPER MYSTR_HOT_HELPER
+#define MYSTR_GCC_COLD static MYSTR_NOINLINE
+#else
+#define MYSTR_GCC_HOT
+#define MYSTR_GCC_HOT_HELPER static inline
+#define MYSTR_GCC_COLD static inline
+#endif
+
 // Kept out of line, so the hot function that calls it stays small.
 #if defined(_MSC_VER) && !defined(__clang__)
 #define MYSTR_NOINLINE __declspec(noinline)
@@ -155,7 +171,8 @@ uint32_t mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 // that must itself stay small enough to inline, such as making a string,
 // where the wider copy below pushed the whole function over the inliner's
 // limit and made every string a call.
-static inline void mystr_copy_short(void* dst, const void* src, size_t n) {
+MYSTR_GCC_HOT_HELPER void mystr_copy_short(void* dst, const void* src,
+                                           size_t n) {
 
 #ifndef MYSTR_WORD_PATHS
     if (n != 0) {

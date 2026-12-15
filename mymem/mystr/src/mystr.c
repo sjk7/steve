@@ -20,17 +20,6 @@
 #pragma clang diagnostic ignored "-Wstatic-in-inline"
 #endif
 
-// Public functions that clang's LTO inlines into a caller's loop on its own
-// but GCC's does not (each one measured): forced for GCC only, so every
-// other compiler builds them as before.
-#if defined(__GNUC__) && !defined(__clang__)
-#define MYSTR_GCC_HOT MYSTR_HOT
-#define MYSTR_GCC_HOT_HELPER MYSTR_HOT_HELPER // a static helper likewise
-#else
-#define MYSTR_GCC_HOT
-#define MYSTR_GCC_HOT_HELPER static inline
-#endif
-
 // A loaded arena holds copies of strings from the arena they were made in,
 // so their recorded id is the old one. The check that matters after a load
 // is that the pointer is inside this arena with room for the header and the
@@ -446,17 +435,17 @@ MYSTR_HOT_HELPER MyStr* new_exact_or_failed(MyArena* arena, const char* s,
     return new_exact_other_or_failed(arena, s, len);
 }
 
-MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
+MYSTR_GCC_HOT MyStr* mystr_new_n(MyArena* arena, const char* s, size_t n) {
 
     return new_exact_or_failed(arena, s, bounded_len(s, n));
 }
 
-MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
+MYSTR_GCC_HOT MyStr* mystr_new_exact(MyArena* arena, const char* s, size_t n) {
 
     return new_exact_or_failed(arena, s, n);
 }
 
-MyStr* mystr_new(MyArena* arena, const char* s) {
+MYSTR_GCC_HOT MyStr* mystr_new(MyArena* arena, const char* s) {
 
     // strlen already found the length and the NUL, so skip new_n's rescan of
     // the same bytes and store straight away with the exact length.
@@ -3501,9 +3490,43 @@ static uint32_t to_double_fast(const char* p, size_t n, double* out) {
         ++i;
     }
     uint64_t w = 0;
+    int frac = 0;
+#if defined(__GNUC__) && !defined(__clang__)
+    // GCC only: leading zeros skipped once, then each loop only accumulates;
+    // the significant digits are counted from positions afterwards. More
+    // than 19 can wrap `w`, but then it is never used. GCC 16, to_double vs
+    // from_chars: 0.99x to 1.13x. clang: no gain, so left as it was.
+    const size_t int_at = i;
+    while (i < n && p[i] == '0') {
+        ++i;
+    }
+    size_t sig_at = i;
+    for (; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
+        w = w * 10 + ((unsigned)(uchar)p[i] - '0');
+    }
+    size_t digits = i - sig_at; // significant: leading zeros do not count
+    int any = i != int_at;
+    if (i < n && p[i] == '.') {
+        const size_t frac_at = ++i;
+        if (w == 0) {
+            while (i < n && p[i] == '0') {
+                ++i;
+            }
+        }
+        sig_at = i;
+        for (; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
+            w = w * 10 + ((unsigned)(uchar)p[i] - '0');
+        }
+        digits += i - sig_at;
+        frac = (int)(i - frac_at);
+        any |= i != frac_at;
+    }
+    if (!any || digits > 19) {
+        return 0;
+    }
+#else
     int digits = 0; // significant: leading zeros do not count
     int any = 0;
-    int frac = 0;
     for (; i < n && (unsigned)(uchar)p[i] - '0' <= 9; ++i) {
         if ((w != 0 || p[i] != '0') && ++digits > 19) {
             return 0;
@@ -3524,6 +3547,7 @@ static uint32_t to_double_fast(const char* p, size_t n, double* out) {
     if (!any) {
         return 0;
     }
+#endif
     int e = 0;
     if (i < n && (p[i] == 'e' || p[i] == 'E')) {
         ++i;
@@ -3595,11 +3619,9 @@ static uint32_t to_double_terminated(const char* p, size_t n, const char* quote,
 
 // strtod needs a terminator, which a slice's bytes do not have: copy them,
 // to the stack when short (as numbers are), or to the heap when not.
-static uint32_t to_double(const char* p, size_t n, double* out) {
+// to_double's slow path: the text copied, NUL-terminated, for strtod.
+MYSTR_GCC_COLD uint32_t to_double_copied(const char* p, size_t n, double* out) {
 
-    if (to_double_fast(p, n, out)) {
-        return 1; // read in place: no copy needed
-    }
     char local[128];
     if (n < sizeof local) {
         if (n != 0) {
@@ -3618,6 +3640,16 @@ static uint32_t to_double(const char* p, size_t n, double* out) {
     const uint32_t ok = to_double_terminated(heap, n, p, out);
     free(heap);
     return ok;
+}
+
+// GCC 16 built to_double's 128-byte buffer into the fast path too:
+// slice_to_double 14.6 ns against to_double's 10.2.
+static uint32_t to_double(const char* p, size_t n, double* out) {
+
+    if (to_double_fast(p, n, out)) {
+        return 1; // read in place: no copy needed
+    }
+    return to_double_copied(p, n, out);
 }
 
 MYSTR_PARSE_PUBLIC uint32_t mystr_to_i64(const MyStr* s, int64_t* out) {
@@ -4307,6 +4339,20 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
     if (len >= 8 && is_few(set)) {
         const uint64_t flip = want ? 0 : BYTES_80;
         uint32_t i = 0;
+#if defined(__GNUC__) && !defined(__clang__)
+        // GCC only: the first word first, from `p` alone, so its load need
+        // not wait for `len` as the overlapping last word's does; at 8 bytes
+        // it is the only word. GCC 16, find_not_any (hit): 8 B 0.71x to
+        // 0.96x, 64 B 0.77x to 1.04x. clang: no change, so left as it was.
+        const uint64_t m0 = few_matches(p, set) ^ flip;
+        if (m0 != 0) {
+            return low_bit(m0) >> 3;
+        }
+        if (len == 8) {
+            return MYSTR_NPOS;
+        }
+        i = 8;
+#endif
         for (; len - i > 8; i += 8) { //-V658
             const uint64_t m = few_matches(p + i, set) ^ flip;
             if (m != 0) {
