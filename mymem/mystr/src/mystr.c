@@ -3270,6 +3270,17 @@ static MYMEM_COLD uint32_t out_of_range(const char* what, const char* p,
                       what);
 }
 
+// GCC kept parse_digits19 out of line (a split .part call) and to_i64 and
+// to_u64 out of their public wrappers: two calls a number where std's
+// from_chars has none. Forced inline for GCC only.
+#if defined(__GNUC__) && !defined(__clang__)
+#define MYSTR_PARSE_INLINE MYSTR_HOT_HELPER
+#define MYSTR_PARSE_PUBLIC MYSTR_HOT // and the public parsers into callers
+#else
+#define MYSTR_PARSE_INLINE static
+#define MYSTR_PARSE_PUBLIC
+#endif
+
 // The value of eight digit bytes (each 0 to 9, the first in the lowest byte):
 // pairs, then fours, then the eight, in three multiplies instead of eight
 // dependent multiply-adds.
@@ -3284,8 +3295,8 @@ static inline uint64_t eight_digits(uint64_t d) {
 // 0 if a byte is not a digit or there are none, -1 if the value is over max.
 // For n of 19 or fewer, which is most numbers read from text: every digit
 // passes in one loop, then one sum, so no digit pays for a divide.
-static int parse_digits19(const char* p, size_t n, uint64_t max,
-                          uint64_t* out) {
+MYSTR_PARSE_INLINE int parse_digits19(const char* p, size_t n, uint64_t max,
+                                      uint64_t* out) {
 
     if (n == 0) {
         return 0;
@@ -3355,10 +3366,17 @@ static int parse_digits_long(const char* p, size_t n, uint64_t max,
     return 1;
 }
 
-static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
+// clang-cl and GCC: a number that starts with a digit takes a branch (see
+// to_i64). GCC made selects of the branch-free sign as clang-cl did.
+#if (defined(_MSC_VER) && defined(__clang__)) ||                               \
+    (defined(__GNUC__) && !defined(__clang__))
+#define MYSTR_TO_INT_DIGIT_FIRST 1
+#endif
+
+MYSTR_PARSE_INLINE uint32_t to_i64(const char* p, size_t n, int64_t* out) {
 
     static const char what[] = "a 64-bit integer";
-#if defined(_MSC_VER) && defined(__clang__)
+#ifdef MYSTR_TO_INT_DIGIT_FIRST
     // clang-cl turns the sign test below into selects, so where the first
     // digit is read waits on the first byte. A number that starts with a
     // digit (most do) takes a branch instead, which the CPU can guess and run
@@ -3416,10 +3434,10 @@ static uint32_t to_i64(const char* p, size_t n, int64_t* out) {
     return 1;
 }
 
-static uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
+MYSTR_PARSE_INLINE uint32_t to_u64(const char* p, size_t n, uint64_t* out) {
 
     static const char what[] = "an unsigned 64-bit integer";
-#if defined(_MSC_VER) && defined(__clang__)
+#ifdef MYSTR_TO_INT_DIGIT_FIRST
     // A number that starts with a digit takes a branch, as in to_i64.
     if (n != 0 && n - 1 < 19 && (unsigned)((uchar)p[0] - '0') <= 9) {
         uint64_t v = 0;
@@ -3590,12 +3608,12 @@ static uint32_t to_double(const char* p, size_t n, double* out) {
     return ok;
 }
 
-uint32_t mystr_to_i64(const MyStr* s, int64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_to_i64(const MyStr* s, int64_t* out) {
 
     return to_i64(s->bytes, s->head.len, out);
 }
 
-uint32_t mystr_to_u64(const MyStr* s, uint64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_to_u64(const MyStr* s, uint64_t* out) {
 
     return to_u64(s->bytes, s->head.len, out);
 }
@@ -3607,12 +3625,14 @@ uint32_t mystr_to_double(const MyStr* s, double* out) {
     return to_double_terminated(s->bytes, s->head.len, s->bytes, out);
 }
 
-uint32_t mystr_slice_to_i64(const MyStrView* s, int64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_slice_to_i64(const MyStrView* s,
+                                               int64_t* out) {
 
     return to_i64((const char*)s->data, s->len, out);
 }
 
-uint32_t mystr_slice_to_u64(const MyStrView* s, uint64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_slice_to_u64(const MyStrView* s,
+                                               uint64_t* out) {
 
     return to_u64((const char*)s->data, s->len, out);
 }
