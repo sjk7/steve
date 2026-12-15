@@ -35,6 +35,8 @@ typedef struct MyStrMapTable {
 // refused rather than misread.
 #define MYSTR_MAP_MAGIC 0x324D534Du
 #define MYSTR_MAP_MIN 16u
+// The load ceiling in tenths: a put that would pass it grows the table.
+#define MYSTR_MAP_LOAD_TENTHS 6u
 
 // Slots are followed by `bits_for(slots)` bitmap words. Kept in a helper so
 // the table's size and the walk's word count can never disagree.
@@ -117,9 +119,11 @@ static MyStrMapSlotIndex map_slot(uint32_t v) {
     return i;
 }
 
+// The arena's bytes, read from the arena itself: mymem_arena_get_data is a
+// call into mymem, and every probe needs this pointer.
 static const uchar* arena_bytes(const MyStrMap* map) {
 
-    return mymem_arena_get_data(map->arena);
+    return map->arena->data;
 }
 
 static MyStrMapTable* table_at(const MyStrMap* map) {
@@ -153,22 +157,46 @@ static int slot_matches(const MyStrMap* map, const MyStrMapTable* t,
 }
 
 // The slot holding `hash` and `(text, len)` in `t`, or `t->slots` if the key
-// is not there. A probe reads a slot's hash before a key's bytes, so a miss
-// never touches a key's memory.
+// is not there; then `*empty` (when not NULL) is the empty slot that ended
+// the probe, where a put of the key goes. A probe reads a slot's hash before
+// a key's bytes, so a miss never touches a key's memory. `self` is the key's
+// offset in the arena when the caller holds a key there (else none): a slot
+// naming that same string matches with no read of its bytes, which is every
+// hit of a lookup by a stored key.
 static MyStrMapSlotIndex slot_find(const MyStrMap* map, const MyStrMapTable* t,
                                    MyStrMapHash hash, const char* text,
-                                   MyStrMapLen len) {
+                                   MyStrMapLen len, uint32_t self,
+                                   uint32_t* empty) {
 
     const uint32_t mask = table_mask(t);
     uint32_t i = hash.v & mask;
-    while (t->entries[i].hash != 0) {
-        if (t->entries[i].hash == hash.v &&
-            slot_matches(map, t, map_slot(i), text, len)) {
+    for (;;) {
+        const uint32_t h = t->entries[i].hash;
+        if (h == 0) {
+            break;
+        }
+        if (h == hash.v && (t->entries[i].key_offset == self ||
+                            slot_matches(map, t, map_slot(i), text, len))) {
             return map_slot(i);
         }
         i = (i + 1) & mask;
     }
+    if (empty != NULL) {
+        *empty = i;
+    }
     return map_slot(t->slots);
+}
+
+#define MYSTR_MAP_NO_SELF 0xFFFFFFFFu
+
+// `key`'s offset in the map's arena, or MYSTR_MAP_NO_SELF for a key that is
+// not in its used bytes (a lookup key may live anywhere).
+static uint32_t self_offset(const MyStrMap* map, const MyStr* key) {
+
+    const uchar* data = arena_bytes(map);
+    const uchar* k = (const uchar*)key;
+    return k >= data && k < data + map->arena->used_bytes ? (uint32_t)(k - data)
+                                                          : MYSTR_MAP_NO_SELF;
 }
 
 static MyStrMapHash key_hash(const MyStr* s) {
@@ -191,6 +219,17 @@ static MyStrMapTable* new_table(MyArena* arena, uint32_t slots) {
     return t;
 }
 
+// Fill the empty slot `i`.
+static void slot_fill(MyStrMapTable* t, uint32_t i, MyStrMapHash hash,
+                      MyStrMapKeyOffset key_offset, MyStrMapValue value) {
+
+    t->entries[i].hash = hash.v;
+    t->entries[i].key_offset = key_offset.v;
+    t->entries[i].value = value;
+    bit_set(table_bits(t), i);
+    ++t->count;
+}
+
 // Insert into a slot whose key is known to be absent.
 static void table_put_raw(MyStrMapTable* t, MyStrMapHash hash,
                           MyStrMapKeyOffset key_offset, MyStrMapValue value) {
@@ -200,23 +239,18 @@ static void table_put_raw(MyStrMapTable* t, MyStrMapHash hash,
     while (t->entries[i].hash != 0) {
         i = (i + 1) & mask;
     }
-    t->entries[i].hash = hash.v;
-    t->entries[i].key_offset = key_offset.v;
-    t->entries[i].value = value;
-    bit_set(table_bits(t), i);
-    ++t->count;
+    slot_fill(t, i, hash, key_offset, value);
 }
 
-// Grow the table to twice its size and move every entry into the new one.
-// The old table stays in the arena (an arena never frees); the map now names
-// the new one. Returns 1, or 0 and leaves the map unchanged if the new table
-// does not fit.
-static uint32_t grow_table(MyStrMap* map) {
+// Grow the table to `slots` (a power of two, more than it has) and move
+// every entry into the new one. The old table stays in the arena (an arena
+// never frees); the map now names the new one. Returns 1, or 0 and leaves the
+// map unchanged if the new table does not fit.
+static uint32_t grow_table(MyStrMap* map, uint32_t slots) {
 
     MyStrMapTable* old = table_at(map);
-    const uint32_t slots = old != NULL ? old->slots * 2 : MYSTR_MAP_MIN;
     if (old != NULL && slots <= old->slots) {
-        (void)mymem_fail("cannot grow a string map past %u slots", slots);
+        (void)mymem_fail("cannot grow a string map past %u slots", old->slots);
         return 0;
     }
     MyStrMapTable* grown = new_table(map->arena, slots);
@@ -353,8 +387,13 @@ uint32_t mystr_map_get(const MyStrMap* map, const MyStr* key,
     if (t == NULL) {
         return 0;
     }
-    const MyStrMapSlotIndex i = slot_find(
-        map, t, key_hash(key), key->bytes, map_len(key->head.len));
+    const MyStrMapSlotIndex i = slot_find(map,
+                                          t,
+                                          key_hash(key),
+                                          key->bytes,
+                                          map_len(key->head.len),
+                                          self_offset(map, key),
+                                          NULL);
     if (i.v == t->slots) {
         return 0;
     }
@@ -377,7 +416,9 @@ uint32_t mystr_map_get_view(const MyStrMap* map, const MyStrView* key,
         t,
         map_hash(mystr_hash_bytes(text, key->len)),
         text,
-        map_len(key->len));
+        map_len(key->len),
+        MYSTR_MAP_NO_SELF,
+        NULL);
     if (i.v == t->slots) {
         return 0;
     }
@@ -390,35 +431,74 @@ uint32_t mystr_map_get_view(const MyStrMap* map, const MyStrView* key,
 uint32_t mystr_map_put(MyStrMap* map, const MyStr* key, MyStrMapValue value) {
 
     const MyStrMapHash hash = key_hash(key);
+    const MyStrMapKeyOffset key_offset = map_key_offset(
+        (uint32_t)((const uchar*)key - arena_bytes(map)));
     MyStrMapTable* t = table_at(map);
     if (t != NULL) {
-        const MyStrMapSlotIndex i = slot_find(
-            map, t, hash, key->bytes, map_len(key->head.len));
+        uint32_t empty = 0;
+        const MyStrMapSlotIndex i = slot_find(map,
+                                              t,
+                                              hash,
+                                              key->bytes,
+                                              map_len(key->head.len),
+                                              key_offset.v,
+                                              &empty);
         if (i.v != t->slots) {
             t->entries[i.v].value = value;
             return 1;
         }
-        // A put that would take the load factor past 80% grows first, so
-        // the new entry goes straight into the bigger table. The higher
-        // ceiling keeps the table half the size at 50,000 entries (65,536
-        // slots instead of 131,072), which is what makes iteration fast;
-        // linear probing still keeps lookups within a few probes.
-        if ((uint64_t)(t->count + 1) * 10 >= (uint64_t)t->slots * 8) {
-            if (!grow_table(map)) {
-                return 0;
-            }
-            t = table_at(map);
+        // A put that would take the load factor past 60% grows first, so
+        // the new entry goes straight into the bigger table. A 60% ceiling
+        // keeps probes short (about 1.3 slots average at 50,000 entries,
+        // against 2.6 at 80%): the table is twice as large, but the bitmap
+        // walk still scans it a word at a time, so iteration stays several
+        // times ahead of std::unordered_map while find, remove and insert
+        // all gain from the shorter probes.
+        if ((uint64_t)(t->count + 1) * 10 <
+            (uint64_t)t->slots * MYSTR_MAP_LOAD_TENTHS) {
+            // The probe ended at the slot the key goes in: no second probe.
+            slot_fill(t, empty, hash, key_offset, value);
+            map->count.v = t->count;
+            return 1;
         }
-    } else if (!grow_table(map)) {
+        if (!grow_table(map, t->slots * 2)) {
+            return 0;
+        }
+    } else if (!grow_table(map, MYSTR_MAP_MIN)) {
         return 0;
-    } else {
-        t = table_at(map);
     }
-    const MyStrMapKeyOffset key_offset = map_key_offset(
-        (uint32_t)((const uchar*)key - arena_bytes(map)));
+    t = table_at(map);
     table_put_raw(t, hash, key_offset, value);
     map->count.v = t->count;
     return 1;
+}
+
+// The fewest slots (a power of two, at least MYSTR_MAP_MIN) that hold
+// `count` entries under the load ceiling, or 0 past the largest table.
+static uint32_t slots_for(uint32_t count) {
+
+    uint64_t slots = MYSTR_MAP_MIN;
+    while ((uint64_t)count * 10 >= slots * MYSTR_MAP_LOAD_TENTHS) {
+        slots *= 2;
+        if (slots > 0x80000000ull) {
+            return 0;
+        }
+    }
+    return (uint32_t)slots;
+}
+
+uint32_t mystr_map_reserve(MyStrMap* map, uint32_t count) {
+
+    const MyStrMapTable* t = table_at(map);
+    const uint32_t slots = slots_for(count);
+    if (slots == 0) {
+        (void)mymem_fail("cannot reserve a string map for %u entries", count);
+        return 0;
+    }
+    if (t != NULL && t->slots >= slots) {
+        return 1;
+    }
+    return grow_table(map, slots);
 }
 
 // Close the hole at `hole` by moving the run of slots after it back where
@@ -456,8 +536,13 @@ uint32_t mystr_map_remove(MyStrMap* map, const MyStr* key) {
     if (t == NULL) {
         return 0;
     }
-    const MyStrMapSlotIndex i = slot_find(
-        map, t, key_hash(key), key->bytes, map_len(key->head.len));
+    const MyStrMapSlotIndex i = slot_find(map,
+                                          t,
+                                          key_hash(key),
+                                          key->bytes,
+                                          map_len(key->head.len),
+                                          self_offset(map, key),
+                                          NULL);
     if (i.v == t->slots) {
         return 0;
     }

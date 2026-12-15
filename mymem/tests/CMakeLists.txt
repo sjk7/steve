@@ -75,6 +75,7 @@ set(MYMEM_MAP_TESTS
     map_get
     map_get_view
     map_put
+    map_reserve
     map_remove
     map_iterate
     map_save_load
