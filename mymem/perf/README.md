@@ -13,6 +13,10 @@ class (`mystr::Str`), and the suffix is the machine or toolchain.
   15 bytes. Build tree `build/msvc-wine-release`.
 - [c_msvc.md](c_msvc.md) and [c_clangcli.md](c_clangcli.md) — the full table
   on native Windows, MSVC and clang-cl, C++23, median of five runs.
+- [map_mac.md](map_mac.md) — `mystr_map` against
+  `std::unordered_map<std::string, uint64_t>`, native clang on the Mac,
+  Release, C++23, median of five runs; the map rows live in
+  `mystr/bindings/cpp/perf/mystr_bench_test.cpp` (`--only "map "`).
 - [str_class.md](str_class.md) — `mystr::Str` against `std::string` (the
   `[Str]` rows plus the shakespeare split rows), clang-cl and MSVC as
   columns, losses first, from `str_vs_std_bench` (same harness, its own
