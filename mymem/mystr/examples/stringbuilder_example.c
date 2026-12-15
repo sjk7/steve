@@ -39,14 +39,14 @@ static void build_report(MyArena* arena) {
  *
  * A slice is a view of some bytes somewhere else; adding it copies those
  * bytes in, which is the point: the builder ends up with its own copy. */
-static void build_from_slice(MyArena* arena) {
+static void build_from_view(MyArena* arena) {
 
     MyStr* source = mystr_new(arena, "prefix-middle-suffix");
     const MyStrView middle = mystr_sub(source, mystr_pos(7), 6); /* "middle" */
 
     MyStrBuilder* b = mystr_builder_begin(arena);
     mystr_builder_add_cstr(b, "[");
-    mystr_builder_add_slice(b, &middle);
+    mystr_builder_add_view(b, &middle);
     mystr_builder_add_cstr(b, "]");
     MyStr* wrapped = mystr_builder_end(b);
 
@@ -96,7 +96,7 @@ int main(void) {
     printf("\n1. A string from pieces\n");
     build_report(arena);
     printf("\n2. From a slice\n");
-    build_from_slice(arena);
+    build_from_view(arena);
     printf("\n3. Many small pieces, one string\n");
     build_count(arena);
     printf("\n4. Nested builders\n");

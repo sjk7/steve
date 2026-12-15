@@ -473,7 +473,7 @@ struct Bench {
     // from a string_view), and the pieces as the array mystr_join takes.
     MyArena* made;
     MyStrView* padded_views;
-    // The slice rows' views, each in a 32-byte block with its own digits just
+    // The view rows' views, each in a 32-byte block with its own digits just
     // after it (view, then up to 16 bytes), as a short std::string holds its
     // bytes inside itself: one place to read for each number on both sides.
     std::vector<unsigned char> int_blocks;
@@ -1336,7 +1336,7 @@ MyStrView* views_of(MyArena* made, const MyStr* const* at, long n) {
         mymem_count((std::size_t)n),
         mymem_align(MYMEM_ALIGNOF(MyStrView)));
     for (long i = 0; i < n; ++i) {
-        v[i] = mystr_slice(at[i]);
+        v[i] = mystr_view(at[i]);
     }
     return v;
 }
@@ -1913,7 +1913,7 @@ uint64_t to_lower_std(Bench& bench, long n) {
 //
 // std::stoll and friends are what most code calls; std::from_chars (C++17)
 // is the fast one, with no locale, no exceptions and no allocation, and the
-// fair match for the slice forms, which read bytes with no terminator.
+// fair match for the view forms, which read bytes with no terminator.
 
 // The mystr side reads string `s`, walking `set`; the std side string i.
 #define PARSE_ROW(name, T, set, mystr_call, std_call)                          \
@@ -1977,22 +1977,22 @@ PARSE_ROW(to_i64_from_chars, int64_t, int_strs, mystr_to_i64(s, &v),
           std_parse(bench.ints[(std::size_t)i], &v))
 PARSE_ROW(to_u64_from_chars, uint64_t, uint_strs, mystr_to_u64(s, &v),
           std_parse(bench.uints[(std::size_t)i], &v))
-PARSE_VIEW_ROW(slice_to_i64, int64_t,
-               mystr_slice_to_i64(reinterpret_cast<const MyStrView*>(
-                                      &bench.int_blocks[(std::size_t)i * 32]),
-                                  &v),
+PARSE_VIEW_ROW(view_to_i64, int64_t,
+               mystr_view_to_i64(reinterpret_cast<const MyStrView*>(
+                                     &bench.int_blocks[(std::size_t)i * 32]),
+                                 &v),
                std_parse(bench.ints[(std::size_t)i], &v))
-PARSE_VIEW_ROW(slice_to_u64, uint64_t,
-               mystr_slice_to_u64(reinterpret_cast<const MyStrView*>(
-                                      &bench.uint_blocks[(std::size_t)i * 32]),
-                                  &v),
+PARSE_VIEW_ROW(view_to_u64, uint64_t,
+               mystr_view_to_u64(reinterpret_cast<const MyStrView*>(
+                                     &bench.uint_blocks[(std::size_t)i * 32]),
+                                 &v),
                std_parse(bench.uints[(std::size_t)i], &v))
 #ifdef HAVE_FROM_CHARS_DOUBLE
 PARSE_ROW(to_double_from_chars, double, double_strs, //-V550
           mystr_to_double(s, &v),                    //-V550
           std_parse(bench.doubles[(std::size_t)i], &v))
-PARSE_VIEW_ROW(slice_to_double, double, //-V550
-               mystr_slice_to_double(&bench.double_views[(std::size_t)i], &v),
+PARSE_VIEW_ROW(view_to_double, double, //-V550
+               mystr_view_to_double(&bench.double_views[(std::size_t)i], &v),
                std_parse(bench.doubles[(std::size_t)i], &v))
 #endif
 
@@ -2002,7 +2002,7 @@ PARSE_VIEW_ROW(slice_to_double, double, //-V550
 // someone else owns. Both sides keep every view: mystr's in its arena (16
 // bytes each), std's in a vector (rule 1).
 
-inline uint64_t slice_sum(MyStrView v) { return 1 + (uint64_t)v.len; }
+inline uint64_t view_sum(MyStrView v) { return 1 + (uint64_t)v.len; }
 
 inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
 
@@ -2012,7 +2012,7 @@ inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
             const MyStr* s = bench.mystrs##_at[i];                             \
-            sum += slice_sum(mystr_expr);                                      \
+            sum += view_sum(mystr_expr);                                       \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
@@ -2037,7 +2037,7 @@ inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
         uint64_t sum = 0;                                                      \
         for (long i = 0; i < n; ++i) {                                         \
             const MyStr* s = bench.mystrs##_at[i];                             \
-            sum += slice_sum(mystr_expr);                                      \
+            sum += view_sum(mystr_expr);                                       \
         }                                                                      \
         return sum;                                                            \
     }                                                                          \
@@ -2111,18 +2111,18 @@ STRING_VIEW_ROW(trim_left, padded_strs, bench.padded, mystr_trim_left(s),
 STRING_VIEW_ROW(trim_right, padded_strs, bench.padded, mystr_trim_right(s),
                 std_trim_right(s))
 
-// slice_trim starts from a view: the whole padded string as one, made before
+// view_trim starts from a view: the whole padded string as one, made before
 // the clock (in Bench) on both sides.
-uint64_t slice_trim_mystr(Bench& bench, long n) {
+uint64_t view_trim_mystr(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += slice_sum(mystr_slice_trim(&bench.padded_views[(std::size_t)i]));
+        sum += view_sum(mystr_view_trim(&bench.padded_views[(std::size_t)i]));
     }
     return sum;
 }
 
-uint64_t slice_trim_std(Bench& bench, long n) {
+uint64_t view_trim_std(Bench& bench, long n) {
 
     std::vector<std::string_view>& kept = bench.views;
     kept.clear();
@@ -2136,19 +2136,19 @@ uint64_t slice_trim_std(Bench& bench, long n) {
     return sum;
 }
 
-// A slice back to a string, and to the interned string, against the
+// A view back to a string, and to the interned string, against the
 // std::string made from a string_view (kept, and put in a hash set).
-uint64_t from_slice_mystr(Bench& bench, long n) {
+uint64_t from_view_mystr(Bench& bench, long n) {
 
     MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_from_slice(a, &bench.int_views[(std::size_t)i]));
+        sum += sum_of(mystr_from_view(a, &bench.int_views[(std::size_t)i]));
     }
     return sum;
 }
 
-uint64_t from_slice_std(Bench& bench, long n) {
+uint64_t from_view_std(Bench& bench, long n) {
 
     std::vector<std::string>& kept = bench.strings;
     kept.clear();
@@ -2161,18 +2161,17 @@ uint64_t from_slice_std(Bench& bench, long n) {
     return sum;
 }
 
-uint64_t intern_slice_mystr(Bench& bench, long n) {
+uint64_t intern_view_mystr(Bench& bench, long n) {
 
     MyArena* a = bench.scratch(bench.bytes_for(n) * 2);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(
-            mystr_intern_slice(a, &bench.int_views[(std::size_t)i]).s);
+        sum += sum_of(mystr_intern_view(a, &bench.int_views[(std::size_t)i]).s);
     }
     return sum;
 }
 
-uint64_t intern_slice_std(Bench& bench, long n) {
+uint64_t intern_view_std(Bench& bench, long n) {
 
     std::unordered_set<std::string>& seen = bench.set;
     seen.clear();
@@ -4223,11 +4222,11 @@ int run_checks() {
                        iv != std::stoll(bench.ints[i]);
                 bad += !mystr_to_u64(us, &uv) ||
                        uv != std::stoull(bench.uints[i]);
-                bad += !mystr_to_double(ds, &dv) ||                   //-V550
-                       dv != std::stod(bench.doubles[i]);             //-V550
-                bad += !mystr_slice_to_double(&bench.double_views[i], //-V550
-                                              &dv) ||                 //-V550
-                       dv != std::stod(bench.doubles[i]);             //-V550
+                bad += !mystr_to_double(ds, &dv) ||                  //-V550
+                       dv != std::stod(bench.doubles[i]);            //-V550
+                bad += !mystr_view_to_double(&bench.double_views[i], //-V550
+                                             &dv) ||                 //-V550
+                       dv != std::stod(bench.doubles[i]);            //-V550
                 const MyStrView tr = mystr_trim(ps);
                 const std::string_view tv = std_trim(
                     bench.padded[i], true, true);
@@ -4855,16 +4854,16 @@ int bench_main(int argc, char** argv) {
          to_u64_from_chars_cpp,
          to_u64_from_chars_std,
          0},
-        {"slice_to_i64 vs from_chars", slice_to_i64_mystr, slice_to_i64_std, 0},
-        {"slice_to_u64 vs from_chars", slice_to_u64_mystr, slice_to_u64_std, 0},
+        {"view_to_i64 vs from_chars", view_to_i64_mystr, view_to_i64_std, 0},
+        {"view_to_u64 vs from_chars", view_to_u64_mystr, view_to_u64_std, 0},
 #ifdef HAVE_FROM_CHARS_DOUBLE
         {"to_double vs from_chars",
          to_double_from_chars_mystr,
          to_double_from_chars_std,
          0},
-        {"slice_to_double vs from_chars",
-         slice_to_double_mystr,
-         slice_to_double_std,
+        {"view_to_double vs from_chars",
+         view_to_double_mystr,
+         view_to_double_std,
          0},
 #endif
         {"sub vs string_view::substr", sub_mystr, sub_std, 0},
@@ -4885,15 +4884,9 @@ int bench_main(int argc, char** argv) {
          trim_right_cpp,
          trim_right_std,
          0},
-        {"slice_trim vs string_view trim", slice_trim_mystr, slice_trim_std, 0},
-        {"from_slice vs string(string_view)",
-         from_slice_mystr,
-         from_slice_std,
-         0},
-        {"intern_slice vs unordered_set",
-         intern_slice_mystr,
-         intern_slice_std,
-         0},
+        {"view_trim vs string_view trim", view_trim_mystr, view_trim_std, 0},
+        {"from_view vs string(string_view)", from_view_mystr, from_view_std, 0},
+        {"intern_view vs unordered_set", intern_view_mystr, intern_view_std, 0},
         {"split vs string_view split", split_mystr, split_std, 0},
         {"split_next vs find loop", split_next_mystr, split_next_std, 0},
         {"replace_all (shrink) vs find/append",

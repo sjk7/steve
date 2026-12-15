@@ -139,8 +139,8 @@ uint32_t mystr_map_get(const MyStrMap* map, const MyStr* key,
 // The same for bytes that are not a MyStr (a field from a split, a slice
 // from a trim). The bytes are hashed here, once, as mystr_hash would.
 // Nothing is kept: `key` may point anywhere for the length of the call.
-uint32_t mystr_map_get_slice(const MyStrMap* map, const MyStrView* key,
-                             MyStrMapValue* out);
+uint32_t mystr_map_get_view(const MyStrMap* map, const MyStrView* key,
+                            MyStrMapValue* out);
 
 // Give `key` the value `value`, adding it when the key is new and replacing
 // the value when it is there. Returns 1, or 0 (see mymem_last_error) when

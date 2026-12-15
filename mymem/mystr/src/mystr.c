@@ -163,7 +163,7 @@ MYMEM_STATIC_ASSERT(offsetof(struct MyStr, head.len) == 0,
                     "a string's length must be its first field");
 MYMEM_STATIC_ASSERT(offsetof(struct MyStr, bytes) == MYSTR_HEADER_BYTES,
                     "a string's bytes must follow its 12-byte header");
-// mystr_slice_len (a macro in mystr.h) reads a view's length at this offset.
+// mystr_view_len (a macro in mystr.h) reads a view's length at this offset.
 MYMEM_STATIC_ASSERT(offsetof(MyStrView, len) == sizeof(const void*),
                     "a view's length must follow its data pointer");
 
@@ -1853,7 +1853,7 @@ uint32_t mystr_builder_add_uint(MyStrBuilder* b, uint64_t v) {
     return mystr_builder_add(b, d, (size_t)(end - d)); //-V782
 }
 
-uint32_t mystr_builder_add_slice(MyStrBuilder* b, const MyStrView* s) {
+uint32_t mystr_builder_add_view(MyStrBuilder* b, const MyStrView* s) {
 
     return mystr_builder_add(b, s->data, s->len);
 }
@@ -2657,10 +2657,10 @@ static MYSTR_HOT uint32_t pos_find_any(const MyStr* s, const char* set) {
     return find_any_table(s->bytes, s->head.len, set);
 }
 
-MyPos mystr_slice_find(const MyStrView* slice, const void* needle, size_t n) {
+MyPos mystr_view_find(const MyStrView* view, const void* needle, size_t n) {
 
-    return mystr_pos(find_bytes((const char*)(const void*)slice->data,
-                                slice->len,
+    return mystr_pos(find_bytes((const char*)(const void*)view->data,
+                                view->len,
                                 0,
                                 (const char*)needle,
                                 n));
@@ -2836,7 +2836,7 @@ static inline MyStrView view(const char* data, uint32_t len) {
     return v;
 }
 
-MyStrView mystr_slice(const MyStr* s) { return view(s->bytes, s->head.len); }
+MyStrView mystr_view(const MyStr* s) { return view(s->bytes, s->head.len); }
 
 MyStrView mystr_sub(const MyStr* s, MyPos at, uint32_t len) {
 
@@ -2865,20 +2865,20 @@ MyStr* mystr_substr(MyArena* arena, const MyStr* s, MyPos at, uint32_t len) {
     return or_failed(mystr_substr_raw(arena, s, at, len));
 }
 
-MYSTR_HOT_HELPER MyStr* mystr_from_slice_raw(MyArena* arena,
-                                             const MyStrView* slice) {
+MYSTR_HOT_HELPER MyStr* mystr_from_view_raw(MyArena* arena,
+                                            const MyStrView* view) {
 
-    return mystr_new_exact(arena, (const char*)slice->data, slice->len);
+    return mystr_new_exact(arena, (const char*)view->data, view->len);
 }
 
-MyStr* mystr_from_slice(MyArena* arena, const MyStrView* slice) {
+MyStr* mystr_from_view(MyArena* arena, const MyStrView* view) {
 
-    return or_failed(mystr_from_slice_raw(arena, slice));
+    return or_failed(mystr_from_view_raw(arena, view));
 }
 
-MyInterned mystr_intern_slice(MyArena* arena, const MyStrView* slice) {
+MyInterned mystr_intern_view(MyArena* arena, const MyStrView* view) {
 
-    return mystr_intern_exact(arena, (const char*)slice->data, slice->len);
+    return mystr_intern_exact(arena, (const char*)view->data, view->len);
 }
 
 static inline int is_space_ascii(uchar c) {
@@ -2927,9 +2927,9 @@ MyStrView mystr_trim_right(const MyStr* s) {
     return trim_view(s->bytes, s->head.len, 0, 1);
 }
 
-MyStrView mystr_slice_trim(const MyStrView* slice) {
+MyStrView mystr_view_trim(const MyStrView* view) {
 
-    return trim_view((const char*)slice->data, slice->len, 1, 1);
+    return trim_view((const char*)view->data, view->len, 1, 1);
 }
 
 static MYMEM_COLD uint32_t empty_separator(void) {
@@ -3708,7 +3708,7 @@ MYSTR_GCC_COLD uint32_t to_double_copied(const char* p, size_t n, double* out) {
 }
 
 // GCC 16 built to_double's 128-byte buffer into the fast path too:
-// slice_to_double 14.6 ns against to_double's 10.2.
+// view_to_double 14.6 ns against to_double's 10.2.
 static uint32_t to_double(const char* p, size_t n, double* out) {
 
     if (to_double_fast(p, n, out)) {
@@ -3734,19 +3734,19 @@ uint32_t mystr_to_double(const MyStr* s, double* out) {
     return to_double_terminated(s->bytes, s->head.len, s->bytes, out);
 }
 
-MYSTR_PARSE_PUBLIC uint32_t mystr_slice_to_i64(const MyStrView* s,
-                                               int64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_view_to_i64(const MyStrView* s,
+                                              int64_t* out) {
 
     return to_i64((const char*)s->data, s->len, out);
 }
 
-MYSTR_PARSE_PUBLIC uint32_t mystr_slice_to_u64(const MyStrView* s,
-                                               uint64_t* out) {
+MYSTR_PARSE_PUBLIC uint32_t mystr_view_to_u64(const MyStrView* s,
+                                              uint64_t* out) {
 
     return to_u64((const char*)s->data, s->len, out);
 }
 
-uint32_t mystr_slice_to_double(const MyStrView* s, double* out) {
+uint32_t mystr_view_to_double(const MyStrView* s, double* out) {
 
     return to_double((const char*)s->data, s->len, out);
 }

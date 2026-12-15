@@ -8,7 +8,7 @@
  * A view (MyStrView) is a pointer and a length into the string it came from:
  * nothing is copied, and it is not NUL-terminated, so print it with %.*s.
  * It lives as long as the string does. To keep a piece on its own, make a
- * string from it with mystr_from_slice.
+ * string from it with mystr_from_view.
  *
  * Every result is checked, so this also runs as a test.
  */
@@ -113,20 +113,20 @@ static void use_fields(MyArena* arena) {
     CHECK(f != NULL && n == 3);
 
     /* Trim: another view, still copying nothing. */
-    const MyStrView name = mystr_slice_trim(&f[0]);
+    const MyStrView name = mystr_view_trim(&f[0]);
     CHECK(view_is(name, "Bob"));
 
     /* A number: trim first, as the parsers read every byte they are given. */
-    const MyStrView age_text = mystr_slice_trim(&f[1]);
+    const MyStrView age_text = mystr_view_trim(&f[1]);
     int64_t age = 0;
-    CHECK(mystr_slice_to_i64(&age_text, &age) && age == 42);
+    CHECK(mystr_view_to_i64(&age_text, &age) && age == 42);
 
-    const MyStrView score_text = mystr_slice_trim(&f[2]);
+    const MyStrView score_text = mystr_view_trim(&f[2]);
     double score = 0;
-    CHECK(mystr_slice_to_double(&score_text, &score) && score == 3.5); //-V550
+    CHECK(mystr_view_to_double(&score_text, &score) && score == 3.5); //-V550
 
     /* Keep the name as a string of its own, NUL-terminated. */
-    const MyStr* kept = mystr_from_slice(arena, &name);
+    const MyStr* kept = mystr_from_view(arena, &name);
     CHECK(mystr_ok(kept) && strcmp(mystr_cstr(kept), "Bob") == 0);
 
     printf("    name \"%s\", age %lld, score %g\n",
@@ -176,12 +176,12 @@ static void csv(MyArena* arena) {
     int64_t total = 0;
     for (uint32_t i = 1; i < nlines; ++i) { /* line 0 is the header */
         /* A line is a view; make it a string to split it in turn. */
-        const MyStr* line = mystr_from_slice(arena, &lines[i]);
+        const MyStr* line = mystr_from_view(arena, &lines[i]);
         uint32_t nf = 0;
         MyStrView* f = mystr_split(arena, line, ",", &nf);
         CHECK(f != NULL && nf == 2);
         int64_t qty = 0;
-        CHECK(mystr_slice_to_i64(&f[1], &qty));
+        CHECK(mystr_view_to_i64(&f[1], &qty));
         printf("    %.*s: %lld\n",
                (int)f[0].len,
                (const char*)f[0].data,

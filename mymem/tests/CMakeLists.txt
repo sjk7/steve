@@ -73,7 +73,7 @@ set(MYMEM_MAP_TESTS
     map_map
     map_init
     map_get
-    map_get_slice
+    map_get_view
     map_put
     map_remove
     map_iterate
