@@ -208,6 +208,16 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         # that link mymem inherit it.
         target_compile_options(mymem PUBLIC $<${MYMEM_IF_LTO}:-flto>)
         target_link_options(mymem PUBLIC $<${MYMEM_IF_LTO}:-flto>)
+        # GCC's LTO step inlines mystr_cmp into the tests that compare the
+        # failed string (16 bytes, length 0) and reads the memcmp for strings
+        # over 16 bytes in mystr_bytes_order as an over-read: that branch
+        # never runs for it, but the storage is not const, so GCC cannot
+        # know. A pragma there is not honoured at link time; this is the
+        # link step only, so compile-time warnings stay on.
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            target_link_options(mymem PUBLIC
+                $<${MYMEM_IF_LTO}:-Wno-stringop-overread>)
+        endif()
         # Apple's linker compiles the LTO code into a temporary /tmp/lto.o
         # and deletes it after the link, but that object is where the debug
         # info lives: the program's debug map points at the deleted file, and
@@ -217,6 +227,19 @@ if(MYMEM_LTO AND NOT MYMEM_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
             file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/lto)
             target_link_options(mymem PUBLIC
                 "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/lto/$<TARGET_PROPERTY:NAME>.o")
+        endif()
+        # GCC on macOS has no linker plugin: its LTO step reads only the
+        # objects named on the command line, and takes a static archive's
+        # members as plain machine code. Every mystr call stayed a call, even
+        # the always_inline ones (starts_with: 4.8 ns against std's 0.5).
+        # Programs get the libraries' objects as well, so the LTO step sees
+        # them; the archives then supply nothing, so nothing is duplicated.
+        # Linux GCC (plugin) and every other compiler are unaffected.
+        if(APPLE AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            target_link_options(mymem INTERFACE
+                $<${MYMEM_IF_LTO}:$<TARGET_OBJECTS:mymem>>)
+            target_link_options(mystr INTERFACE
+                $<${MYMEM_IF_LTO}:$<TARGET_OBJECTS:mystr>>)
         endif()
     elseif(MSVC)
         # MSVC's form: /GL compiles to code the linker can still optimise, and
