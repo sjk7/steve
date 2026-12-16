@@ -5,6 +5,15 @@ description: Run the mystr benchmarks (mystr vs std::string, C API and the mystr
 
 # Benchmarking mystr
 
+## Which timings count
+
+Intel x64 (CI runners that land on Intel) and Apple M1 (this Mac) only; AMD
+runner timings are ignored (AGENTS.md). `scripts/ci_losses.py [run-id]`
+lists every losing row of a tests.yml run's pages, worst first, skipping
+AMD pages; `scripts/ci_ab.py` skips AMD A/B runs. Both take `--all-cpus`.
+To get Intel pages, rerun the Release jobs (`gh run rerun <id> --job <job>`)
+until they land on Intel. MSVC under Wine is the local MSVC check only.
+
 ## Before any timed run
 
 - **Mains power and Low Power Mode off**: `pmset -g batt | head -1` must say

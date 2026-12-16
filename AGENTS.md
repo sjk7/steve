@@ -39,14 +39,25 @@ Traps that have already cost time:
 
 ## CI runs the tests on every commit
 
-`.github/workflows/tests.yml` builds and runs the CTest tests (never the
-comparison benches) on MSVC (Windows) and macOS, Debug and Release, on every
-push and pull request. Linux is out of the matrix until gcc builds clean.
+`.github/workflows/tests.yml` builds and runs the CTest tests on MSVC
+(VS 2026, real cl.exe: no Wine on CI), clang-cl, macOS and Linux GCC, Debug
+and Release, on every push and pull request. Each Release job also makes
+the benchmark pages and uploads them as artifacts (never committed).
 After a push, `gh run list --limit 1` and `gh run view <id>`; a red run is a
 failure like any warning. No gcc or POSIX clang on the Windows machine, so
 this is the only POSIX check: fix the cause, and push once per fix, not a
 guess per push. CI is the one place `ctest` is run; locally still run the
 executables.
+
+## Which timings count
+
+Only Intel x64 (the CI runners that land on Intel) and Apple M1 (this Mac).
+GitHub hands out AMD or Intel runners at random: ignore AMD timings, and
+rerun until a job lands on Intel. `ci_losses.py` (every losing row of a
+tests.yml run's pages) and `ci_ab.py` (A/B runs) skip AMD runs by default.
+MSVC under Wine on the Mac stays, as the local MSVC check (it is x64
+emulated on the M1, so its numbers are for regressions, not targets); on
+CI, MSVC runs natively.
 
 ## Never ignore a compiler error or warning
 
