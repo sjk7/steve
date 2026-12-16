@@ -91,9 +91,11 @@ class View {
 
     // A view of this view, as std::string_view::substr: the empty view for a
     // start past the end, and MYSTR_TO_END for the rest (string_view's npos).
-    View substr(uint32_t start, uint32_t len = MYSTR_TO_END) const noexcept {
+    // `start` is a Pos, as in Str::substr, so it and `len` cannot be swapped.
+    View substr(Pos from, uint32_t len = MYSTR_TO_END) const noexcept {
 
         MyStrView out;
+        uint32_t start = from.offset();
         if (start > v.len) {
             start = v.len;
         }
@@ -288,13 +290,14 @@ class Str {
         }
         return mystr_substr(arena, s, start, len);
     }
-    Str replace_all(MyArena* arena, const char* from,
-                    const char* to) const noexcept {
+    // As mystr_replace_all: s.replace_all(a, mystr_this("x"), mystr_with("y")).
+    Str replace_all(MyArena* arena, MyThis what, MyWith with) const noexcept {
 
-        if (!need_arena(arena) || !need_text(from) || !need_text(to)) {
+        if (!need_arena(arena) || !need_text(what.text) ||
+            !need_text(with.text)) {
             return Str();
         }
-        return mystr_replace_all(arena, s, from, to);
+        return mystr_replace_all(arena, s, what, with);
     }
 
     static Str make(MyArena* arena, const char* text) noexcept {

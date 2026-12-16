@@ -76,9 +76,9 @@ void check_bad_pointers(MyArena* a) {
     // A failed substr/replace_all is the same empty Str.
     const mystr::Str one = mystr::Str::make(a, "one");
     EXPECT(!one.substr(NULL, mystr::Pos(), 1).ok());
-    EXPECT(!one.replace_all(NULL, "o", "0").ok());
-    EXPECT(!one.replace_all(a, NULL, "0").ok());
-    EXPECT(!one.replace_all(a, "o", NULL).ok());
+    EXPECT(!one.replace_all(NULL, mystr_this("o"), mystr_with("0")).ok());
+    EXPECT(!one.replace_all(a, mystr_this(NULL), mystr_with("0")).ok());
+    EXPECT(!one.replace_all(a, mystr_this("o"), mystr_with(NULL)).ok());
 }
 
 } // namespace

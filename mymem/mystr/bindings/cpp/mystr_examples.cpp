@@ -177,16 +177,20 @@ void rewriting(MyArena* a) {
     EXAMPLE("making a new string from an old one");
 
     const mystr::Str s = mystr::Str::make(a, "one, two, two");
-    SHOW("replace_all", s.replace_all(a, "two", "2").c_str());
+    SHOW("replace_all",
+         s.replace_all(a, mystr_this("two"), mystr_with("2")).c_str());
 
     // The C API has the rest, in the same arena; pass a Str as the MyStr* it
     // converts to (operator const MyStr*).
     SHOW("mystr_to_upper", mystr::Str(mystr_to_upper(a, s)).c_str());
     SHOW("mystr_repeat", mystr::Str(mystr_repeat(a, s, 2)).c_str());
     SHOW("mystr_reverse", mystr::Str(mystr_reverse(a, s)).c_str());
-    SHOW("mystr_pad_left", mystr::Str(mystr_pad_left(a, s, 20, '.')).c_str());
+    SHOW("mystr_pad_left",
+         mystr::Str(mystr_pad_left(a, s, mystr_width(20), '.')).c_str());
     SHOW("mystr_replace_first",
-         mystr::Str(mystr_replace_first(a, s, "two", "2")).c_str());
+         mystr::Str(
+             mystr_replace_first(a, s, mystr_this("two"), mystr_with("2")))
+             .c_str());
 
     // join takes an array of MyStr pointers; a Str's get() is its MyStr*.
     const mystr::Str sep = mystr::Str::make(a, ", ");
