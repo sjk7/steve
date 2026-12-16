@@ -7,7 +7,7 @@ Two small libraries in C99 with C++ wrappers and no dependencies beyond the C st
 - **mymem**: arena allocators (push, pop, mark, temp, scratch).
 - **mystr**: strings that live in an arena (`MyStr` in C, `mystr::Str` in C++).
 
-The aim is fast, simple memory and strings, with no per-object frees and no locks. The goal is to [outperform](mymem/perf/README.md) `std::string` with `MyStr`, and every row is checked against it for speed on MSVC, clang-cl, clang and GCC on macOS, and GCC on Ubuntu (see `mymem/perf/`).
+The aim is fast, simple memory and strings, with no per-object frees and no locks. The goal is to [outperform](mymem/perf/README.md) `std::string` with `MyStr`, and every row is checked against it for speed on MSVC, clang-cl, clang and GCC on macOS (see `mymem/perf/`).
 
 Benchmarks against `std::string`, per toolchain:
 
@@ -15,7 +15,6 @@ Benchmarks against `std::string`, per toolchain:
 - **clang-cl:** [C API](mymem/perf/c_clangcli.md), [mystr::Str](mymem/perf/str_class.md)
 - **clang on macOS:** [C API](mymem/perf/c_mac.md), [mystr::Str](mymem/perf/str_mac.md)
 - **GCC on macOS:** [C API](mymem/perf/c_gcc_mac.md), [mystr::Str](mymem/perf/str_gcc_mac.md)
-- **GCC on Ubuntu** (x86-64, timed on a GitHub Actions runner): [C API](mymem/perf/c_gcc_linux.md), [mystr::Str](mymem/perf/str_gcc_linux.md)
 
 String map (`mystr_map` vs `std::unordered_map`):
 
