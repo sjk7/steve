@@ -154,3 +154,12 @@ keep the note short. `AGENTS.md` has the shortest list; this is the full one.
   CamelCase`), and `mystr.hpp` includes `mymem.h`, not `mymem.hpp`, because
   it only needs the C declarations. Any new C++ wrapper directory needs its
   own `.clang-tidy` the same way.
+
+- **A stale CMake cache can hide a configure-order bug.** `MYMEM_SANITIZE_FLAGS`
+  was set (`CACHE INTERNAL`) after `add_subdirectory(mystr)`, so a fresh
+  configure built mystr without ASan: it never unpoisoned the arena bytes
+  mymem poisons, and CI's ASan job hit use-after-poison in every test. The
+  local `build/debug-asan` passed only because its cache already held the
+  flag from an earlier configure. The fix (`1b9fca7`) sets it as a plain
+  variable, ON or OFF, before any `add_subdirectory`. Before trusting a
+  build-system change, configure a new, empty build directory, as CI does.
