@@ -28,10 +28,9 @@ class (`mystr::Str`), and the suffix is the machine or toolchain.
   same two pages for Homebrew GCC 16 (libstdc++) on the Mac, build tree
   `build/gcc16-Release-bench`.
 - [c_gcc_linux.md](c_gcc_linux.md) and [str_gcc_linux.md](str_gcc_linux.md)
-  — GCC on Ubuntu x86-64 (libstdc++), made by the CI's Linux Release job on a
-  GitHub Actions runner: a shared VM, so noisier than the pages above. Every
-  Release job in `.github/workflows/tests.yml` makes its pages as the
-  artifact `perf-<toolchain>`; `perf-ab.yml` times one change there (A/B).
+  — GCC on Ubuntu x86-64 (libstdc++), made on a GitHub Actions runner (a shared
+  VM, so noisier than the pages above) when CI still timed; CI now only
+  builds and runs CTest, so these pages are not updated.
 
 Each page has a 64-byte table first, then an 8-byte one, each sorted worst
 first, and lists the rows that are not yet a clear win and why. The two MSVC

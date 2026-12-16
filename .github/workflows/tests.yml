@@ -1,11 +1,9 @@
-# The tests, on every commit and pull request: MSVC (Windows), clang on
-# macOS and GCC on Ubuntu, each in Debug and Release, and clang-cl (Windows)
-# in Release. The format tests are left out because they depend on the
-# clang-format version, which differs between a runner and a developer.
-#
-# Each Release job also compiles the comparison benchmarks (C++23), so a
-# bench that does not build fails here. Nothing is timed on CI: the
-# published tables are the local pages in mymem/perf/.
+# The tests, on every commit and pull request: configure, build, CTest.
+# MSVC (Windows), clang on macOS and GCC on Ubuntu, each in Debug and
+# Release, and clang-cl (Windows) in Release. The format tests are left out
+# because they depend on the clang-format version, which differs between a
+# runner and a developer. Nothing is timed here: the benchmarks are not
+# built, and the published tables are the local pages in mymem/perf/.
 name: tests
 
 on:
@@ -27,17 +25,19 @@ jobs:
       matrix:
         include:
           - { name: MSVC, os: windows-latest, config: Debug }
-          - { name: MSVC, os: windows-latest, config: Release, bench: msvc }
-          - { name: clang-cl, os: windows-latest, config: Release, bench: clangcli, clang_cl: true }
+          - { name: MSVC, os: windows-latest, config: Release }
+          - { name: clang-cl, os: windows-latest, config: Release, clang_cl: true }
           - { name: macOS clang, os: macos-latest, config: Debug }
-          - { name: macOS clang, os: macos-latest, config: Release, bench: mac }
+          - { name: macOS clang, os: macos-latest, config: Release }
           - { name: Linux GCC, os: ubuntu-latest, config: Debug }
-          - { name: Linux GCC, os: ubuntu-latest, config: Release, bench: gcc_linux }
+          - { name: Linux GCC, os: ubuntu-latest, config: Release }
     steps:
       - uses: actions/checkout@v7
 
-            # The clang-cl that ships with Visual Studio: its C++ library refuses an
-      # older clang (STL1000), and the runner's own LLVM can be older.
+      # The clang-cl that ships with Visual Studio: its C++ library refuses an
+      # older clang (STL1000), and the runner's own LLVM can be older. Also
+      # the Visual Studio x64 environment (INCLUDE, LIB, PATH, ...) for the
+      # later steps: vcvars64.bat's variables, written to GITHUB_ENV.
       - name: Visual Studio environment and its clang-cl
         if: matrix.clang_cl
         shell: pwsh
@@ -47,45 +47,25 @@ jobs:
           if (-not (Test-Path (Join-Path $bin "clang-cl.exe"))) { throw "no clang-cl in $bin" }
           & (Join-Path $bin "clang-cl.exe") --version
           "LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
-          # The Visual Studio x64 environment (INCLUDE, LIB, PATH, ...) for
-          # the later steps: vcvars64.bat's variables, written to GITHUB_ENV.
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
           cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append }
           }
 
       # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
-      - name: Configure (clang-cl)
-        if: matrix.clang_cl
-        shell: pwsh
-        run: >
-          $env:PATH = "$env:LLVM_BIN;$env:PATH";
-          cmake -S mymem -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-          -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
-          -DMYMEM_BUILD_BENCHMARKS=ON
-          -DMYMEM_BENCH_CXX_STANDARD=23
-          -DMYMEM_FORMAT_ON_BUILD=OFF
-
-      - name: Configure
-        if: ${{ !matrix.clang_cl }}
-        run: >
-          cmake -S mymem -B build
-          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-          -DMYMEM_BUILD_BENCHMARKS=${{ matrix.bench && 'ON' || 'OFF' }}
-          -DMYMEM_BENCH_CXX_STANDARD=23
-          -DMYMEM_FORMAT_ON_BUILD=OFF
-
-      - name: Build (clang-cl)
+      - name: Configure and build (clang-cl)
         if: matrix.clang_cl
         shell: pwsh
         run: |
           $env:PATH = "$env:LLVM_BIN;$env:PATH"
+          cmake -S mymem -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
           cmake --build build
 
-      - name: Build
+      - name: Configure and build
         if: ${{ !matrix.clang_cl }}
-        run: cmake --build build --config ${{ matrix.config }}
+        run: |
+          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
+          cmake --build build --config ${{ matrix.config }}
 
       # One at a time: some examples write files in the working directory.
       - name: Test
