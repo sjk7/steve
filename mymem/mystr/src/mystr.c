@@ -4529,6 +4529,127 @@ static __attribute__((__noinline__)) uint32_t rfind_set16(const char* p,
 }
 #endif
 
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+#include <intrin.h>
+#include <nmmintrin.h>
+#define MYSTR_ESTR 1
+// MSVC on x64: a set of 1 to 16 bytes matched 16 string bytes an
+// instruction by SSE4.2's pcmpestri, as the MSVC STL's find_first_not_of
+// does, on a CPU that has it (asked once). MSVC compiles the intrinsic
+// without /arch; the byte table below stays for other CPUs. clang-cl and
+// GCC are unchanged.
+static int sse42_state; // 0: not asked yet, 1: no SSE4.2, 2: SSE4.2
+
+static __declspec(noinline) int sse42_ask(void) {
+
+    int info[4];
+    __cpuid(info, 1);
+    sse42_state = ((info[2] >> 20) & 1) != 0 ? 2 : 1;
+    return sse42_state == 2;
+}
+
+static __forceinline int has_sse42(void) {
+
+    const int s = sse42_state;
+    return s != 0 ? s == 2 : sse42_ask();
+}
+
+// The set's size if it has 1 to 16 bytes, else 0.
+static __forceinline uint32_t estr_size(const char* set) {
+
+    uint32_t n = 0;
+    while (n <= 16 && set[n] != '\0') {
+        ++n;
+    }
+    return n <= 16 ? n : 0;
+}
+
+// The set in a vector, its bytes past n zero (pcmpestri ignores them).
+static __forceinline __m128i estr_set(const char* set, uint32_t n) {
+
+    char buf[16] = {0};
+    memcpy(buf, set, n);
+    return _mm_loadu_si128((const __m128i*)(const void*)buf);
+}
+
+#define MYSTR_ESTR_LOAD(q) _mm_loadu_si128((const __m128i*)(const void*)(q))
+
+// Forward: the first of the `len` (>= 16) bytes at `p` that is in the set
+// (mode: any) or not (negative polarity). The last vector overlaps bytes
+// already found not to match, so its first match is at or past i.
+#define MYSTR_ESTR_FIND(mode)                                                  \
+    {                                                                          \
+        uint32_t i = 0;                                                        \
+        for (; len - i > 16; i += 16) {                                        \
+            const int r = _mm_cmpestri(                                        \
+                sv, (int)ns, MYSTR_ESTR_LOAD(p + i), 16, mode);                \
+            if (r < 16) {                                                      \
+                return i + (uint32_t)r;                                        \
+            }                                                                  \
+        }                                                                      \
+        const int r = _mm_cmpestri(                                            \
+            sv, (int)ns, MYSTR_ESTR_LOAD(p + len - 16), 16, mode);             \
+        return r < 16 ? len - 16 + (uint32_t)r : MYSTR_NPOS;                   \
+    }
+
+// Backward, the same: the last such byte. The first vector overlaps bytes
+// already found not to match, so its last match is below i.
+#define MYSTR_ESTR_RFIND(mode)                                                 \
+    {                                                                          \
+        uint32_t i = len;                                                      \
+        for (; i > 16; i -= 16) {                                              \
+            const int r = _mm_cmpestri(                                        \
+                sv, (int)ns, MYSTR_ESTR_LOAD(p + i - 16), 16, mode);           \
+            if (r < 16) {                                                      \
+                return i - 16 + (uint32_t)r;                                   \
+            }                                                                  \
+        }                                                                      \
+        const int r = _mm_cmpestri(sv, (int)ns, MYSTR_ESTR_LOAD(p), 16, mode); \
+        return r < 16 ? (uint32_t)r : MYSTR_NPOS;                              \
+    }
+
+// What find_estr and rfind_estr give when they do not search (no SSE4.2,
+// or a set of more than 16 bytes): no position is this large.
+#define MYSTR_ESTR_NONE (MYSTR_NPOS - 1u)
+
+// find_set's search of `len` >= 16 bytes, out of line: MSVC saves every
+// register a function uses in its prologue, so inlined into each caller it
+// made the short searches (8 B, never here) slower too.
+static __declspec(noinline) uint32_t find_estr(const char* p, uint32_t len,
+                                               const char* set, uint32_t want) {
+
+    const uint32_t ns = has_sse42() ? estr_size(set) : 0;
+    if (ns == 0) {
+        return MYSTR_ESTR_NONE;
+    }
+    const __m128i sv = estr_set(set, ns);
+    if (want) {
+        MYSTR_ESTR_FIND(_SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY |
+                        _SIDD_LEAST_SIGNIFICANT)
+    }
+    MYSTR_ESTR_FIND(_SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY |
+                    _SIDD_NEGATIVE_POLARITY | _SIDD_LEAST_SIGNIFICANT)
+}
+
+// The same backward, for rfind_set.
+static __declspec(noinline) uint32_t rfind_estr(const char* p, uint32_t len,
+                                                const char* set,
+                                                uint32_t want) {
+
+    const uint32_t ns = has_sse42() ? estr_size(set) : 0;
+    if (ns == 0) {
+        return MYSTR_ESTR_NONE;
+    }
+    const __m128i sv = estr_set(set, ns);
+    if (want) {
+        MYSTR_ESTR_RFIND(_SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY |
+                         _SIDD_MOST_SIGNIFICANT)
+    }
+    MYSTR_ESTR_RFIND(_SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY |
+                     _SIDD_NEGATIVE_POLARITY | _SIDD_MOST_SIGNIFICANT)
+}
+#endif
+
 // The four any-set searches share a shape: a set of one to three bytes is
 // matched eight bytes a word (the last word overlapping, or the first one
 // for a backward search), any other set a byte at a time from a bitmap.
@@ -4569,6 +4690,14 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
     if (len >= 16) {
         const uint32_t r = find_set16(p, len, set, want);
         if (r != MYSTR_SET16_NONE) {
+            return r;
+        }
+    }
+#endif
+#ifdef MYSTR_ESTR
+    if (len >= 16) {
+        const uint32_t r = find_estr(p, len, set, want);
+        if (r != MYSTR_ESTR_NONE) {
             return r;
         }
     }
@@ -4626,6 +4755,14 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
     if (len >= 16) {
         const uint32_t r = rfind_set16(p, len, set, want);
         if (r != MYSTR_SET16_NONE) {
+            return r;
+        }
+    }
+#endif
+#ifdef MYSTR_ESTR
+    if (len >= 16) {
+        const uint32_t r = rfind_estr(p, len, set, want);
+        if (r != MYSTR_ESTR_NONE) {
             return r;
         }
     }
