@@ -7,12 +7,11 @@ description: Run the mystr benchmarks (mystr vs std::string, C API and the mystr
 
 ## Which timings count
 
-On CI, strictly Intel x64; locally, the Apple M1 (AGENTS.md). `bench.yml`
-and `perf-ab.yml` check the CPU first and send themselves again from any
-other runner (10 tries), building nothing there. `scripts/ci_losses.py
-[run-id]` lists every losing row of a bench.yml run's pages, worst first;
-`scripts/ci_ab.py` reads A/B runs. Both skip non-Intel runs (`--all-cpus`
-shows them). MSVC under Wine is the local MSVC check only.
+The published tables are the pages committed in `perf/`, made locally (the
+M1 here; MSVC and clang-cl on the Windows machine; MSVC under Wine is the
+local MSVC check). CI times nothing. `perf-ab.yml` is for a by-hand A/B on
+an Intel CI runner (it sends itself again from any other CPU, building
+nothing there); `scripts/ci_ab.py` reads it and skips non-Intel runs.
 
 ## Before any timed run
 

@@ -4,8 +4,8 @@
 # clang-format version, which differs between a runner and a developer.
 #
 # Each Release job also compiles the comparison benchmarks (C++23), so a
-# bench that does not build fails here; the timing and the pages are
-# bench.yml's, on Intel runners only.
+# bench that does not build fails here. Nothing is timed on CI: the
+# published tables are the local pages in mymem/perf/.
 name: tests
 
 on:
