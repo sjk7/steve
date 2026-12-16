@@ -43,6 +43,9 @@ Traps that have already cost time:
 (VS 2026, real cl.exe: no Wine on CI), clang-cl, macOS and Linux GCC, Debug
 and Release, on every push and pull request: configure, build, CTest. The
 benchmarks are not built there, and nothing is timed.
+`.github/workflows/sanitizers.yml` (its own README badge) runs ASan+UBSan
+(GCC: CTest and both benches' --checks) and MSan (clang, the C tests) on
+Linux on every push.
 After a push, `gh run list --limit 1` and `gh run view <id>`; a red run is a
 failure like any warning. No gcc or POSIX clang on the Windows machine, so
 this is the only POSIX check: fix the cause, and push once per fix, not a

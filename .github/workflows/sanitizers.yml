@@ -1,0 +1,67 @@
+# The sanitizers, on every commit and pull request, with a badge of their
+# own in the README. Linux only: MemorySanitizer exists only there, and one
+# platform is enough for the others.
+#
+# ASan+UBSan: everything built as the debug-asan preset builds it (GCC; a
+# UB report fails the program), CTest, then both benches' --checks, which
+# load and split shakespeare.txt. Leak detection is off: each thread's
+# scratch arenas and intern pages are kept until the thread ends, by design.
+#
+# MSan: the C library and C tests (clang). C only: MSan needs every library
+# a program uses instrumented, and the runner's C++ library is not, so the
+# C++ bindings would report reads that are not uninitialised.
+name: sanitizers
+
+on:
+  push:
+  pull_request:
+
+# A newer push to the same branch cancels the run still going for the old
+# one.
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  asan-ubsan:
+    name: ASan+UBSan (Linux GCC)
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure and build
+        run: |
+          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=Debug -DMYMEM_SANITIZE=ON -DMYMEM_BUILD_BENCHMARKS=ON -DMYMEM_BENCH_UNOPTIMISED=ON -DMYMEM_FORMAT_ON_BUILD=OFF
+          cmake --build build
+
+      # One at a time: some examples write files in the working directory.
+      - name: Test
+        run: ctest --test-dir build -E "^format" --output-on-failure --timeout 600
+
+      # Every row's two sides must make the same bytes; the text check loads
+      # and splits Shakespeare.
+      - name: Bench checks
+        timeout-minutes: 30
+        run: |
+          build/mystr/bindings/cpp/mystr_bench_test --checks
+          build/mystr/bindings/cpp/str_vs_std_bench --checks
+
+  msan:
+    name: MSan (Linux clang, C)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      MSAN: -fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure and build
+        run: |
+          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=Debug -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_BUILD_CPP_BINDINGS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF "-DCMAKE_C_FLAGS=$MSAN" "-DCMAKE_EXE_LINKER_FLAGS=$MSAN"
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -E "^format" --output-on-failure --timeout 600
