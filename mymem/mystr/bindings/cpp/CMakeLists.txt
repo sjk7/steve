@@ -112,8 +112,9 @@ endif()
 #   ./mystr/bindings/cpp/mystr_bench_test [--checks] [calls]
 # The benchmark harness lives next to this file, in perf/.
 # Two programs from one harness: mystr_bench_test (everything) and
-# str_vs_std_bench (only the mystr::Str rows against std::string, built from
-# its own file so it can be run alone, and pinned to its own core).
+# str_vs_std_bench (only the mystr::Str rows against std::string, so it can be
+# run alone, pinned to its own core): the same perf/mystr_bench_test.cpp,
+# built again with MYSTR_STR_VS_STD, which picks its main().
 # A Debug tree builds the benchmarks unoptimised, with symbols, to match its
 # Debug library (the harness refuses to time an optimised harness against an
 # unoptimised library, and MSVC will not take /O2 beside Debug's /RTC1). Any
@@ -128,13 +129,16 @@ option(MYMEM_BENCH_UNOPTIMISED "Build the benchmark unoptimised, to match a Debu
 option(MYMEM_BUILD_BENCHMARKS "Build the mystr vs std::string benchmarks" ON)
 if(MYMEM_BUILD_BENCHMARKS)
 foreach(bench_tgt mystr_bench_test str_vs_std_bench)
-    add_executable(${bench_tgt} perf/${bench_tgt}.cpp)
+    add_executable(${bench_tgt} perf/mystr_bench_test.cpp)
     # mymem::cpp for "mymem.hpp" (the Str rows' arenas), as the example does.
     target_link_libraries(${bench_tgt} PRIVATE mystr::mystr mymem::cpp)
     # The text the shakespeare rows load and split.
     target_compile_definitions(${bench_tgt} PRIVATE
         MYSTR_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../testdata")
     target_include_directories(${bench_tgt} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if(bench_tgt STREQUAL "str_vs_std_bench")
+        target_compile_definitions(${bench_tgt} PRIVATE MYSTR_STR_VS_STD=1)
+    endif()
     # Which standard the benchmark is built at. The reports compare C++17 and
     # C++23; C++20 and later add the std::format row, and C++11 is the floor (a
     # build below 20 simply omits that row). A knob: -DMYMEM_BENCH_CXX_STANDARD=17

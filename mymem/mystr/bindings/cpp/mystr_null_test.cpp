@@ -6,7 +6,6 @@
 // configuration (see CMakeLists.txt): the asserts are off and the Debug tests
 // are free to run. Everything else lives in mystr_test.cpp, which never passes
 // a NULL.
-#include "mymem.hpp"
 #include "mystr.hpp"
 #include <cstdio>
 #include <cstring>

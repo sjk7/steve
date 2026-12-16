@@ -1,6 +1,10 @@
 /* map_init_test.c - mystr_map_init: an empty map in an arena takes nothing
  * from it, has no table yet, and reports itself empty. */
-#include "map_common.h"
+#include "mymem.h"
+#include "mystr_map.h"
+
+#include <assert.h>
+#include <stdint.h>
 
 int main(void) {
 

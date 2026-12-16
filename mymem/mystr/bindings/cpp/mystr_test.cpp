@@ -1,7 +1,6 @@
 // mystr_test.cpp - mystr::Str and its members, each against the C function it
 // wraps and against std::string, plus the null and edge rules the header
 // promises. Static_assert cases cover what a compile can: conversion, size.
-#include "mymem.hpp"
 #include "mystr.hpp"
 #include <cctype>
 #include <cstdint>

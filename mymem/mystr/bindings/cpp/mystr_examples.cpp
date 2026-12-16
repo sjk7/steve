@@ -5,7 +5,6 @@
 // Every example is also the pattern to copy: an arena owns the bytes, a Str
 // is the handle, a View is a borrowed range and never allocates, and Pos is a
 // search result (found() or none(), never a null pointer).
-#include "mymem.hpp"
 #include "mystr.hpp"
 #include <cstdio>
 #include <cstring>
@@ -29,7 +28,7 @@ int failures = 0;
 
 // Make one arena for the whole program: every string below lives in it, and
 // one clear() at the end of an example gives the room back.
-const std::size_t kArenaBytes = MYMEM_MIB;
+const std::size_t arena_bytes = MYMEM_MIB;
 
 void make_strings(MyArena* a) {
 
@@ -246,7 +245,7 @@ int main() {
 
     using namespace examples;
 
-    MyArena* a = mymem_arena_create(kArenaBytes);
+    MyArena* a = mymem_arena_create(arena_bytes);
     if (a == NULL) {
         std::fprintf(stderr, "mystr_examples: %s\n", mymem_last_error());
         return 2;
