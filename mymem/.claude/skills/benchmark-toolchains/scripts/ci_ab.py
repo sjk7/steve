@@ -10,9 +10,9 @@ Needs `gh`, authenticated, run inside the repo. A runner's CPU differs from
 run to run (GitHub mixes AMD and Intel hosts), so send each experiment more
 than once and read it per CPU.
 
-The timings that count are Intel x64 and Apple M1 (AGENTS.md): a run on an
-AMD CPU is listed as skipped, one line, unless --all-cpus is given. Send
-the experiment again until enough runs land on Intel.
+The timings that count on CI are Intel x64 only (AGENTS.md): a run on any
+other CPU is listed as skipped, one line, unless --all-cpus is given.
+perf-ab.yml already sends itself again from a non-Intel runner.
 """
 import json, re, subprocess, sys
 
@@ -56,8 +56,8 @@ def main():
         log = job_log(r['databaseId'])
         cpu = next((l[5:] for l in log.splitlines() if l.startswith('CPU: ')),
                    'CPU not logged')
-        if 'AMD' in cpu.upper() and '--all-cpus' not in sys.argv:
-            print(f'## {title}: skipped, {cpu} (AMD; --all-cpus to show)\n')
+        if 'INTEL' not in cpu.upper() and '--all-cpus' not in sys.argv:
+            print(f'## {title}: skipped, {cpu} (not Intel; --all-cpus)\n')
             continue
         print(f'## {title} [{r["conclusion"]}] {cpu}')
         for l in log.splitlines():
