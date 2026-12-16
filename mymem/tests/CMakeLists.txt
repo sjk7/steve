@@ -39,7 +39,7 @@ target_compile_definitions(mymem_test PRIVATE
     $<$<CONFIG:Debug>:MYMEM_TEST_EXPECT_FILL>)
 
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(mymem_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(mymem_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     target_link_options(mymem_test PRIVATE -fsanitize=address,undefined)
 endif()
 
@@ -89,7 +89,7 @@ foreach(map_test IN LISTS MYMEM_MAP_TESTS)
         target_compile_definitions(mystr_${map_test}_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mystr_${map_test}_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_compile_options(mystr_${map_test}_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         target_link_options(mystr_${map_test}_test PRIVATE -fsanitize=address,undefined)
     endif()
     add_test(NAME mystr_${map_test}_test COMMAND mystr_${map_test}_test)
