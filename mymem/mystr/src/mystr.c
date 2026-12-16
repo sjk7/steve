@@ -3657,14 +3657,15 @@ static uint32_t to_double_fast(const char* p, size_t n, double* out) {
 #endif
 }
 
-// strtod on `n` bytes at `p`, which must be NUL-terminated at p[n].
-static uint32_t to_double_terminated(const char* p, size_t n, const char* quote,
-                                     double* out) {
+// strtod on `n` bytes at `p`, which must be NUL-terminated at p[n]: the slow
+// path, for text to_double_fast has already refused (every caller tries it
+// first). Out of line on GCC, so the callers' fast path does not set up its
+// frame: GCC, 64 B, to_double was 0.89x where view_to_double, already split
+// so, was 1.00x.
+MYSTR_GCC_COLD uint32_t to_double_terminated(const char* p, size_t n,
+                                             const char* quote, double* out) {
 
     static const char what[] = "a number";
-    if (to_double_fast(p, n, out)) {
-        return 1;
-    }
     // strtod skips leading white space, which the whole-string rule refuses.
     if (n == 0 || is_space_ascii((uchar)p[0])) {
         return not_a_number(what, quote, n);
@@ -3729,6 +3730,9 @@ MYSTR_PARSE_PUBLIC uint32_t mystr_to_u64(const MyStr* s, uint64_t* out) {
 
 uint32_t mystr_to_double(const MyStr* s, double* out) {
 
+    if (to_double_fast(s->bytes, s->head.len, out)) {
+        return 1;
+    }
     // Already NUL-terminated: no copy. A NUL inside stops strtod short, which
     // the end check then refuses.
     return to_double_terminated(s->bytes, s->head.len, s->bytes, out);
