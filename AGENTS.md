@@ -41,8 +41,8 @@ Traps that have already cost time:
 
 `.github/workflows/tests.yml` builds and runs the CTest tests on MSVC
 (VS 2026, real cl.exe: no Wine on CI), clang-cl, macOS and Linux GCC, Debug
-and Release, on every push and pull request. Each Release job also makes
-the benchmarks; nothing is timed on CI.
+and Release, on every push and pull request: configure, build, CTest. The
+benchmarks are not built there, and nothing is timed.
 After a push, `gh run list --limit 1` and `gh run view <id>`; a red run is a
 failure like any warning. No gcc or POSIX clang on the Windows machine, so
 this is the only POSIX check: fix the cause, and push once per fix, not a
