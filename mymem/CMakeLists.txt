@@ -177,6 +177,9 @@ endif()
 # bugs inside the arena implementation.
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mymem PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    # Every program that links the instrumented library needs the sanitizer
+    # runtime too, whether or not it sets the flags itself.
+    target_link_options(mymem INTERFACE -fsanitize=address,undefined)
     set(MYMEM_SANITIZE_FLAGS ON CACHE INTERNAL "")
 endif()
 
