@@ -4,6 +4,11 @@
 # because they depend on the clang-format version, which differs between a
 # runner and a developer. Nothing is timed here: the benchmarks are not
 # built, and the published tables are the local pages in mymem/perf/.
+#
+# One more job runs the C tests under MemorySanitizer (clang on Linux only:
+# it is not available on macOS or Windows). C only: MSan needs every library
+# a program uses instrumented, and the runner's C++ library is not, so the
+# C++ bindings would report reads that are not uninitialised.
 name: tests
 
 on:
@@ -31,6 +36,7 @@ jobs:
           - { name: macOS clang, os: macos-latest, config: Release }
           - { name: Linux GCC, os: ubuntu-latest, config: Debug }
           - { name: Linux GCC, os: ubuntu-latest, config: Release }
+          - { name: Linux clang MSan, os: ubuntu-latest, config: Debug, msan: true }
     steps:
       - uses: actions/checkout@v7
 
@@ -61,8 +67,17 @@ jobs:
           cmake -S mymem -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
           cmake --build build
 
+      - name: Configure and build (MSan)
+        if: matrix.msan
+        env:
+          CC: clang
+          MSAN: -fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer
+        run: |
+          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_BUILD_CPP_BINDINGS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF "-DCMAKE_C_FLAGS=$MSAN" "-DCMAKE_EXE_LINKER_FLAGS=$MSAN"
+          cmake --build build --config ${{ matrix.config }}
+
       - name: Configure and build
-        if: ${{ !matrix.clang_cl }}
+        if: ${{ !matrix.clang_cl && !matrix.msan }}
         run: |
           cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
           cmake --build build --config ${{ matrix.config }}
