@@ -13,7 +13,7 @@ foreach(example IN LISTS MYMEM_EXAMPLES)
         target_compile_options(${example} PRIVATE ${MYMEM_WARNING_FLAGS})
     endif()
     if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${example} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_compile_options(${example} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         target_link_options(${example} PRIVATE -fsanitize=address,undefined)
     endif()
 

@@ -176,7 +176,7 @@ endif()
 # Instrument the library code too, not just the tests, so ASan/UBSan catch
 # bugs inside the arena implementation.
 if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(mymem PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(mymem PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     set(MYMEM_SANITIZE_FLAGS ON CACHE INTERNAL "")
 endif()
 

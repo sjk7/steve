@@ -26,7 +26,7 @@ else()
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 if(MYMEM_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(mymem_cpp_scratch_example PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(mymem_cpp_scratch_example PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     target_link_options(mymem_cpp_scratch_example PRIVATE -fsanitize=address,undefined)
 endif()
 

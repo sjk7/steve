@@ -1957,7 +1957,12 @@ static void string_functions(void) {
                 char suffix[16];
                 /* A suffix longer than the string has no text to start
                  * from: "z" then the whole string. */
-                memcpy(suffix, n > len ? "z" : texts[t] + (len - n), n);
+                if (n > len) {
+                    suffix[0] = 'z';
+                    memcpy(suffix + 1, texts[t], len);
+                } else {
+                    memcpy(suffix, texts[t] + (len - n), n);
+                }
                 suffix[n] = '\0';
                 assert(mystr_ends_with(x, suffix) == (uint32_t)(n <= len));
             }

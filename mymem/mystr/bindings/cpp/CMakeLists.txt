@@ -200,3 +200,18 @@ foreach(bench_tgt mystr_bench_test str_vs_std_bench)
     endif()
 endforeach()
 endif()
+
+# ASan and UBSan on this folder's programs too (the binding tests, the
+# examples and the benches, whose --checks load and split shakespeare.txt),
+# as on the library: a UB report fails the program (no recovery).
+if(MYMEM_SANITIZE_FLAGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    foreach(san_tgt mystr_cpp_example mystr_examples mystr_cpp_test
+            mystr_cpp_null_test mystr_bench_test str_vs_std_bench)
+        if(TARGET ${san_tgt})
+            target_compile_options(${san_tgt} PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined
+                -fno-omit-frame-pointer)
+            target_link_options(${san_tgt} PRIVATE -fsanitize=address,undefined)
+        endif()
+    endforeach()
+endif()
