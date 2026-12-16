@@ -9,9 +9,8 @@ description: Run the mystr benchmarks (mystr vs std::string, C API and the mystr
 
 The published tables are the pages committed in `perf/`, made locally (the
 M1 here; MSVC and clang-cl on the Windows machine; MSVC under Wine is the
-local MSVC check). CI times nothing. `perf-ab.yml` is for a by-hand A/B on
-an Intel CI runner (it sends itself again from any other CPU, building
-nothing there); `scripts/ci_ab.py` reads it and skips non-Intel runs.
+local MSVC check). CI times nothing: tests.yml only configures, builds and
+runs CTest.
 
 ## Before any timed run
 
@@ -97,23 +96,12 @@ nothing there); `scripts/ci_ab.py` reads it and skips non-Intel runs.
 `scripts/gen_tables.py` is the older all-toolchains format (clang, MSVC and
 MinGW at 17 and 23 side by side); `scripts/md_to_html.py` renders a page.
 
-## On CI: platforms with no local machine (x86-64 Linux, native Windows)
+## No timing on CI
 
-- Every Release job in `.github/workflows/tests.yml` makes its two pages
-  (artifact `perf-<toolchain>`). A runner is a shared VM and **its CPU
-  differs from run to run** (Intel Xeon 6973P/6975P/8370C/8573C, AMD EPYC
-  7763/9V74 seen in one day): a speedup means little without the CPU, which
-  `scripts/cpu_name.py` prints and every CI page names.
-- A/B a change there: `gh workflow run perf-ab.yml -f label=NAME -f rows='a|b'
-  -f patch="$(git diff | gzip | base64)"` (diff from the repo root). Old and
-  new are built and alternated on the same runner, on Intel only (the job
-  sends itself again from any other CPU). `-f disasm='regex'` also prints the
-  x86 code of the matching functions. Read the results with
-  `scripts/ci_ab.py 'label-regex' [--asm]`.
-- For a crash or hang of the MSVC bench on CI: `win-diag.yml` (deleted;
-  `git show 37bfdf4:.github/workflows/win-diag.yml` brings it back) built it
-  natively and ran it under a time limit with no crash dialog and
-  `MYSTR_BENCH_TRACE=1`, which makes each part of `--checks` name itself.
+CI only builds and runs CTest. The timing workflows were removed; to bring
+one back, `git show bf32ccc:.github/workflows/perf-ab.yml` (A/B of one change on
+an Intel runner, read with `git show bf32ccc:mymem/.claude/skills/benchmark-toolchains/scripts/ci_ab.py`).
+
 - Rows whose two sides touch different amounts of memory (64 B `sub`: mystr
   must read each string's header in the arena, std only its 32-byte handle)
   lose on CPUs whose L2 cannot hold the 50,000 strings (4 MB): a layout

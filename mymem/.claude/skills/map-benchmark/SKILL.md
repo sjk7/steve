@@ -59,9 +59,8 @@ rule for generated pages).
 
 ## Judging a map change
 
-Measure a design change on CI as well (`perf-ab.yml`, `ci_ab.py 'label'`,
-rows `map `) on macos-latest, ubuntu-latest and windows-latest: the M1 alone
-missed what an x86 cache does. Measured and kept: linear probing with the
+Measure a design change on an x86 machine as well as the M1 (MSVC under
+Wine, or the Windows machine): the M1 alone missed what an x86 cache does. Measured and kept: linear probing with the
 hash in each 16-byte slot, a 60% ceiling. Measured and dropped (Dec 2026):
 an 80% ceiling (hits 30-55% slower), Robin Hood order (misses +2-8%, hits
 5-12% slower). A ceiling only changes the table where it crosses a power of

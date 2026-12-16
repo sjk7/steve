@@ -53,10 +53,8 @@ executables.
 
 The published tables are the pages committed in `mymem/perf/`, made on the
 local machines (the M1 here, MSVC and clang-cl on the Windows machine; MSVC
-under Wine on the Mac is the local MSVC check). CI times nothing: tests.yml
-only builds and tests. `perf-ab.yml` stays for an A/B by hand on a CI runner,
-Intel only (it sends itself again from any other CPU); read it with
-`ci_ab.py`.
+under Wine on the Mac is the local MSVC check). CI times nothing:
+tests.yml only configures, builds and runs CTest.
 
 ## Never ignore a compiler error or warning
 
