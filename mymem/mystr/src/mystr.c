@@ -4413,21 +4413,32 @@ typedef struct MyStrSet16 {
     uint32_t n;
 } MyStrSet16;
 
-// 1, with `s` made, if `set` has 4 to 16 bytes; 0 otherwise.
-MYSTR_HOT_HELPER uint32_t set16_make(MyStrSet16* s, const char* set) {
+// Bit i set for each of the 16 bytes at `p` that is in `set`, splatting
+// each set byte as it goes, so a search that ends in its first 16 bytes
+// (trim's ends two bytes in) makes no array of splats. `*n` gets the set's
+// size, or 0 if it has more than 16. CI, GCC, 64 B trim (same
+// find_first_not_of loop): 10.4 ns before set16, 17.5 ns with the array
+// made up front.
+MYSTR_HOT_HELPER uint32_t set16_first(const char* set, const char* p,
+                                      uint32_t* n) {
 
-    uint32_t n = 0;
-    while (n <= 16 && set[n] != '\0') {
-        ++n;
+    const __m128i x = _mm_loadu_si128((const __m128i*)(const void*)p);
+    __m128i m = _mm_setzero_si128();
+    uint32_t k = 0;
+    for (; k < 16 && set[k] != '\0'; ++k) {
+        m = _mm_or_si128(m, _mm_cmpeq_epi8(x, v16_splat(set[k])));
     }
-    if (n < 4 || n > 16) {
-        return 0;
-    }
+    *n = set[k] == '\0' ? k : 0;
+    return (uint32_t)_mm_movemask_epi8(m);
+}
+
+// The splats of the set's `n` bytes (4 to 16), for the rest of a search.
+MYSTR_HOT_HELPER void set16_make(MyStrSet16* s, const char* set, uint32_t n) {
+
     for (uint32_t k = 0; k < n; ++k) {
         s->v[k] = v16_splat(set[k]);
     }
     s->n = n;
-    return 1;
 }
 
 // Bit i set for each of the 16 bytes at `p` that is in the set.
@@ -4439,6 +4450,74 @@ MYSTR_HOT_HELPER uint32_t set16_matches(const MyStrSet16* s, const char* p) {
         m = _mm_or_si128(m, _mm_cmpeq_epi8(x, s->v[k]));
     }
     return (uint32_t)_mm_movemask_epi8(m);
+}
+
+// What find_set16 and rfind_set16 give for a set they do not take (under 4
+// or over 16 bytes): no position is this large.
+#define MYSTR_SET16_NONE (MYSTR_NPOS - 1u)
+
+// find_set's search of `len` >= 16 bytes, out of line: inlined into each
+// caller, it made a short search (8 B trim, 12 bytes, which never gets here)
+// about 10% slower. The first position whose membership is `want`, or
+// MYSTR_NPOS.
+static __attribute__((__noinline__)) uint32_t find_set16(const char* p,
+                                                         uint32_t len,
+                                                         const char* set,
+                                                         uint32_t want) {
+
+    const uint32_t flip = want ? 0 : 0xFFFFu;
+    uint32_t n16;
+    const uint32_t m0 = set16_first(set, p, &n16) ^ flip;
+    if (n16 < 4) {
+        return MYSTR_SET16_NONE;
+    }
+    if (m0 != 0 || len == 16) {
+        return m0 != 0 ? low_bit(m0) : MYSTR_NPOS;
+    }
+    MyStrSet16 s16;
+    set16_make(&s16, set, n16);
+    uint32_t i = 16;
+    for (; len - i > 16; i += 16) {
+        const uint32_t m = set16_matches(&s16, p + i) ^ flip;
+        if (m != 0) {
+            return i + low_bit(m);
+        }
+    }
+    // The last 1 to 16 bytes: the vector that ends the string, without the
+    // bytes before i that it overlaps.
+    const uint32_t m = (set16_matches(&s16, p + len - 16) ^ flip) >>
+                       (16u - (len - i));
+    return m != 0 ? i + low_bit(m) : MYSTR_NPOS;
+}
+
+// The same backward, for rfind_set: the last such position.
+static __attribute__((__noinline__)) uint32_t rfind_set16(const char* p,
+                                                          uint32_t len,
+                                                          const char* set,
+                                                          uint32_t want) {
+
+    const uint32_t flip = want ? 0 : 0xFFFFu;
+    uint32_t n16;
+    const uint32_t m0 = set16_first(set, p + len - 16, &n16) ^ flip;
+    if (n16 < 4) {
+        return MYSTR_SET16_NONE;
+    }
+    if (m0 != 0 || len == 16) {
+        return m0 != 0 ? len - 16 + high_bit(m0) : MYSTR_NPOS;
+    }
+    MyStrSet16 s16;
+    set16_make(&s16, set, n16);
+    uint32_t i = len - 16;
+    for (; i > 16; i -= 16) {
+        const uint32_t m = set16_matches(&s16, p + i - 16) ^ flip;
+        if (m != 0) {
+            return i - 16 + high_bit(m);
+        }
+    }
+    // The first 1 to 16 bytes: the vector that starts the string, only its
+    // bits below i.
+    const uint32_t m = (set16_matches(&s16, p) ^ flip) & ((1u << i) - 1u);
+    return m != 0 ? high_bit(m) : MYSTR_NPOS;
 }
 #endif
 
@@ -4479,21 +4558,11 @@ MYSTR_HOT_HELPER uint32_t find_set(const char* p, uint32_t len, const char* set,
     }
 #endif
 #ifdef MYSTR_SET16
-    MyStrSet16 s16;
-    if (len >= 16 && set16_make(&s16, set)) {
-        const uint32_t flip = want ? 0 : 0xFFFFu;
-        uint32_t i = 0;
-        for (; len - i > 16; i += 16) {
-            const uint32_t m = set16_matches(&s16, p + i) ^ flip;
-            if (m != 0) {
-                return i + low_bit(m);
-            }
+    if (len >= 16) {
+        const uint32_t r = find_set16(p, len, set, want);
+        if (r != MYSTR_SET16_NONE) {
+            return r;
         }
-        // The last 1 to 16 bytes: the vector that ends the string, without
-        // the bytes before i that it overlaps.
-        const uint32_t m = (set16_matches(&s16, p + len - 16) ^ flip) >>
-                           (16u - (len - i));
-        return m != 0 ? i + low_bit(m) : MYSTR_NPOS;
     }
 #endif
 #ifdef _MSC_VER
@@ -4546,20 +4615,11 @@ MYSTR_HOT_HELPER uint32_t rfind_set(const char* p, uint32_t len,
     }
 #endif
 #ifdef MYSTR_SET16
-    MyStrSet16 s16;
-    if (len >= 16 && set16_make(&s16, set)) {
-        const uint32_t flip = want ? 0 : 0xFFFFu;
-        uint32_t i = len;
-        for (; i > 16; i -= 16) {
-            const uint32_t m = set16_matches(&s16, p + i - 16) ^ flip;
-            if (m != 0) {
-                return i - 16 + high_bit(m);
-            }
+    if (len >= 16) {
+        const uint32_t r = rfind_set16(p, len, set, want);
+        if (r != MYSTR_SET16_NONE) {
+            return r;
         }
-        // The first 1 to 16 bytes: the vector that starts the string, only
-        // its bits below i.
-        const uint32_t m = (set16_matches(&s16, p) ^ flip) & ((1u << i) - 1u);
-        return m != 0 ? high_bit(m) : MYSTR_NPOS;
     }
 #endif
 #ifdef _MSC_VER
@@ -5602,38 +5662,32 @@ static inline uint64_t digit_bytes(uint64_t x) {
 }
 
 // The numbers starting at `a` and `b` (each a digit, 8 bytes readable),
-// compared: -1 or 1, or 2 if a word does not decide (a run of 8 digits or
-// more, or equal values, where leading zeros and what follows matter).
+// compared: -1 or 1, or 2 if a word does not decide (a leading zero, a run
+// of 8 digits or more, or equal values, where what follows matters). A
+// leading zero is left to natural_from: skipping its arithmetic here keeps
+// GCC from spilling registers when this is inlined into a loop.
 static inline int natural_word(const uchar* a, const uchar* b) {
 
+    if (*a == '0' || *b == '0') {
+        return 2;
+    }
     const uint64_t xa = mystr_read64(a);
     const uint64_t xb = mystr_read64(b);
-    const uint64_t da = digit_bytes(xa);
-    const uint64_t db = digit_bytes(xb);
-    const uint64_t end_a = ~da & BYTES_80; // the bytes past each run
-    const uint64_t end_b = ~db & BYTES_80;
+    const uint64_t end_a = ~digit_bytes(xa) & BYTES_80; // past each run
+    const uint64_t end_b = ~digit_bytes(xb) & BYTES_80;
     if (end_a == 0 || end_b == 0) {
         return 2;
     }
-    const uint32_t run_a = low_bit(end_a) >> 3;
+    const uint32_t run_a = low_bit(end_a) >> 3; // 1 to 7: a[0] is a digit
     const uint32_t run_b = low_bit(end_b) >> 3;
-    // Leading zeros: the bytes before the first that is not '0'.
-    const uint64_t nz_a = ~zero_bytes(xa ^ (BYTES_01 * (uchar)'0')) & BYTES_80;
-    const uint64_t nz_b = ~zero_bytes(xb ^ (BYTES_01 * (uchar)'0')) & BYTES_80;
-    uint32_t za = low_bit(nz_a | (1ull << 63)) >> 3; // never past the word
-    uint32_t zb = low_bit(nz_b | (1ull << 63)) >> 3;
-    za = za < run_a ? za : run_a;
-    zb = zb < run_b ? zb : run_b;
-    const uint32_t la = run_a - za; // significant digits
-    const uint32_t lb = run_b - zb;
-    if (la != lb) {
-        return la < lb ? -1 : 1;
+    if (run_a != run_b) {
+        return run_a < run_b ? -1 : 1;
     }
-    // The significant digits, first digit lowest, masked to their length:
-    // byte-swapped, the first digit is the most significant.
-    const uint64_t keep = la == 0 ? 0 : ~0ull >> (64u - 8u * la);
-    const uint64_t va = bswap64((xa >> (8u * za)) & keep);
-    const uint64_t vb = bswap64((xb >> (8u * zb)) & keep);
+    // The digits, first digit lowest, masked to their length: byte-swapped,
+    // the first digit is the most significant.
+    const uint64_t keep = ~0ull >> (64u - 8u * run_a);
+    const uint64_t va = bswap64(xa & keep);
+    const uint64_t vb = bswap64(xb & keep);
     if (va != vb) {
         return va < vb ? -1 : 1;
     }
