@@ -52,6 +52,15 @@ if(MYMEM_WARNINGS_AS_ERRORS)
     set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 endif()
 option(MYMEM_SANITIZE "Build with ASan/UBSan for debugging" OFF)
+# Set here, before any add_subdirectory: mystr and the examples test it
+# when they are configured, and the arena poisons memory that every
+# instrumented caller then unpoisons. A plain variable, set either way, so a
+# stale cache entry from an older build directory cannot override it.
+if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(MYMEM_SANITIZE_FLAGS ON)
+else()
+    set(MYMEM_SANITIZE_FLAGS OFF)
+endif()
 
 # C99: declarations at first use, for (int i = ...), <stdint.h>,
 # <stdbool.h>, snprintf, va_copy. Supported by every compiler targeted
@@ -180,7 +189,6 @@ if(MYMEM_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     # Every program that links the instrumented library needs the sanitizer
     # runtime too, whether or not it sets the flags itself.
     target_link_options(mymem INTERFACE -fsanitize=address,undefined)
-    set(MYMEM_SANITIZE_FLAGS ON CACHE INTERNAL "")
 endif()
 
 # Link-time optimisation lets the optimiser see across the mymem/mystr object
