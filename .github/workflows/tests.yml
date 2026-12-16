@@ -5,16 +5,7 @@
 # runner and a developer. Nothing is timed here: the benchmarks are not
 # built, and the published tables are the local pages in mymem/perf/.
 #
-# Two more jobs. One builds everything with AddressSanitizer and
-# UndefinedBehaviorSanitizer (GCC on Linux, as the debug-asan preset: a UB
-# report fails the program) and also runs both benches' --checks, which load
-# and split shakespeare.txt. Leak detection is off: each thread's scratch
-# arenas and intern pages are kept until the thread ends, by design.
-#
-# The other runs the C tests under MemorySanitizer (clang on Linux only:
-# it is not available on macOS or Windows). C only: MSan needs every library
-# a program uses instrumented, and the runner's C++ library is not, so the
-# C++ bindings would report reads that are not uninitialised.
+# The sanitizers have a workflow of their own: sanitizers.yml.
 name: tests
 
 on:
@@ -42,8 +33,6 @@ jobs:
           - { name: macOS clang, os: macos-latest, config: Release }
           - { name: Linux GCC, os: ubuntu-latest, config: Debug }
           - { name: Linux GCC, os: ubuntu-latest, config: Release }
-          - { name: Linux GCC ASan+UBSan, os: ubuntu-latest, config: Debug, asan: true }
-          - { name: Linux clang MSan, os: ubuntu-latest, config: Debug, msan: true }
     steps:
       - uses: actions/checkout@v7
 
@@ -74,42 +63,12 @@ jobs:
           cmake -S mymem -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
           cmake --build build
 
-      - name: Configure and build (MSan)
-        if: matrix.msan
-        env:
-          CC: clang
-          MSAN: -fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer
-        run: |
-          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_BUILD_CPP_BINDINGS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF "-DCMAKE_C_FLAGS=$MSAN" "-DCMAKE_EXE_LINKER_FLAGS=$MSAN"
-          cmake --build build --config ${{ matrix.config }}
-
-      - name: Configure and build (ASan+UBSan)
-        if: matrix.asan
-        run: |
-          cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_SANITIZE=ON -DMYMEM_BUILD_BENCHMARKS=ON -DMYMEM_BENCH_UNOPTIMISED=ON -DMYMEM_FORMAT_ON_BUILD=OFF
-          cmake --build build --config ${{ matrix.config }}
-
       - name: Configure and build
-        if: ${{ !matrix.clang_cl && !matrix.msan && !matrix.asan }}
+        if: ${{ !matrix.clang_cl }}
         run: |
           cmake -S mymem -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DMYMEM_BUILD_BENCHMARKS=OFF -DMYMEM_FORMAT_ON_BUILD=OFF
           cmake --build build --config ${{ matrix.config }}
 
       # One at a time: some examples write files in the working directory.
       - name: Test
-        env:
-          ASAN_OPTIONS: detect_leaks=0
-          UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build -C ${{ matrix.config }} -E "^format" --output-on-failure --timeout 600
-
-      # Both benches' checks under the sanitizers: every row's two sides must
-      # make the same bytes, and the text check loads and splits Shakespeare.
-      - name: Bench checks (ASan+UBSan)
-        if: matrix.asan
-        timeout-minutes: 30
-        env:
-          ASAN_OPTIONS: detect_leaks=0
-          UBSAN_OPTIONS: print_stacktrace=1
-        run: |
-          build/mystr/bindings/cpp/mystr_bench_test --checks
-          build/mystr/bindings/cpp/str_vs_std_bench --checks
