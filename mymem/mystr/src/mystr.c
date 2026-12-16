@@ -2577,7 +2577,7 @@ MYSTR_HOT MyPos mystr_find_char(const MyStr* s, char c) {
     return mystr_pos(pos_find_char(s, c));
 }
 
-static uint32_t pos_rfind_char(const MyStr* s, char c) {
+MYSTR_GCC_HOT_HELPER uint32_t pos_rfind_char(const MyStr* s, char c) {
 
     return rfind_byte(s->bytes, s->head.len, c);
 }
@@ -2781,7 +2781,7 @@ MYSTR_HOT uint32_t mystr_ends_with_len(const MyStr* s, const char* suffix,
 }
 
 // How many times `c` occurs in the `len` bytes at `p`.
-static uint32_t count_byte(const char* p, uint32_t len, char c) {
+MYSTR_GCC_HOT_HELPER uint32_t count_byte(const char* p, uint32_t len, char c) {
 
     uint32_t count = 0;
     uint32_t i = 0;
@@ -4185,7 +4185,8 @@ static MYSTR_NOINLINE MyStrView* fields_counted(MyArena* arena, const char* p,
     return views;
 }
 
-MyStrView* mystr_fields(MyArena* arena, const MyStr* s, uint32_t* count) {
+MYSTR_GCC_HOT MyStrView* mystr_fields(MyArena* arena, const MyStr* s,
+                                      uint32_t* count) {
 
     const char* p = s->bytes;
     const uint32_t len = s->head.len;
@@ -5059,8 +5060,9 @@ MYSTR_HOT_HELPER uchar* piece_at(uchar* d, uint32_t id, const char* src,
 // compare as split_into finds them, and the room not used given back.
 // Returns NULL, changing nothing, if that room is not already committed
 // (the caller then makes the pieces one at a time).
-static MyStr** split_strs_one(MyArena* arena, const char* p, uint32_t len,
-                              uchar c, uint32_t pieces) {
+MYSTR_GCC_HOT_HELPER MyStr** split_strs_one(MyArena* arena, const char* p,
+                                            uint32_t len, uchar c,
+                                            uint32_t pieces) {
 
     const uint64_t room = (uint64_t)pieces * (sizeof(MyStr*) + 16u) + len + 16u;
     if (room >= (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
