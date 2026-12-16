@@ -79,7 +79,8 @@ int run_scratch_example() {
         CHECK(primes.valid());
         const int* p = reinterpret_cast<const int*>(
             mymem_arena_get_data(primes.get()));
-        const uint32_t count = mymem_arena_get_used(primes.get()) / sizeof(int);
+        const uint32_t count = mymem_arena_get_used(primes.get()) /
+                               static_cast<uint32_t>(sizeof(int));
         std::printf("1. %u primes below 30:", count);
         for (uint32_t i = 0; i < count; ++i) {
             std::printf(" %d", p[i]);
