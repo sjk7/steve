@@ -9,7 +9,14 @@ Two small libraries in C99 with C++ wrappers and no dependencies beyond the C st
 
 The aim is fast, simple memory and strings, with no per-object frees and no locks. The goal is to [outperform](mymem/perf/README.md) `std::string` with `MyStr`, and every row is checked against it for speed on MSVC, clang-cl, clang and GCC on macOS, and GCC on Ubuntu (see `mymem/perf/`).
 
-Benchmarks against `std::string`, per toolchain:
+Latest from CI, updated on every push whose job ran on Intel x64 or the Apple M1 (the timings that count; AMD runners are skipped). They are kept on the [perf-latest release](https://github.com/sjk7/steve/releases/tag/perf-latest); each link downloads the page, and each page names its commit and CPU:
+
+- **MSVC (VS 2026):** C API [md](https://github.com/sjk7/steve/releases/download/perf-latest/c_msvc.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/c_msvc.html), mystr::Str [md](https://github.com/sjk7/steve/releases/download/perf-latest/str_msvc.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/str_msvc.html)
+- **clang-cl:** C API [md](https://github.com/sjk7/steve/releases/download/perf-latest/c_clangcli.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/c_clangcli.html), mystr::Str [md](https://github.com/sjk7/steve/releases/download/perf-latest/str_clangcli.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/str_clangcli.html)
+- **clang on macOS (M1):** C API [md](https://github.com/sjk7/steve/releases/download/perf-latest/c_mac.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/c_mac.html), mystr::Str [md](https://github.com/sjk7/steve/releases/download/perf-latest/str_mac.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/str_mac.html)
+- **GCC on Ubuntu:** C API [md](https://github.com/sjk7/steve/releases/download/perf-latest/c_gcc_linux.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/c_gcc_linux.html), mystr::Str [md](https://github.com/sjk7/steve/releases/download/perf-latest/str_gcc_linux.md) / [html](https://github.com/sjk7/steve/releases/download/perf-latest/str_gcc_linux.html)
+
+Local runs (committed), per toolchain:
 
 - **MSVC:** [C API](mymem/perf/c_msvc.md), [mystr::Str](mymem/perf/str_class.md)
 - **clang-cl:** [C API](mymem/perf/c_clangcli.md), [mystr::Str](mymem/perf/str_class.md)
