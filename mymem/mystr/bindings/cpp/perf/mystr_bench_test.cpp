@@ -427,6 +427,10 @@ struct Bench {
     // The pieces by pointer, as strs_at holds the mystr side, so the len row
     // reads both sides through the same kind of array.
     std::vector<const std::string*> pieces_at;
+#ifdef HAVE_STRING_VIEW
+    // The pieces as string_views, as piece_views holds the mystr side.
+    std::vector<std::string_view> piece_svs;
+#endif
     std::vector<std::string> padded;  // "  " + piece + " \n"
     std::vector<std::string> csv;     // the piece with every 4th byte a ','
     std::vector<std::string> ints;    // number_for(i) as text
@@ -473,6 +477,7 @@ struct Bench {
     // from a string_view), and the pieces as the array mystr_join takes.
     MyArena* made;
     MyStrView* padded_views;
+    MyStrView* piece_views; // strs_at's strings as views, for view_sub
     // The view rows' views, each in a 32-byte block with its own digits just
     // after it (view, then up to 16 bytes), as a short std::string holds its
     // bytes inside itself: one place to read for each number on both sides.
@@ -1366,8 +1371,8 @@ Bench::Bench(long size, long n)
       int_strs_at(NULL), uint_strs_held(NULL), uint_strs_at(NULL),
       double_strs_at(NULL), word_strs_at(NULL), line_strs_at(NULL),
       hex_strs_at(NULL), json_strs_at(NULL), b64_strs_at(NULL),
-      url_strs_at(NULL), made(NULL), padded_views(NULL), int_views(NULL),
-      uint_views(NULL), double_views(NULL), join_parts(NULL),
+      url_strs_at(NULL), made(NULL), padded_views(NULL), piece_views(NULL),
+      int_views(NULL), uint_views(NULL), double_views(NULL), join_parts(NULL),
       scratch_arena(NULL) {
 
     const std::size_t count = (std::size_t)n;
@@ -1440,9 +1445,9 @@ Bench::Bench(long size, long n)
     check_step("ctor: pointer arrays");
     // The 13 sets of MyStr* below, plus the Strs the class rows hold: one
     // pointer each, three sets using them (strs, int_strs, uint_strs), so 16
-    // pointer-sized arrays. The 512 is the padding the counts and alignments
-    // round up by.
-    made = start_arena(count * (4 * sizeof(MyStrView) + 16 * sizeof(MyStr*)) +
+    // pointer-sized arrays, and the five arrays of views (views_of). The
+    // 512 is the padding the counts and alignments round up by.
+    made = start_arena(count * (5 * sizeof(MyStrView) + 16 * sizeof(MyStr*)) +
                        512);
     strs_at = array_of(made, strs, n);
     strs_held = (mystr::Str*)mymem_arena_push(
@@ -1455,6 +1460,9 @@ Bench::Bench(long size, long n)
     } // clock: a user's Strs
     for (const std::string& piece : pieces) {
         pieces_at.push_back(&piece);
+#ifdef HAVE_STRING_VIEW
+        piece_svs.push_back(std::string_view(piece));
+#endif
     }
     padded_strs_at = array_of(made, padded_strs, n);
     csv_strs_at = array_of(made, csv_strs, n);
@@ -1485,6 +1493,7 @@ Bench::Bench(long size, long n)
     b64_strs_at = array_of(made, b64_strs, n);
     url_strs_at = array_of(made, url_strs, n);
     padded_views = views_of(made, padded_strs_at, n);
+    piece_views = views_of(made, strs_at, n);
     int_views = views_of(made, int_strs_at, n);
     uint_views = views_of(made, uint_strs_at, n);
     make_blocks(int_blocks, ints, n);
@@ -2973,6 +2982,10 @@ int shake_results_differ(Bench& bench) {
     return bad;
 }
 
+#endif // HAVE_STRING_VIEW
+
+// The map rows need no std::string_view: a C++11 build has them too.
+
 // --- String map: insert, find, remove and iterate vs unordered_map ---------
 
 // Setup is per call: build both maps from the same pieces, then time only
@@ -3371,7 +3384,8 @@ uint64_t map_iter_std(Bench& bench, long n) {
     return sum + (uint64_t)b->std_map.size(); // as the mystr side
 }
 
-// --- Map on the Shakespeare words -------------------------------------------
+#ifdef HAVE_STRING_VIEW
+
 // --- Map on the Shakespeare words -------------------------------------------
 //
 // The five map operations keyed by the words of shakespeare.txt, the same
@@ -3656,10 +3670,6 @@ uint64_t shake_map_iter_std(Bench& bench, long) {
 }
 
 // --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
-// --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
-// --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
-// --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
-// --- UTF-8, hex, JSON, pad, repeat, natural order ----------------------
 
 // The usual validator: a byte at a time, each lead byte's sequence checked.
 bool std_utf8_valid(const std::string& s) {
@@ -3843,6 +3853,9 @@ std::string std_repeat(const std::string& s, std::size_t times) {
     return out;
 }
 
+#endif // HAVE_STRING_VIEW
+
+// No std::string_view: the cmp_natural row is in a C++11 build too.
 // A typical natural compare: digit runs by value, the rest byte by byte.
 int std_cmp_natural(const std::string& a, const std::string& b) {
 
@@ -3893,6 +3906,8 @@ int std_cmp_natural(const std::string& a, const std::string& b) {
     }
     return zeros;
 }
+
+#ifdef HAVE_STRING_VIEW
 
 // --- Base64, URL, edit distance, wrap, reverse ------------------------------
 
@@ -4054,8 +4069,10 @@ STR_SEARCH_ROW(ends_with_hit, 1 + (uint64_t)s.ends_with("xx"))
 STR_SEARCH_ROW(ends_with_miss, 1 + (uint64_t)s.ends_with("xy"))
 STR_SEARCH_ROW(find_hit, pos_sum(s.find(":x")))
 STR_SEARCH_ROW(find_miss, pos_sum(s.find("xxy")))
+#ifdef HAVE_STRING_VIEW // their std rows are string_view rows
 STR_SEARCH_ROW(rfind_any_hit, pos_sum(s.rfind_any(":;")))
 STR_SEARCH_ROW(rfind_any_miss, pos_sum(s.rfind_any("#;")))
+#endif
 
 #undef STR_SEARCH_ROW
 
@@ -4157,6 +4174,8 @@ uint64_t news_cpp(Bench& bench, long n) {
     return sum;
 }
 
+#ifdef HAVE_STRING_VIEW // the from_chars rows
+
 uint64_t to_i64_from_chars_cpp(Bench& bench, long n) {
 
     uint64_t sum = 0;
@@ -4180,6 +4199,7 @@ uint64_t to_u64_from_chars_cpp(Bench& bench, long n) {
     }
     return sum;
 }
+#endif
 
 uint64_t to_i64_stoll_cpp(Bench& bench, long n) {
 
@@ -4199,6 +4219,34 @@ uint64_t to_u64_stoull_cpp(Bench& bench, long n) {
         const mystr::Str s = bench.uint_strs_at[i];
         uint64_t v = 0;
         sum += 1 + (uint64_t)s.to_u64(&v) + (uint64_t)(v != 0);
+    }
+    return sum;
+}
+
+#ifdef HAVE_STRING_VIEW
+// mystr_view_sub against the same substr: a view cut, both sides reading
+// their views (pointer and length) from an array.
+uint64_t view_sub_mystr(Bench& bench, long n) {
+
+    uint64_t sum = 0;
+    const uint32_t len = (uint32_t)bench.piece_size / 2;
+    for (long i = 0; i < n; ++i) {
+        sum += view_sum(mystr_view_sub(
+            &bench.piece_views[(std::size_t)i], mystr_pos(2), len));
+    }
+    return sum;
+}
+
+uint64_t view_sub_std(Bench& bench, long n) {
+
+    std::vector<std::string_view>& kept = bench.views;
+    kept.clear();
+    kept.reserve((std::size_t)n);
+    uint64_t sum = 0;
+    const std::size_t len = (std::size_t)bench.piece_size / 2;
+    for (long i = 0; i < n; ++i) {
+        kept.push_back(bench.piece_svs[(std::size_t)i].substr(2, len));
+        sum += view_sum(kept.back());
     }
     return sum;
 }
@@ -4245,6 +4293,7 @@ uint64_t trim_right_cpp(Bench& bench, long n) {
     }
     return sum;
 }
+#endif // HAVE_STRING_VIEW
 
 // --- The table
 // ----------------------------------------------------------------
@@ -4287,17 +4336,21 @@ static int map_rows_agree(Bench& bench, long n) {
         {map_find_miss_mystr, map_find_miss_std},
         {map_remove_mystr, map_remove_std},
         {map_iter_mystr, map_iter_std},
+#ifdef HAVE_STRING_VIEW
         {shake_map_insert_mystr, shake_map_insert_std},
         {shake_map_find_hit_mystr, shake_map_find_hit_std},
         {shake_map_find_hit_view_mystr, shake_map_find_hit_std},
         {shake_map_find_miss_mystr, shake_map_find_miss_std},
         {shake_map_iter_mystr, shake_map_iter_std},
+#endif
     };
     int bad = 0;
     for (std::size_t k = 0; k < sizeof pairs / sizeof pairs[0]; ++k) {
+#ifdef HAVE_STRING_VIEW
         if (k >= 6 && !shakespeare_ok()) {
             break;
         }
+#endif
         const uint64_t m = pairs[k].mystr(bench, n);
         const uint64_t s = pairs[k].std_(bench, n);
         if (m == 0 || m != s) {
@@ -4460,10 +4513,12 @@ int run_checks() {
                 bad += !mystr_view_to_double(&bench.double_views[i], //-V550
                                              &dv) ||                 //-V550
                        dv != std::stod(bench.doubles[i]);            //-V550
+#ifdef HAVE_STRING_VIEW
                 const MyStrView tr = mystr_trim(ps);
                 const std::string_view tv = std_trim(
                     bench.padded[i], true, true);
                 bad += std::string_view((const char*)tr.data, tr.len) != tv;
+#endif
                 uint32_t count = 0;
                 MyStrView* parts = mystr_split(a, csv_s, ",", &count);
                 std::vector<std::string_view> want_parts;
@@ -4493,6 +4548,7 @@ int run_checks() {
                                             parts[k].len) != want_parts[k];
                 }
                 check_step("batch A");
+#ifdef HAVE_STRING_VIEW
                 // Batch A, each against the std code its row times.
                 const auto same = [](const MyStr* m, const std::string& w) {
                     return m != NULL && mystr_sv(m) == w;
@@ -4500,7 +4556,6 @@ int run_checks() {
                 const auto sv = [](MyStrView vd) {
                     return std::string_view((const char*)vd.data, vd.len);
                 };
-#ifdef HAVE_STRING_VIEW
                 check_step("C++ wrapper");
                 // The C++ wrapper, on each set, against the same std code.
                 {
@@ -4746,6 +4801,7 @@ int run_checks() {
     }
     mymem_arena_clear(a);
 
+#ifdef HAVE_STRING_VIEW
     check_step("The text split by space: the same pieces, in the same order,");
     // The text split by space: the same pieces, in the same order, on both
     // sides, and one string per distinct word when interned.
@@ -4791,6 +4847,7 @@ int run_checks() {
         Bench bench(8, 1);
         fails += shake_results_differ(bench);
     }
+#endif
     mymem_arena_destroy(a);
     return fails;
 }
@@ -4907,6 +4964,7 @@ int bench_main(int argc, char** argv) {
          intern_multi_std,
          0},
         {"read file vs std::string", readfile_mystr, readfile_std, 20},
+#ifdef HAVE_STRING_VIEW
         {"shakespeare load+split (space) vs std::string",
          shake_load_split_mystr,
          shake_load_split_std,
@@ -4931,6 +4989,7 @@ int bench_main(int argc, char** argv) {
          shake_split_interned_mystr,
          shake_split_interned_std,
          1},
+#endif
         {"map insert vs unordered_map", map_insert_mystr, map_insert_std, 0},
         {"map find (hit, stored key) vs unordered_map find",
          map_find_hit_mystr,
@@ -4952,6 +5011,7 @@ int bench_main(int argc, char** argv) {
          map_iter_mystr,
          map_iter_std,
          0},
+#ifdef HAVE_STRING_VIEW
         {"shakespeare map insert vs unordered_map",
          shake_map_insert_mystr,
          shake_map_insert_std,
@@ -4972,6 +5032,7 @@ int bench_main(int argc, char** argv) {
          shake_map_iter_mystr,
          shake_map_iter_std,
          1},
+#endif
         {"write file vs std::string", writefile_mystr, writefile_std, 20},
         {"find (hit) vs find", find_hit_mystr, find_hit_std, 0},
         {"ends_with (hit) vs ends_with [Str]",
@@ -5019,22 +5080,17 @@ int bench_main(int argc, char** argv) {
          find_any_miss_mystr,
          find_any_miss_std,
          0},
-        {"rfind_any (hit) vs find_last_of",
-         rfind_any_hit_mystr,
-         rfind_any_hit_std,
-         0},
+    // The plain rfind_any rows are with the string_view rows, below.
+#ifdef HAVE_STRING_VIEW
         {"rfind_any (hit) vs find_last_of [Str]",
          rfind_any_hit_cpp,
          rfind_any_hit_std,
-         0},
-        {"rfind_any (miss) vs find_last_of",
-         rfind_any_miss_mystr,
-         rfind_any_miss_std,
          0},
         {"rfind_any (miss) vs find_last_of [Str]",
          rfind_any_miss_cpp,
          rfind_any_miss_std,
          0},
+#endif
         {"contains (hit) vs contains", contains_hit_mystr, contains_hit_std, 0},
         {"contains (miss) vs contains",
          contains_miss_mystr,
@@ -5111,6 +5167,7 @@ int bench_main(int argc, char** argv) {
 #endif
         {"sub vs string_view::substr", sub_mystr, sub_std, 0},
         {"sub vs string_view::substr [Str]", sub_view_cpp, sub_std, 0},
+        {"view_sub vs string_view::substr", view_sub_mystr, view_sub_std, 0},
         {"trim vs string_view trim", trim_mystr, trim_std, 0},
         {"trim (same find_first_not_of loop on mystr) vs string_view trim",
          trim_loop_mystr,
@@ -5266,7 +5323,12 @@ int bench_main(int argc, char** argv) {
             }
             const bool file_row = std::strncmp(
                                       rows[r].label, "shakespeare", 11) == 0;
-            if (file_row && (sz != 0 || !shakespeare_ok())) {
+#ifdef HAVE_STRING_VIEW
+            const bool no_file = !shakespeare_ok();
+#else
+            const bool no_file = true; // the file rows need C++17
+#endif
+            if (file_row && (sz != 0 || no_file)) {
                 continue; // one size is enough: the file is the same
             }
             const long calls = rows[r].calls != 0 ? rows[r].calls : reps;

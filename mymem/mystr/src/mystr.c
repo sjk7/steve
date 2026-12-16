@@ -2932,6 +2932,14 @@ MyStrView mystr_view_trim(const MyStrView* view) {
     return trim_view((const char*)view->data, view->len, 1, 1);
 }
 
+MyStrView mystr_view_sub(const MyStrView* v, MyPos at, uint32_t len) {
+
+    const uint32_t n = v->len;
+    const uint32_t start = at.v < n ? at.v : n;
+    const uint32_t room = n - start;
+    return view((const char*)v->data + start, len < room ? len : room);
+}
+
 static MYMEM_COLD uint32_t empty_separator(void) {
 
     return mymem_fail("cannot split at an empty separator");

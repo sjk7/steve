@@ -366,6 +366,13 @@ MyStrView mystr_trim_right(const MyStr* s);
 // mystr_trim of a view, such as a field from mystr_split.
 MyStrView mystr_view_trim(const MyStrView* view);
 
+// mystr_sub of a view: up to `len` bytes from `start`, cut to the view's
+// end, and the empty view at the end for a start past it. What
+// std::string_view::substr does, with no exception. It reads only the view
+// (its pointer and length), never the string's header: for a program that
+// keeps many views and cuts them, the length is already in hand.
+MyStrView mystr_view_sub(const MyStrView* view, MyPos start, uint32_t len);
+
 // Where the `n` bytes at `needle` first occur in `view`: the same search as
 // mystr_find (a word at a time), for bytes that are not a MyStr. An empty
 // needle is found at 0.
