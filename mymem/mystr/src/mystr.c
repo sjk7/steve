@@ -4185,8 +4185,8 @@ static MYSTR_NOINLINE MyStrView* fields_counted(MyArena* arena, const char* p,
     return views;
 }
 
-MYSTR_GCC_HOT MyStrView* mystr_fields(MyArena* arena, const MyStr* s,
-                                      uint32_t* count) {
+MYSTR_HOT MyStrView* mystr_fields(MyArena* arena, const MyStr* s,
+                                  uint32_t* count) {
 
     const char* p = s->bytes;
     const uint32_t len = s->head.len;
