@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The results of perf-ab runs on CI (.github/workflows/perf-ab.yml), by label.
 
-    ci_ab.py <label-regex> [--limit N] [--asm]
+    ci_ab.py <label-regex> [--limit N] [--asm] [--all-cpus]
 
 For each finished perf-ab run whose title matches the regex: its CPU, and
 each row's old and new speedup (median and range), as ab_rows.py printed
@@ -9,6 +9,10 @@ them on the runner. --asm also prints the run's disassembly step, if any.
 Needs `gh`, authenticated, run inside the repo. A runner's CPU differs from
 run to run (GitHub mixes AMD and Intel hosts), so send each experiment more
 than once and read it per CPU.
+
+The timings that count are Intel x64 and Apple M1 (AGENTS.md): a run on an
+AMD CPU is listed as skipped, one line, unless --all-cpus is given. Send
+the experiment again until enough runs land on Intel.
 """
 import json, re, subprocess, sys
 
@@ -52,6 +56,9 @@ def main():
         log = job_log(r['databaseId'])
         cpu = next((l[5:] for l in log.splitlines() if l.startswith('CPU: ')),
                    'CPU not logged')
+        if 'AMD' in cpu.upper() and '--all-cpus' not in sys.argv:
+            print(f'## {title}: skipped, {cpu} (AMD; --all-cpus to show)\n')
+            continue
         print(f'## {title} [{r["conclusion"]}] {cpu}')
         for l in log.splitlines():
             if re.match(r'^\| \d+ B \|', l):
