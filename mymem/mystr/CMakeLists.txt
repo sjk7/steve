@@ -37,6 +37,7 @@ if(MSVC)
 endif()
 if(MYMEM_SANITIZE_FLAGS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mystr PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(mystr INTERFACE -fsanitize=address,undefined)
 endif()
 
 # Formatting (the mymem_format target) runs from the parent for every
