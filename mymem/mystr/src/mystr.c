@@ -2577,7 +2577,7 @@ MYSTR_HOT MyPos mystr_find_char(const MyStr* s, char c) {
     return mystr_pos(pos_find_char(s, c));
 }
 
-MYSTR_GCC_HOT_HELPER uint32_t pos_rfind_char(const MyStr* s, char c) {
+static uint32_t pos_rfind_char(const MyStr* s, char c) {
 
     return rfind_byte(s->bytes, s->head.len, c);
 }
@@ -5060,9 +5060,8 @@ MYSTR_HOT_HELPER uchar* piece_at(uchar* d, uint32_t id, const char* src,
 // compare as split_into finds them, and the room not used given back.
 // Returns NULL, changing nothing, if that room is not already committed
 // (the caller then makes the pieces one at a time).
-MYSTR_GCC_HOT_HELPER MyStr** split_strs_one(MyArena* arena, const char* p,
-                                            uint32_t len, uchar c,
-                                            uint32_t pieces) {
+static MyStr** split_strs_one(MyArena* arena, const char* p, uint32_t len,
+                              uchar c, uint32_t pieces) {
 
     const uint64_t room = (uint64_t)pieces * (sizeof(MyStr*) + 16u) + len + 16u;
     if (room >= (uint64_t)(arena->committed_bytes - arena->used_bytes)) {
