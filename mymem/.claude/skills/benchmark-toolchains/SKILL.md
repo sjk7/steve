@@ -107,13 +107,14 @@ MinGW at 17 and 23 side by side); `scripts/md_to_html.py` renders a page.
   `scripts/cpu_name.py` prints and every CI page names.
 - A/B a change there: `gh workflow run perf-ab.yml -f label=NAME -f rows='a|b'
   -f patch="$(git diff | gzip | base64)"` (diff from the repo root). Old and
-  new are built and alternated on the same runner. Send each experiment
-  three times to see more than one CPU; `-f disasm='regex'` also prints the
+  new are built and alternated on the same runner, on Intel only (the job
+  sends itself again from any other CPU). `-f disasm='regex'` also prints the
   x86 code of the matching functions. Read the results with
   `scripts/ci_ab.py 'label-regex' [--asm]`.
-- `win-diag.yml` builds the MSVC bench natively and runs it under a time
-  limit with no crash dialog and `MYSTR_BENCH_TRACE=1`, which makes each part
-  of `--checks` name itself on stderr.
+- For a crash or hang of the MSVC bench on CI: `win-diag.yml` (deleted;
+  `git show 37bfdf4:.github/workflows/win-diag.yml` brings it back) built it
+  natively and ran it under a time limit with no crash dialog and
+  `MYSTR_BENCH_TRACE=1`, which makes each part of `--checks` name itself.
 - Rows whose two sides touch different amounts of memory (64 B `sub`: mystr
   must read each string's header in the arena, std only its 32-byte handle)
   lose on CPUs whose L2 cannot hold the 50,000 strings (4 MB): a layout
