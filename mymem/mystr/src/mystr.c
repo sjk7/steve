@@ -2268,8 +2268,10 @@ MYSTR_GCC_HOT_HELPER uint32_t find_byte(const char* p, uint32_t len,
     return MYSTR_NPOS;
 }
 
-// The last `c` in [0, len) of `p`, or MYSTR_NPOS.
-static inline uint32_t rfind_byte(const char* p, uint32_t len, char c) {
+// The last `c` in [0, len) of `p`, or MYSTR_NPOS. Forced inline on GCC, as
+// find_byte is: GCC kept it a call in mystr_rcut, where at 8 bytes the call
+// was most of the time.
+MYSTR_GCC_HOT_HELPER uint32_t rfind_byte(const char* p, uint32_t len, char c) {
 
     uint32_t i = len;
 #if defined(MYSTR_V16) && MYSTR_V16_BITS == 1u
