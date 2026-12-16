@@ -1043,8 +1043,7 @@ static void batch_a_matches_naive(void) {
             for (size_t i = 0; i < hn; ++i) {
                 out[i] = h[i] == f[0] ? 'Z' : h[i];
             }
-            r = mystr_replace_char(
-                a, s, mystr_this_char(f[0]), mystr_with_char('Z'));
+            r = mystr_replace_char(a, s, f[0], 'Z');
             assert(mystr_ok(r) && mystr_len(r) == hn &&
                    memcmp(mystr_cstr(r), out, hn) == 0);
         }
@@ -2352,8 +2351,7 @@ static void failed_string(void) {
            f);
     assert(mystr_replace_first(
                full, big, mystr_this("text"), mystr_with("TEXT")) == f);
-    assert(mystr_replace_char(
-               full, big, mystr_this_char('o'), mystr_with_char('0')) == f);
+    assert(mystr_replace_char(full, big, 'o', '0') == f);
     assert(mystr_repeat(full, big, 3) == f && mystr_reverse(full, big) == f);
     assert(mystr_to_hex(full, big) == f && mystr_to_base64(full, big) == f);
     assert(mystr_escape_json(full, big) == f &&

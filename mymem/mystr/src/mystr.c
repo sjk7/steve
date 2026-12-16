@@ -4009,10 +4009,9 @@ MYSTR_HOT_HELPER MyStr* mystr_replace_char_raw(MyArena* arena, const MyStr* s,
     return finish(arena, out, len);
 }
 
-MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, MyThisChar what,
-                          MyWithChar with) {
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
 
-    return or_failed(mystr_replace_char_raw(arena, s, what.c, with.c));
+    return or_failed(mystr_replace_char_raw(arena, s, from, to));
 }
 
 // --- Cutting at one separator ------------------------------------------------

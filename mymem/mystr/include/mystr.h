@@ -587,8 +587,7 @@ MyStr* mystr_builder_end(MyStrBuilder* b);
 // What a replace looks for and what it puts in its place, as types of their
 // own so the two cannot be swapped: a call reads as it runs.
 //   mystr_replace_all(arena, s, mystr_this("cat"), mystr_with("dog"));
-//   mystr_replace_char(arena, s, mystr_this_char('-'), mystr_with_char('_'));
-// One pointer or byte each: passed in a register, as the bare value was.
+// One pointer each: passed in a register, as the bare pointer was.
 typedef struct MyThis {
     const char* text;
 } MyThis;
@@ -596,14 +595,6 @@ typedef struct MyThis {
 typedef struct MyWith {
     const char* text;
 } MyWith;
-
-typedef struct MyThisChar {
-    char c;
-} MyThisChar;
-
-typedef struct MyWithChar {
-    char c;
-} MyWithChar;
 
 static inline MyThis mystr_this(const char* text) {
 
@@ -619,20 +610,6 @@ static inline MyWith mystr_with(const char* text) {
     return w;
 }
 
-static inline MyThisChar mystr_this_char(char c) {
-
-    MyThisChar t;
-    t.c = c;
-    return t;
-}
-
-static inline MyWithChar mystr_with_char(char c) {
-
-    MyWithChar w;
-    w.c = c;
-    return w;
-}
-
 // A copy of `s` with every `what` (left to right, not overlapping) replaced
 // by `with`, in `arena`. An empty `what` matches nothing: the copy is `s`.
 // One pass when `with` is no longer than `what`, else a count then a pass.
@@ -644,9 +621,9 @@ MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, MyThis what,
 MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, MyThis what,
                            MyWith with);
 
-// A copy of `s` with every byte `what` replaced by `with`.
-MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, MyThisChar what,
-                          MyWithChar with);
+// A copy of `s` with every byte `from` replaced by `to`. Plain chars, by
+// choice: a swap shows the first time it runs.
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to);
 
 // Cuts `s` around its first `sep`: `*before` is the text before it, `*after`
 // the text after it, and it returns 1. With no `sep` it returns 0, `*before`
