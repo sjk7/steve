@@ -130,6 +130,15 @@ uint32_t mystr_builder_add_slow(MyStrBuilder* b, const void* data, size_t n);
 // MYSTR_GCC_HOT_HELPER for a static one. MYSTR_GCC_COLD is the other way
 // round: a slow path that GCC builds into its caller's fast path (a stack
 // buffer's frame) and so is kept out of line for GCC only.
+// MYSTR_HOT_NOT_MSVC: forced inline on gcc, clang and clang-cl; a plain
+// function on MSVC, where MYSTR_HOT needs an entry in mystr_hot_functions
+// to be callable at all, and that entry stops MSVC inlining it.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define MYSTR_HOT_NOT_MSVC
+#else
+#define MYSTR_HOT_NOT_MSVC MYSTR_HOT
+#endif
+
 #if defined(__GNUC__) && !defined(__clang__)
 #define MYSTR_GCC_HOT MYSTR_HOT
 #define MYSTR_GCC_HOT_HELPER MYSTR_HOT_HELPER
