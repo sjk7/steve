@@ -2351,8 +2351,7 @@ MAKE_ROW(replace_all_grow, strs, bench.pieces,
 MAKE_ROW(replace_first, strs, bench.pieces,
          mystr_replace_first(a, s, mystr_this(":"), mystr_with("=")),
          std_replace_first(s, ":", "="))
-MAKE_ROW(replace_char, strs, bench.pieces,
-         mystr_replace_char(a, s, mystr_this_char('x'), mystr_with_char('y')),
+MAKE_ROW(replace_char, strs, bench.pieces, mystr_replace_char(a, s, 'x', 'y'),
          std_replace_char(s, 'x', 'y'))
 
 // Cut at a separator: both halves as views, nothing kept.
@@ -4639,10 +4638,8 @@ int run_checks() {
                 bad += !same(
                     mystr_replace_first(a, s, mystr_this(":"), mystr_with("=")),
                     std_replace_first(t, ":", "="));
-                bad += !same(
-                    mystr_replace_char(
-                        a, s, mystr_this_char('x'), mystr_with_char('y')),
-                    std_replace_char(t, 'x', 'y'));
+                bad += !same(mystr_replace_char(a, s, 'x', 'y'),
+                             std_replace_char(t, 'x', 'y'));
                 const char* seps[] = {":", "#", "x", "xx"};
                 check_step("seps");
                 for (const char* sep : seps) {
