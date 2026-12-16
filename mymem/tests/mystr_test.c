@@ -1031,19 +1031,20 @@ static void batch_a_matches_naive(void) {
 
         /* replace_all / replace_first / replace_char */
         size_t on = naive_replace(h, hn, f, fn, to, tn, 1 << 30, out);
-        MyStr* r = mystr_replace_all(a, s, f, to);
+        MyStr* r = mystr_replace_all(a, s, mystr_this(f), mystr_with(to));
         assert(mystr_ok(r) && mystr_len(r) == on &&
                memcmp(mystr_cstr(r), out, on) == 0 &&
                mystr_cstr(r)[on] == '\0');
         on = naive_replace(h, hn, f, fn, to, tn, 1, out);
-        r = mystr_replace_first(a, s, f, to);
+        r = mystr_replace_first(a, s, mystr_this(f), mystr_with(to));
         assert(mystr_ok(r) && mystr_len(r) == on &&
                memcmp(mystr_cstr(r), out, on) == 0);
         if (fn != 0) {
             for (size_t i = 0; i < hn; ++i) {
                 out[i] = h[i] == f[0] ? 'Z' : h[i];
             }
-            r = mystr_replace_char(a, s, f[0], 'Z');
+            r = mystr_replace_char(
+                a, s, mystr_this_char(f[0]), mystr_with_char('Z'));
             assert(mystr_ok(r) && mystr_len(r) == hn &&
                    memcmp(mystr_cstr(r), out, hn) == 0);
         }
@@ -1391,7 +1392,8 @@ static void batch_b_matches_naive(void) {
             if (valid) {
                 assert(mystr_utf8_len(s) == cps);
             }
-            uint32_t pos = 0, cp = 0;
+            MyPos pos = mystr_pos(0);
+            uint32_t cp = 0;
             size_t i = 0;
             while (mystr_utf8_next(s, &pos, &cp)) {
                 uint32_t want = 0;
@@ -1400,7 +1402,7 @@ static void batch_b_matches_naive(void) {
                     want = 0xFFFD;
                     k = 1;
                 }
-                assert(cp == want && pos == i + k);
+                assert(cp == want && pos.v == i + k);
                 i += k;
             }
             assert(i == hn);
@@ -1501,8 +1503,8 @@ static void batch_b_matches_naive(void) {
         /* pad and repeat */
         {
             const uint32_t w = (uint32_t)(next_rand(&seed) % 80);
-            MyStr* l = mystr_pad_left(a, s, w, '.');
-            MyStr* rr = mystr_pad_right(a, s, w, '.');
+            MyStr* l = mystr_pad_left(a, s, mystr_width(w), '.');
+            MyStr* rr = mystr_pad_right(a, s, mystr_width(w), '.');
             const size_t gap = w > hn ? w - hn : 0;
             assert(mystr_ok(l) && mystr_len(l) == hn + gap);
             assert(mystr_ok(rr) && mystr_len(rr) == hn + gap);
@@ -2256,7 +2258,7 @@ static void failed_string(void) {
     assert(real_empty != f && mystr_len(real_empty) == 0);
     assert(mystr_ok(mystr_new_exact(a, mystr_cstr(f), mystr_len(f))));
     assert(mystr_ok(mystr_to_upper(a, f)) && mystr_ok(mystr_reverse(a, f)));
-    assert(mystr_ok(mystr_replace_all(a, f, "a", "b")));
+    assert(mystr_ok(mystr_replace_all(a, f, mystr_this("a"), mystr_with("b"))));
     assert(mystr_ok(mystr_repeat(a, f, 5)) &&
            mystr_len(mystr_repeat(a, f, 5)) == 0);
 
@@ -2345,10 +2347,13 @@ static void failed_string(void) {
     assert(mystr_from_float(full, 1.5) == f);
     assert(mystr_substr(full, big, mystr_pos(0), 4) == f);
     assert(mystr_to_upper(full, big) == f && mystr_to_lower(full, big) == f);
-    assert(mystr_replace_all(full, big, "o", "0") == f);
-    assert(mystr_replace_first(full, big, "o", "0") == f);
-    assert(mystr_replace_first(full, big, "text", "TEXT") == f);
-    assert(mystr_replace_char(full, big, 'o', '0') == f);
+    assert(mystr_replace_all(full, big, mystr_this("o"), mystr_with("0")) == f);
+    assert(mystr_replace_first(full, big, mystr_this("o"), mystr_with("0")) ==
+           f);
+    assert(mystr_replace_first(
+               full, big, mystr_this("text"), mystr_with("TEXT")) == f);
+    assert(mystr_replace_char(
+               full, big, mystr_this_char('o'), mystr_with_char('0')) == f);
     assert(mystr_repeat(full, big, 3) == f && mystr_reverse(full, big) == f);
     assert(mystr_to_hex(full, big) == f && mystr_to_base64(full, big) == f);
     assert(mystr_escape_json(full, big) == f &&

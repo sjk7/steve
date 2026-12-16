@@ -3971,10 +3971,10 @@ MYSTR_HOT_HELPER MyStr* mystr_replace_all_raw(MyArena* arena, const MyStr* s,
     return replace_in(arena, s, from, to, 0xFFFFFFFFu);
 }
 
-MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
-                         const char* to) {
+MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, MyThis what,
+                         MyWith with) {
 
-    return or_failed(mystr_replace_all_raw(arena, s, from, to));
+    return or_failed(mystr_replace_all_raw(arena, s, what.text, with.text));
 }
 
 MYSTR_HOT_HELPER MyStr* mystr_replace_first_raw(MyArena* arena, const MyStr* s,
@@ -3984,10 +3984,10 @@ MYSTR_HOT_HELPER MyStr* mystr_replace_first_raw(MyArena* arena, const MyStr* s,
     return replace_in(arena, s, from, to, 1);
 }
 
-MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
-                           const char* to) {
+MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, MyThis what,
+                           MyWith with) {
 
-    return or_failed(mystr_replace_first_raw(arena, s, from, to));
+    return or_failed(mystr_replace_first_raw(arena, s, what.text, with.text));
 }
 
 // A plain select per byte, which compilers vectorise: 16 or 32 bytes a step.
@@ -4009,9 +4009,10 @@ MYSTR_HOT_HELPER MyStr* mystr_replace_char_raw(MyArena* arena, const MyStr* s,
     return finish(arena, out, len);
 }
 
-MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to) {
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, MyThisChar what,
+                          MyWithChar with) {
 
-    return or_failed(mystr_replace_char_raw(arena, s, from, to));
+    return or_failed(mystr_replace_char_raw(arena, s, what.c, with.c));
 }
 
 // --- Cutting at one separator ------------------------------------------------
@@ -5245,26 +5246,26 @@ uint32_t mystr_utf8_len(const MyStr* s) {
     return n;
 }
 
-uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp) {
+uint32_t mystr_utf8_next(const MyStr* s, MyPos* pos, uint32_t* cp) {
 
     const uint32_t len = s->head.len;
-    const uint32_t i = *pos;
+    const uint32_t i = pos->v;
     if (i >= len) {
         return 0;
     }
     const uchar* p = (const uchar*)s->bytes + i;
     if (*p < 0x80) { // ASCII: no decode
         *cp = *p;
-        *pos = i + 1;
+        pos->v = i + 1;
         return 1;
     }
     const uint32_t n = utf8_decode(p, len - i, cp);
     if (n == 0) {
         *cp = 0xFFFD; // the replacement character, one byte at a time
-        *pos = i + 1;
+        pos->v = i + 1;
         return 1;
     }
-    *pos = i + n;
+    pos->v = i + n;
     return 1;
 }
 
@@ -5669,10 +5670,10 @@ MYSTR_HOT_HELPER MyStr* mystr_pad_left_raw(MyArena* arena, const MyStr* s,
     return pad(arena, s, width, fill, 1);
 }
 
-MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, uint32_t width,
+MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, MyWidth width,
                       char fill) {
 
-    return or_failed(mystr_pad_left_raw(arena, s, width, fill));
+    return or_failed(mystr_pad_left_raw(arena, s, width.v, fill));
 }
 
 MYSTR_HOT_HELPER MyStr* mystr_pad_right_raw(MyArena* arena, const MyStr* s,
@@ -5681,10 +5682,10 @@ MYSTR_HOT_HELPER MyStr* mystr_pad_right_raw(MyArena* arena, const MyStr* s,
     return pad(arena, s, width, fill, 0);
 }
 
-MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
+MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, MyWidth width,
                        char fill) {
 
-    return or_failed(mystr_pad_right_raw(arena, s, width, fill));
+    return or_failed(mystr_pad_right_raw(arena, s, width.v, fill));
 }
 
 // One copy of `s`, then the bytes made so far copied after themselves, so

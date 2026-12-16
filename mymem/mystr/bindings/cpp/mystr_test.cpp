@@ -128,7 +128,7 @@ NX(std::declval<Cr<mystr::Str>>().trim());
 NX(std::declval<Cr<mystr::Str>>().trim_left());
 NX(std::declval<Cr<mystr::Str>>().trim_right());
 NX(std::declval<Cr<mystr::Str>>().substr(nullptr, mystr::Pos(), 1));
-NX(std::declval<Cr<mystr::Str>>().replace_all(nullptr, "a", "b"));
+NX(std::declval<Cr<mystr::Str>>().replace_all(nullptr, MyThis(), MyWith()));
 NX(std::declval<Cr<mystr::Str>>().to_i64(nullptr));
 NX(std::declval<Cr<mystr::Str>>().to_u64(nullptr));
 NX(std::declval<Cr<mystr::Str>>().to_double(nullptr));
@@ -146,7 +146,7 @@ NX(std::declval<Cr<mystr::View>>().length());
 NX(std::declval<Cr<mystr::View>>().empty());
 NX(std::declval<Cr<mystr::View>>().begin());
 NX(std::declval<Cr<mystr::View>>().end());
-NX(std::declval<Cr<mystr::View>>().substr(1));
+NX(std::declval<Cr<mystr::View>>().substr(mystr::Pos()));
 NX(std::declval<Cr<mystr::View>>() == mystr::View());
 NX(std::declval<Cr<mystr::View>>() != mystr::View());
 NX(std::declval<Cr<mystr::View>>().compare(mystr::View()));
@@ -333,8 +333,9 @@ void check_making(MyArena* a) {
     const mystr::Str rest = s.substr(a, mystr::Pos(mystr_pos(7)), 99);
     EXPECT(std::string_view(rest.c_str(), rest.size()) == t.substr(7));
     EXPECT(s.substr(a, mystr::Pos(mystr_pos(0)), 0).empty());
-    EXPECT(s.replace_all(a, "l", "L") == "HeLLo, WorLd");
-    EXPECT(s.replace_all(a, "zz", "y") == t.c_str());
+    EXPECT(s.replace_all(a, mystr_this("l"), mystr_with("L")) ==
+           "HeLLo, WorLd");
+    EXPECT(s.replace_all(a, mystr_this("zz"), mystr_with("y")) == t.c_str());
     mymem_arena_clear(a);
 
     // An interned string comes back as a Str holding the same pointer.
@@ -447,7 +448,8 @@ void check_failed(MyArena* a) {
     EXPECT(mystr::concat(a, d, d).ok());
     EXPECT(mystr::concat(a, d, real) == "real" &&
            mystr::concat(a, real, d) == "real");
-    EXPECT(d.replace_all(a, "a", "b").ok() && d.substr(a, zero, 1).ok());
+    EXPECT(d.replace_all(a, mystr_this("a"), mystr_with("b")).ok() &&
+           d.substr(a, zero, 1).ok());
     EXPECT(!real.substr(a, zero, 1).empty());
     EXPECT(!real.substr(a, mystr::Pos(mystr_pos(99)), 1)
                 .ok()); // past the end: failed
@@ -482,7 +484,7 @@ void check_failed(MyArena* a) {
         mystr::Str::from_u64(full, 1),
         mystr::Str::format(full, "%d", 1),
         real.substr(full, zero, 2),
-        real.replace_all(full, "r", "R"),
+        real.replace_all(full, mystr_this("r"), mystr_with("R")),
         real.view().make_copy(full),
         mystr::concat(full, real, real),
     };
@@ -618,10 +620,10 @@ void check_view(MyArena* a) {
         EXPECT(v.end() - v.begin() == (std::ptrdiff_t)ref.size());
 
         // substr, half and all.
-        EXPECT(v.substr((uint32_t)(ref.size() / 2)).sv() ==
+        EXPECT(v.substr(mystr_pos((uint32_t)(ref.size() / 2))).sv() ==
                ref.substr(ref.size() / 2));
-        EXPECT(v.substr(0, 1).sv() == ref.substr(0, 1));
-        EXPECT(v.substr((uint32_t)ref.size()).empty());
+        EXPECT(v.substr(mystr_pos(0), 1).sv() == ref.substr(0, 1));
+        EXPECT(v.substr(mystr_pos((uint32_t)ref.size())).empty());
 
         // Equality and order, over every pair.
         for (const std::string& u : texts) {
@@ -661,7 +663,7 @@ void check_view(MyArena* a) {
     // The view forms take the view itself: a trimmed view, and a number
     // read from one.
     const mystr::View padded = mystr::Str::make(a, "  12  ").view();
-    EXPECT(padded.substr(2, 2).sv() == std::string_view("12"));
+    EXPECT(padded.substr(mystr_pos(2), 2).sv() == std::string_view("12"));
     const mystr::View num = mystr::Str::make(a, "-42").view();
     int64_t v64 = 0;
     const MyStrView num_c = num; // the C form, as any C call takes it

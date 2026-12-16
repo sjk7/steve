@@ -584,19 +584,69 @@ MyStr* mystr_builder_end(MyStrBuilder* b);
 
 // --- Replacing, cutting and more searching ---------------------------------
 
-// A copy of `s` with every `from` (left to right, not overlapping) replaced
-// by `to`, in `arena`. An empty `from` matches nothing: the copy is `s`.
-// One pass when `to` is no longer than `from`, else a count then a pass.
+// What a replace looks for and what it puts in its place, as types of their
+// own so the two cannot be swapped: a call reads as it runs.
+//   mystr_replace_all(arena, s, mystr_this("cat"), mystr_with("dog"));
+//   mystr_replace_char(arena, s, mystr_this_char('-'), mystr_with_char('_'));
+// One pointer or byte each: passed in a register, as the bare value was.
+typedef struct MyThis {
+    const char* text;
+} MyThis;
+
+typedef struct MyWith {
+    const char* text;
+} MyWith;
+
+typedef struct MyThisChar {
+    char c;
+} MyThisChar;
+
+typedef struct MyWithChar {
+    char c;
+} MyWithChar;
+
+static inline MyThis mystr_this(const char* text) {
+
+    MyThis t;
+    t.text = text;
+    return t;
+}
+
+static inline MyWith mystr_with(const char* text) {
+
+    MyWith w;
+    w.text = text;
+    return w;
+}
+
+static inline MyThisChar mystr_this_char(char c) {
+
+    MyThisChar t;
+    t.c = c;
+    return t;
+}
+
+static inline MyWithChar mystr_with_char(char c) {
+
+    MyWithChar w;
+    w.c = c;
+    return w;
+}
+
+// A copy of `s` with every `what` (left to right, not overlapping) replaced
+// by `with`, in `arena`. An empty `what` matches nothing: the copy is `s`.
+// One pass when `with` is no longer than `what`, else a count then a pass.
 // The failed string (see mystr_ok) if the result does not fit.
-MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, const char* from,
-                         const char* to);
+MyStr* mystr_replace_all(MyArena* arena, const MyStr* s, MyThis what,
+                         MyWith with);
 
-// The same, for the first `from` only.
-MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, const char* from,
-                           const char* to);
+// The same, for the first `what` only.
+MyStr* mystr_replace_first(MyArena* arena, const MyStr* s, MyThis what,
+                           MyWith with);
 
-// A copy of `s` with every byte `from` replaced by `to`.
-MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, char from, char to);
+// A copy of `s` with every byte `what` replaced by `with`.
+MyStr* mystr_replace_char(MyArena* arena, const MyStr* s, MyThisChar what,
+                          MyWithChar with);
 
 // Cuts `s` around its first `sep`: `*before` is the text before it, `*after`
 // the text after it, and it returns 1. With no `sep` it returns 0, `*before`
@@ -669,10 +719,12 @@ uint32_t mystr_utf8_len(const MyStr* s);
 
 // The code point at `*pos` into `*cp`, with `*pos` moved past it; returns 0
 // at the end. A byte that does not start a well-formed sequence gives
-// U+FFFD and moves one byte. Set `*pos` to 0 before the first call.
-//   uint32_t pos = 0, cp = 0;
+// U+FFFD and moves one byte. Start `*pos` at mystr_pos(0). `pos` is a
+// MyPos, so it and `cp` cannot be swapped.
+//   MyPos pos = mystr_pos(0);
+//   uint32_t cp = 0;
 //   while (mystr_utf8_next(s, &pos, &cp)) { ... }
-uint32_t mystr_utf8_next(const MyStr* s, uint32_t* pos, uint32_t* cp);
+uint32_t mystr_utf8_next(const MyStr* s, MyPos* pos, uint32_t* cp);
 
 // The bytes of `s` as lowercase hex, two digits each. mystr_from_hex reads
 // it back (either case); The failed string (see mystr_ok) for an odd length or
@@ -690,11 +742,24 @@ MyStr* mystr_escape_json(MyArena* arena, const MyStr* s);
 // escape or a lone surrogate.
 MyStr* mystr_unescape_json(MyArena* arena, const MyStr* s);
 
+// A width in bytes, a type of its own so a pad's width and fill byte
+// cannot be swapped (each would convert to the other as plain integers).
+typedef struct MyWidth {
+    uint32_t v;
+} MyWidth;
+
+static inline MyWidth mystr_width(uint32_t v) {
+
+    MyWidth w;
+    w.v = v;
+    return w;
+}
+
 // `s` made `width` bytes long with `fill` before it (pad_left, so it is
 // right-aligned) or after it (pad_right). A copy if it is already as long.
-MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, uint32_t width,
-                      char fill);
-MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, uint32_t width,
+//   mystr_pad_left(arena, s, mystr_width(8), '0');
+MyStr* mystr_pad_left(MyArena* arena, const MyStr* s, MyWidth width, char fill);
+MyStr* mystr_pad_right(MyArena* arena, const MyStr* s, MyWidth width,
                        char fill);
 
 // `s`, `times` times over.

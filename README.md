@@ -147,7 +147,7 @@ int main(void) {
     }
 
     /* Replace, and build a string piece by piece. */
-    const MyStr* r = mystr_replace_all(arena, s, "l", "L");
+    const MyStr* r = mystr_replace_all(arena, s, mystr_this("l"), mystr_with("L"));
     MyStrBuilder* b = mystr_builder_begin(arena);
     mystr_builder_add_cstr(b, "item: ");
     mystr_builder_add_fmt(b, "%d", 42);
