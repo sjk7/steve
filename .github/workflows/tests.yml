@@ -3,17 +3,9 @@
 # in Release. The format tests are left out because they depend on the
 # clang-format version, which differs between a runner and a developer.
 #
-# Each Release job also builds the comparison benchmarks (C++23) and makes
-# its two pages, as the benchmark skill does locally: the C API page
-# (c_<bench>.md, five runs, run5.py) and the mystr::Str page
-# (str_<bench>.md, str_vs_std_bench). They are uploaded as the artifact
-# perf-<bench>, not committed: a runner is a shared VM, so its timings are
-# noisier than the local pages in mymem/perf/ and not comparable with them.
-# A push to main whose job ran on Intel x64 or the Apple M1 (the timings
-# that count: AGENTS.md) also keeps its pages, .md and .html, as assets of
-# the release perf-latest, each replacing the last of its name. A job on an
-# AMD runner keeps nothing, so the last Intel pages stay. Nothing is
-# committed, so no pull is ever needed after CI.
+# Each Release job also compiles the comparison benchmarks (C++23), so a
+# bench that does not build fails here; the timing and the pages are
+# bench.yml's, on Intel runners only.
 name: tests
 
 on:
@@ -30,8 +22,6 @@ jobs:
   tests:
     name: ${{ matrix.name }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write # the perf-latest release's assets, nothing else
     strategy:
       fail-fast: false
       matrix:
@@ -45,11 +35,6 @@ jobs:
           - { name: Linux GCC, os: ubuntu-latest, config: Release, bench: gcc_linux }
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        if: matrix.bench
-        with:
-          python-version: '3.x'
 
             # The clang-cl that ships with Visual Studio: its C++ library refuses an
       # older clang (STL1000), and the runner's own LLVM can be older.
@@ -105,66 +90,3 @@ jobs:
       # One at a time: some examples write files in the working directory.
       - name: Test
         run: ctest --test-dir build -C ${{ matrix.config }} -E "^format" --output-on-failure --timeout 600
-
-      # The benchmark checks first (both sides must make the same bytes),
-      # then five timed runs of each program and the pages. The Shakespeare
-      # text is in the repo (mystr/testdata); the file rows write to the OS
-      # temp folder.
-      - name: Benchmark pages
-        if: matrix.bench
-        timeout-minutes: 20
-        shell: bash
-        working-directory: mymem
-        run: |
-          set -e
-          S=.claude/skills/benchmark-toolchains/scripts
-          OUT="$(cd "$RUNNER_TEMP" && pwd)/perf"
-          mkdir -p "$OUT/runs/c" "$OUT/runs/str"
-          exe() { find ../build -type f \( -name "$1" -o -name "$1.exe" \) | head -1; }
-          C_EXE=$(exe mystr_bench_test)
-          STR_EXE=$(exe str_vs_std_bench)
-          CXX=$(sed -En 's/^set\(CMAKE_CXX_COMPILER_(ID|VERSION) "(.*)"\)/\2/p' \
-                ../build/CMakeFiles/*/CMakeCXXCompiler.cmake | head -2 | tr '\n' ' ')
-          CPU=$(python $S/cpu_name.py)
-          ENV="GitHub Actions ${{ matrix.os }} runner ($RUNNER_ARCH, $CPU), ${CXX}(a shared VM: noisier than a local machine, and the CPU differs from run to run). Release, LTO on, C++23."
-          TITLE="${{ matrix.name }}, CI, C++23"
-          python -u $S/run5.py "$C_EXE" "$OUT/runs/c" "$OUT/c_${{ matrix.bench }}.md" \
-            "mystr vs std::string - $TITLE" "$ENV"
-          python -u $S/bench.py "$STR_EXE" "$OUT/runs/str" 5
-          python $S/median_runs.py "$OUT/runs/str" > "$OUT/runs/str/runs.tsv"
-          python $S/str_page.py "$OUT/runs/str" "$OUT/str_${{ matrix.bench }}.md" \
-            "mystr::Str vs std::string - $TITLE" "$ENV Program str_vs_std_bench." \
-            "[Str]" "shakespeare"
-          grep -h -A4 "Losses" "$OUT"/*.md
-
-      - uses: actions/upload-artifact@v7
-        if: matrix.bench
-        with:
-          name: perf-${{ matrix.bench }}
-          path: ${{ runner.temp }}/perf
-
-      - name: Keep the pages (Intel or Apple M1 only)
-        if: matrix.bench && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        timeout-minutes: 5
-        shell: bash
-        working-directory: mymem
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          S=.claude/skills/benchmark-toolchains/scripts
-          OUT="$(cd "$RUNNER_TEMP" && pwd)/perf"
-          CPU=$(python $S/cpu_name.py)
-          case "$CPU" in
-            *Intel*|*INTEL*|*Apple*) ;;
-            *) echo "Not kept: $CPU is not Intel or Apple M1"; exit 0 ;;
-          esac
-          gh release view perf-latest >/dev/null 2>&1 ||
-            gh release create perf-latest --title "Benchmark pages (latest Intel / M1)" \
-              --notes "The newest bench pages from CI jobs that ran on Intel x64 or the Apple M1. Each page says its commit and CPU." \
-              --target "$GITHUB_SHA" --prerelease || true
-          for f in "$OUT"/c_${{ matrix.bench }}.md "$OUT"/str_${{ matrix.bench }}.md; do
-            python $S/md_to_html.py "$f" "${f%.md}.html"
-            gh release upload perf-latest "$f" "${f%.md}.html" --clobber
-          done
-          echo "Kept on perf-latest: $CPU, commit ${GITHUB_SHA::7}"

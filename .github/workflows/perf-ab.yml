@@ -41,12 +41,19 @@ on:
         description: Empty for the runner's default (MSVC on Windows), or clang-cl (Windows)
         required: false
         default: ''
+      attempt:
+        description: Try number, for the AMD retries (Intel only, AGENTS.md)
+        required: false
+        default: '1'
 
-run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }}${{ inputs.compiler != '' && format(', {0}', inputs.compiler) || '' }})
+run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }}${{ inputs.attempt != '1' && format(', try {0}', inputs.attempt) || '' }}${{ inputs.compiler != '' && format(', {0}', inputs.compiler) || '' }})
 
 jobs:
   ab:
     runs-on: ${{ inputs.os }}
+    permissions:
+      contents: read
+      actions: write # to send the experiment again from an AMD runner
     steps:
       - uses: actions/checkout@v7
 
@@ -54,10 +61,37 @@ jobs:
         with:
           python-version: '3.x'
 
+      # Intel only (AGENTS.md). On an AMD runner nothing is built or timed:
+      # the same experiment is sent again (at most 10 tries) and this stops.
+      - name: CPU (Intel x64, else send again)
+        id: cpu
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATCH_B64: ${{ inputs.patch }}
+        run: |
+          CPU=$(python mymem/.claude/skills/benchmark-toolchains/scripts/cpu_name.py)
+          echo "CPU: $CPU"
+          case "$CPU" in
+            *Intel*|*INTEL*) echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          N=${{ inputs.attempt }}
+          if [ "$N" -ge 10 ]; then
+            echo "AMD again on try $N: giving up"
+            exit 0
+          fi
+          gh workflow run perf-ab.yml --ref "$GITHUB_REF_NAME" \
+            -f rows="${{ inputs.rows }}" -f patch="$PATCH_B64" \
+            -f os="${{ inputs.os }}" -f rounds="${{ inputs.rounds }}" \
+            -f label="${{ inputs.label }}" -f disasm="${{ inputs.disasm }}" \
+            -f compiler="${{ inputs.compiler }}" -f attempt=$((N + 1))
+          echo "AMD runner: nothing built or timed; sent again (try $((N + 1)))"
+
       # As tests.yml: the clang-cl that ships with Visual Studio, and the
       # Visual Studio x64 environment for the later steps.
       - name: Visual Studio environment and its clang-cl
-        if: inputs.compiler == 'clang-cl'
+        if: steps.cpu.outputs.ok == 'true' && inputs.compiler == 'clang-cl'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -72,7 +106,7 @@ jobs:
 
       # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
       - name: Build old (clang-cl)
-        if: inputs.compiler == 'clang-cl'
+        if: steps.cpu.outputs.ok == 'true' && inputs.compiler == 'clang-cl'
         shell: pwsh
         run: |
           $env:PATH = "$env:LLVM_BIN;$env:PATH"
@@ -81,7 +115,7 @@ jobs:
           cmake --build build-old --target mystr_bench_test
 
       - name: Build old
-        if: inputs.compiler == ''
+        if: steps.cpu.outputs.ok == 'true' && inputs.compiler == ''
         shell: bash
         run: |
           cmake -S mymem -B build-old -DCMAKE_BUILD_TYPE=Release \
@@ -89,7 +123,7 @@ jobs:
           cmake --build build-old --config Release --target mystr_bench_test
 
       - name: Apply the patch
-        if: inputs.patch != ''
+        if: steps.cpu.outputs.ok == 'true' && inputs.patch != ''
         shell: bash
         env:
           PATCH_B64: ${{ inputs.patch }}
@@ -98,7 +132,7 @@ jobs:
           git diff --stat
 
       - name: Build new (clang-cl)
-        if: inputs.compiler == 'clang-cl'
+        if: steps.cpu.outputs.ok == 'true' && inputs.compiler == 'clang-cl'
         shell: pwsh
         run: |
           $env:PATH = "$env:LLVM_BIN;$env:PATH"
@@ -107,7 +141,7 @@ jobs:
           cmake --build build-new --target mystr_bench_test
 
       - name: Build new
-        if: inputs.compiler == ''
+        if: steps.cpu.outputs.ok == 'true' && inputs.compiler == ''
         shell: bash
         run: |
           cmake -S mymem -B build-new -DCMAKE_BUILD_TYPE=Release \
@@ -115,6 +149,7 @@ jobs:
           cmake --build build-new --config Release --target mystr_bench_test
 
       - name: A/B
+        if: steps.cpu.outputs.ok == 'true'
         shell: bash
         env:
           ROWS: ${{ inputs.rows }}
@@ -131,7 +166,7 @@ jobs:
       # The code the compiler made, for reading from a machine without this
       # compiler: each function whose (demangled) name matches `disasm`.
       - name: Disassembly
-        if: inputs.disasm != '' && runner.os == 'Linux'
+        if: steps.cpu.outputs.ok == 'true' && inputs.disasm != '' && runner.os == 'Linux'
         shell: bash
         env:
           PATTERN: ${{ inputs.disasm }}
