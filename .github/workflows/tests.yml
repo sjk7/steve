@@ -9,6 +9,11 @@
 # (str_<bench>.md, str_vs_std_bench). They are uploaded as the artifact
 # perf-<bench>, not committed: a runner is a shared VM, so its timings are
 # noisier than the local pages in mymem/perf/ and not comparable with them.
+# A push to main whose job ran on Intel x64 or the Apple M1 (the timings
+# that count: AGENTS.md) also keeps its pages, .md and .html, as assets of
+# the release perf-latest, each replacing the last of its name. A job on an
+# AMD runner keeps nothing, so the last Intel pages stay. Nothing is
+# committed, so no pull is ever needed after CI.
 name: tests
 
 on:
@@ -25,6 +30,8 @@ jobs:
   tests:
     name: ${{ matrix.name }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # the perf-latest release's assets, nothing else
     strategy:
       fail-fast: false
       matrix:
@@ -135,3 +142,29 @@ jobs:
         with:
           name: perf-${{ matrix.bench }}
           path: ${{ runner.temp }}/perf
+
+      - name: Keep the pages (Intel or Apple M1 only)
+        if: matrix.bench && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 5
+        shell: bash
+        working-directory: mymem
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          S=.claude/skills/benchmark-toolchains/scripts
+          OUT="$(cd "$RUNNER_TEMP" && pwd)/perf"
+          CPU=$(python $S/cpu_name.py)
+          case "$CPU" in
+            *Intel*|*INTEL*|*Apple*) ;;
+            *) echo "Not kept: $CPU is not Intel or Apple M1"; exit 0 ;;
+          esac
+          gh release view perf-latest >/dev/null 2>&1 ||
+            gh release create perf-latest --title "Benchmark pages (latest Intel / M1)" \
+              --notes "The newest bench pages from CI jobs that ran on Intel x64 or the Apple M1. Each page says its commit and CPU." \
+              --target "$GITHUB_SHA" --prerelease || true
+          for f in "$OUT"/c_${{ matrix.bench }}.md "$OUT"/str_${{ matrix.bench }}.md; do
+            python $S/md_to_html.py "$f" "${f%.md}.html"
+            gh release upload perf-latest "$f" "${f%.md}.html" --clobber
+          done
+          echo "Kept on perf-latest: $CPU, commit ${GITHUB_SHA::7}"
