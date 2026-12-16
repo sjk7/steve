@@ -13,3 +13,8 @@ If:
   PathMatch: src/win32/.*
 CompileFlags:
   CompilationDatabase: build/msvc-wine-debug
+  # The MSVC and SDK headers, which cl.exe finds through Wine's INCLUDE and
+  # clangd cannot ask it for: links the toolchain file makes in the build
+  # folder (relative paths are from there).
+  Add: [-imsvcmsvc-include/vc, -imsvcmsvc-include/ucrt, -imsvcmsvc-include/um,
+        -imsvcmsvc-include/shared]

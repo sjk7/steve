@@ -55,3 +55,32 @@ if(MYMEM_WINE)
         "WINEDEBUG=-all"
         ${MYMEM_WINE})
 endif()
+
+# For clangd (see .clangd): the MSVC and Windows SDK headers that cl.exe
+# finds through Wine's INCLUDE, linked into <build>/msvc-include under fixed
+# names, so .clangd can name them by a path relative to the build folder,
+# with no home directory and no version number in it. The newest installed
+# MSVC and SDK. Not in try_compile's scratch projects.
+get_property(_msvc_in_try GLOBAL PROPERTY IN_TRY_COMPILE)
+if(NOT _msvc_in_try AND CMAKE_BINARY_DIR)
+    file(GLOB _msvc_vers LIST_DIRECTORIES true
+        "${MSVC_WINE_DIR}/VC/Tools/MSVC/*")
+    file(GLOB _msvc_sdks LIST_DIRECTORIES true
+        "${MSVC_WINE_DIR}/kits/10/include/*")
+    list(SORT _msvc_vers COMPARE NATURAL)
+    list(SORT _msvc_sdks COMPARE NATURAL)
+    list(POP_BACK _msvc_vers _msvc_ver)
+    list(POP_BACK _msvc_sdks _msvc_sdk)
+    if(_msvc_ver AND _msvc_sdk)
+        set(_msvc_links "${CMAKE_BINARY_DIR}/msvc-include")
+        file(MAKE_DIRECTORY "${_msvc_links}")
+        foreach(_pair "vc=${_msvc_ver}/include" "ucrt=${_msvc_sdk}/ucrt"
+                      "um=${_msvc_sdk}/um" "shared=${_msvc_sdk}/shared")
+            string(REPLACE "=" ";" _pair "${_pair}")
+            list(GET _pair 0 _name)
+            list(GET _pair 1 _target)
+            file(REMOVE "${_msvc_links}/${_name}")
+            file(CREATE_LINK "${_target}" "${_msvc_links}/${_name}" SYMBOLIC)
+        endforeach()
+    endif()
+endif()

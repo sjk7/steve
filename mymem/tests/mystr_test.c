@@ -2188,6 +2188,19 @@ static void string_functions(void) {
         const MyStrView tv0 = mystr_view_trim(&f[0]);
         assert(mystr_view_to_i64(&tv0, &i) && i == 12);
     }
+    {
+        /* mystr_view_sub: " 12 " cut as mystr_sub cuts a string. */
+        const MyStrView s1 = mystr_view_sub(&f[0], mystr_pos(1), 2);
+        assert(s1.len == 2 && s1.data == f[0].data + 1);
+        const MyStrView s2 = mystr_view_sub(&f[0], mystr_pos(2), MYSTR_TO_END);
+        assert(s2.len == 2 && s2.data == f[0].data + 2);
+        const MyStrView s3 = mystr_view_sub(&f[0], mystr_pos(4), 1);
+        assert(s3.len == 0 && s3.data == f[0].data + 4);
+        const MyStrView s4 = mystr_view_sub(&f[0], mystr_pos(9), 1);
+        assert(s4.len == 0 && s4.data == f[0].data + 4);
+        const MyStrView s5 = mystr_view_sub(&f[0], mystr_pos(0), 0);
+        assert(s5.len == 0 && s5.data == f[0].data);
+    }
     assert(mystr_view_to_i64(&f[1], &i) && i == -3);
     assert(!mystr_view_to_u64(&f[1], &v));
     assert(mystr_view_to_double(&f[2], &d) && d == 2.25); //-V550
