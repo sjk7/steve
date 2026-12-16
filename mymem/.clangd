@@ -18,3 +18,20 @@ CompileFlags:
   # folder (relative paths are from there).
   Add: [-imsvcmsvc-include/vc, -imsvcmsvc-include/ucrt, -imsvcmsvc-include/um,
         -imsvcmsvc-include/shared]
+---
+# The C headers, opened on their own: clangd borrows the flags of a nearby
+# file, which may be C++ (the benchmark), and mystr_private.h then stops at
+# its "C only" #error. They are C: parse them as C at the library's standard.
+If:
+  PathMatch: (include|src|mystr/include|mystr/src)/.*\.h
+CompileFlags:
+  Remove: [-std=*, -xc++, -x, c++, --driver-mode=*]
+  Add: [-xc-header, -std=gnu99]
+---
+# A fragment, not a header: mystr.c includes it three times, after defining
+# SORT_FN, SORT_CMP, sort_swap and the rest. On its own it cannot compile, so
+# its diagnostics would all be false.
+If:
+  PathMatch: mystr/src/mystr_sort_impl\.h
+Diagnostics:
+  Suppress: '*'

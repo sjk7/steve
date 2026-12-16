@@ -93,7 +93,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <stdexcept>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -248,7 +247,7 @@ void ns_per_unit_paired(const Clock& clock, FnA fa, FnB fb, long n, int pairs,
 // past its small-string buffer either way. Each timed call makes and frees
 // these on both sides, so only the operation differs.
 
-const long kPieceMax = 1000;
+const long piece_max = 1000;
 
 // The text of piece `i` of a set whose pieces are `size` bytes: a distinct
 // prefix, then filler to exactly `size` bytes. Distinct per i so eq/cmp/sort
@@ -256,7 +255,7 @@ const long kPieceMax = 1000;
 // comparable.
 void piece_text(long i, long size, char out[], std::string* text) {
 
-    std::snprintf(out, 16, "k%ld:", i % kPieceMax);
+    std::snprintf(out, 16, "k%ld:", i % piece_max);
     const std::size_t prefix = std::strlen(out);
     const std::size_t total = size > 0 ? (std::size_t)size : 1;
     text->assign(out);
@@ -643,7 +642,7 @@ uint64_t fmt_mystr(Bench& bench, long n) {
     MyArena* a = bench.scratch(bench.bytes_for(n));
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += sum_of(mystr_fmt(a, "item %ld;", i % kPieceMax));
+        sum += sum_of(mystr_fmt(a, "item %ld;", i % piece_max));
     }
     return sum;
 }
@@ -663,7 +662,7 @@ uint64_t snprintf_std(Bench& bench, long n) {
     for (long i = 0; i < n; ++i) {
         char buf[32];
         const int len = std::snprintf(
-            buf, sizeof buf, "item %ld;", (long)(i % kPieceMax));
+            buf, sizeof buf, "item %ld;", (long)(i % piece_max));
         kept.emplace_back(buf, (std::size_t)len);
         sum += std_sum(kept.back());
     }
@@ -681,7 +680,7 @@ uint64_t format_std(Bench& bench, long n) {
     kept.reserve((std::size_t)n);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        kept.push_back(std::format("item {};", i % kPieceMax));
+        kept.push_back(std::format("item {};", i % piece_max));
         sum += std_sum(kept.back());
     }
     return sum;
@@ -695,7 +694,7 @@ uint64_t format_std(Bench& bench, long n) {
 long long number_for(long i) {
 
     const long long scale[] = {1, 97, 9973, 999983, 99999989, 9999999967LL};
-    const long long v = (long long)(i % kPieceMax) * scale[i % 6];
+    const long long v = (long long)(i % piece_max) * scale[i % 6];
     return (i & 1) != 0 ? -v : v;
 }
 
@@ -727,7 +726,7 @@ uint64_t to_string_std(Bench& bench, long n) {
 int32_t number32_for(long i) {
 
     const int32_t scale[] = {1, 97, 9973, 999983, 2147483};
-    const int32_t v = (int32_t)(i % kPieceMax) * scale[i % 5];
+    const int32_t v = (int32_t)(i % piece_max) * scale[i % 5];
     return (i & 1) != 0 ? -v : v;
 }
 
@@ -870,7 +869,7 @@ uint64_t hash_std(Bench& bench, long n) {
 // --- Intern: insert each, then look each up (vs std::unordered_set) ---------
 //
 // The fair comparison for interning is a hash set: insert every string, then
-// find every string. The pieces repeat every kPieceMax, so most inserts find
+// find every string. The pieces repeat every piece_max, so most inserts find
 // the string already there, as interning is used. A linear one-of-each scan
 // would be O(n^2) and a straw man, so it is not measured.
 
@@ -1162,13 +1161,13 @@ const char* out_file() {
     return bench_file_name("bench_big_out", name, sizeof name);
 }
 
-const long kBigFileBytes = MYMEM_MIB; // 1 MiB: past any SSO, a real file
+const long big_file_bytes = MYMEM_MIB; // 1 MiB: past any SSO, a real file
 
 void make_big_file() {
 
     std::string bytes;
-    bytes.resize((std::size_t)kBigFileBytes);
-    for (long i = 0; i < kBigFileBytes; ++i) {
+    bytes.resize((std::size_t)big_file_bytes);
+    for (long i = 0; i < big_file_bytes; ++i) {
         bytes[(std::size_t)i] = (char)((i * 7 + 3) & 0xFF);
     }
     FILE* f = std::fopen(big_file(), "wb");
@@ -1216,7 +1215,7 @@ uint64_t readfile_mystr(Bench& bench, long n) {
     // that has been used before. malloc does not pay that, because for 1 MiB
     // it recycles a block that stays faulted in. Reusing the arena is
     // therefore the like-for-like comparison, and 52 us is what it measures.
-    MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
+    MyArena* a = bench.scratch((std::size_t)big_file_bytes + 64);
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
         mymem_arena_clear(a);
@@ -1245,7 +1244,7 @@ uint64_t readfile_std(Bench& bench, long n) {
 
 uint64_t writefile_mystr(Bench& bench, long n) {
 
-    MyArena* a = bench.scratch((std::size_t)kBigFileBytes + 64);
+    MyArena* a = bench.scratch((std::size_t)big_file_bytes + 64);
     MyOffset at = mymem_offset_none();
     if (!mymem_arena_read_file(a, big_file(), &at)) {
         return 0;
@@ -1710,7 +1709,7 @@ bool lt_folded(char x, char y) {
 
 // Length alone, a load on both sides. Leave this in every run.
 //
-// Both sides cycle over the first kLenSpan strings, which stay in cache, so
+// Both sides cycle over the first len_span strings, which stay in cache, so
 // the row times the length read and not the memory around it. Over all n
 // strings it timed the layouts instead: std's size sits in the 24-byte
 // objects of its vector, mystr's in each string's header, next to its bytes,
@@ -1719,7 +1718,7 @@ bool lt_folded(char x, char y) {
 // 1024 was too many: 1024 strings of 64 bytes are 80 KB for mystr (each length
 // sits beside its bytes) but 32 KB for std, so only std stayed in the 32 KB L1
 // and the row timed that gap, not the length read. 256 is 20 KB against 8 KB.
-const long kLenSpan = 256; // a power of two: i & (kLenSpan - 1)
+const long len_span = 256; // a power of two: i & (len_span - 1)
 
 uint64_t len_mystr(Bench& bench, long n) {
 
@@ -1729,7 +1728,7 @@ uint64_t len_mystr(Bench& bench, long n) {
         // [Str] row at 0.97x, the difference left is exactly what a test here
         // adds to each side.
         sum += 1 +
-               (uint64_t)mystr_len(bench.strs_held[i & (kLenSpan - 1)].get());
+               (uint64_t)mystr_len(bench.strs_held[i & (len_span - 1)].get());
     }
     return sum;
 }
@@ -1738,7 +1737,7 @@ uint64_t len_std(Bench& bench, long n) {
 
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        sum += 1 + (uint64_t)bench.pieces_at[(std::size_t)(i & (kLenSpan - 1))]
+        sum += 1 + (uint64_t)bench.pieces_at[(std::size_t)(i & (len_span - 1))]
                        ->size();
     }
     return sum;
@@ -1787,15 +1786,15 @@ uint64_t substr_std(Bench& bench, long n) {
 
 // Eight pieces to a result, ", " between: each side sizes the result once
 // (mystr_join measures, std reserves) and copies each piece once.
-const long kJoinGroup = 8;
+const long join_group = 8;
 
 uint64_t join_mystr(Bench& bench, long n) {
 
     MyArena* a = bench.scratch(bench.bytes_for(n) * 2);
     MyStr* const* parts = bench.join_parts; // the array mystr_join takes
     uint64_t sum = 0;
-    for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
-        sum += sum_of(mystr_join(a, parts + i, (std::size_t)kJoinGroup, ", "));
+    for (long i = 0; i + join_group <= n; i += join_group) {
+        sum += sum_of(mystr_join(a, parts + i, (std::size_t)join_group, ", "));
     }
     return sum;
 }
@@ -1804,18 +1803,18 @@ uint64_t join_std(Bench& bench, long n) {
 
     std::vector<std::string>& kept = bench.strings;
     kept.clear();
-    kept.reserve((std::size_t)(n / kJoinGroup + 1)); //-V1028
+    kept.reserve((std::size_t)(n / join_group + 1)); //-V1028
     const char* sep = ", ";
     uint64_t sum = 0;
-    for (long i = 0; i + kJoinGroup <= n; i += kJoinGroup) {
+    for (long i = 0; i + join_group <= n; i += join_group) {
         const std::size_t sep_len = std::strlen(sep);
-        std::size_t total = sep_len * (std::size_t)(kJoinGroup - 1);
-        for (long k = 0; k < kJoinGroup; ++k) {
+        std::size_t total = sep_len * (std::size_t)(join_group - 1);
+        for (long k = 0; k < join_group; ++k) {
             total += bench.pieces[(std::size_t)(i + k)].size(); //-V1028
         }
         std::string out;
         out.reserve(total);
-        for (long k = 0; k < kJoinGroup; ++k) {
+        for (long k = 0; k < join_group; ++k) {
             if (k != 0) {
                 out.append(sep, sep_len);
             }
@@ -2064,16 +2063,16 @@ inline uint64_t view_sum(std::string_view v) { return 1 + (uint64_t)v.size(); }
         return sum;                                                            \
     }
 
-const char kSpace[] = " \t\n\v\f\r";
+const char space_set[] = " \t\n\v\f\r";
 
 std::string_view std_trim(std::string_view v, bool left, bool right) {
 
     if (left) {
-        const std::size_t b = v.find_first_not_of(kSpace);
+        const std::size_t b = v.find_first_not_of(space_set);
         v.remove_prefix(b == std::string_view::npos ? v.size() : b);
     }
     if (right) {
-        const std::size_t e = v.find_last_not_of(kSpace);
+        const std::size_t e = v.find_last_not_of(space_set);
         v.remove_suffix(e == std::string_view::npos ? v.size()
                                                     : v.size() - e - 1);
     }
@@ -2106,11 +2105,11 @@ STRING_VIEW_ROW(trim, padded_strs, bench.padded, mystr_trim(s), std_trim(s))
 // std_trim's find_first_not_of / find_last_not_of, as mystr's own search calls.
 MyStrView hand_trim(const MyStr* s) {
 
-    const MyPos b = mystr_find_not_any(s, kSpace);
+    const MyPos b = mystr_find_not_any(s, space_set);
     if (!mystr_pos_found(b)) {
         return mystr_sub(s, mystr_pos(0), 0);
     }
-    const MyPos e = mystr_rfind_not_any(s, kSpace);
+    const MyPos e = mystr_rfind_not_any(s, space_set);
     return mystr_sub(s, b, e.v - b.v + 1);
 }
 
@@ -3004,7 +3003,7 @@ uint64_t map_bytes_for(const Bench& bench, long n) {
 
 // A map key at index `i`: distinct from every other index and exactly
 // `piece_size` bytes, so the map has n entries, not 1000 (the harness's
-// pieces repeat every kPieceMax). The text is cached once for all map rows
+// pieces repeat every piece_max). The text is cached once for all map rows
 // (and the std side's unordered_map); the MyStr copies are made in the map's
 // own arena, because a map slot names its key by an offset into that arena.
 struct MapKeys {
@@ -4148,7 +4147,7 @@ uint64_t len_cpp(Bench& bench, long n) {
     const mystr::Str* held = bench.strs_held;
     uint64_t sum = 0;
     for (long i = 0; i < n; ++i) {
-        const mystr::Str s = held[i & (kLenSpan - 1)];
+        const mystr::Str s = held[i & (len_span - 1)];
         sum += 1 + (uint64_t)s.size();
     }
     return sum;
@@ -4303,7 +4302,7 @@ typedef uint64_t (*Fn)(Bench& bench, long n);
 struct Row {
     const char* label;
     Fn mystr;
-    Fn std_;
+    Fn std_side;
     long calls; // 0 = use reps; a small value for expensive (file) rows
 };
 
@@ -4327,7 +4326,7 @@ static int map_rows_agree(Bench& bench, long n) {
 
     struct Pair {
         Fn mystr;
-        Fn std_;
+        Fn std_side;
     };
     const Pair pairs[] = {
         {map_insert_mystr, map_insert_std},
@@ -4352,7 +4351,7 @@ static int map_rows_agree(Bench& bench, long n) {
         }
 #endif
         const uint64_t m = pairs[k].mystr(bench, n);
-        const uint64_t s = pairs[k].std_(bench, n);
+        const uint64_t s = pairs[k].std_side(bench, n);
         if (m == 0 || m != s) {
             std::fprintf(stderr,
                          "map row pair %zu: mystr %llu, std %llu\n",
@@ -4396,7 +4395,7 @@ int run_checks() {
     check_step("Fmt, against the same expression the std side uses.");
     // Fmt, against the same expression the std side uses.
     const long v = 42;
-    const long item = v % kPieceMax; //-V1064 (v is small on purpose)
+    const long item = v % piece_max; //-V1064 (v is small on purpose)
     const MyStr* made = mystr_fmt(a, "item %ld;", item);
     const std::string fmt_ref = "item " + std::to_string(item) + ";";
     if (!mystr_ok(made) ||
@@ -4871,9 +4870,7 @@ static bool label_has_any(const char* label, const char* only) {
     return false;
 }
 
-// The whole benchmark. mystr_bench_test's main() calls it; str_vs_std_bench
-// includes this file with MYSTR_BENCH_LIB set and calls it with its own
-// arguments.
+// The whole benchmark. Both programs' main() (at the end) call it.
 int bench_main(int argc, char** argv) {
 
 #if defined(_MSC_VER)
@@ -5344,7 +5341,7 @@ int bench_main(int argc, char** argv) {
             ns_per_unit_paired(
                 clock,
                 [&] { return rows[r].mystr(bench, calls); },
-                [&] { return rows[r].std_(bench, calls); },
+                [&] { return rows[r].std_side(bench, calls); },
                 calls,
                 tries,
                 &m,
@@ -5368,13 +5365,14 @@ int bench_main(int argc, char** argv) {
             // Each row as it lands: piped (to a log or tee) stdout is fully
             // buffered, so without this nothing shows until the program exits.
             std::fflush(stdout);
-            if (file_row && rows[r].mystr(bench, 1) != rows[r].std_(bench, 1)) {
+            if (file_row &&
+                rows[r].mystr(bench, 1) != rows[r].std_side(bench, 1)) {
                 std::fprintf(
                     stderr, "  %s: the two sides disagree\n", rows[r].label);
                 ++fails;
             }
             if (rows[r].mystr(bench, calls) == 0 ||
-                rows[r].std_(bench, calls) == 0 || sink == before) {
+                rows[r].std_side(bench, calls) == 0 || sink == before) {
                 std::fprintf(
                     stderr, "  %s: a side produced no result\n", rows[r].label);
                 ++fails;
@@ -5387,6 +5385,29 @@ int bench_main(int argc, char** argv) {
     return fails;
 }
 
-#if !defined(MYSTR_BENCH_LIB)
+#if defined(MYSTR_STR_VS_STD)
+// str_vs_std_bench: mystr::Str against std::string, on its own: this
+// harness, built a second time (CMake defines MYSTR_STR_VS_STD), restricted
+// to the rows labelled [Str] and the shakespeare rows. A separate program so
+// it can run alone, pinned to its own core (the convention: this one on core
+// 2, every other test and bench on cores 0 and 1), while the rest run at the
+// same time. Same arguments as mystr_bench_test (--checks, --quick, calls);
+// --checks runs every check.
+int main(int argc, char** argv) {
+
+    std::vector<char*> args(argv, argv + argc);
+    static char only[] = "--only";
+    static char label[] = "[Str]|shakespeare";
+    bool checks = false;
+    for (int i = 1; i < argc; ++i) {
+        checks = checks || std::strcmp(argv[i], "--checks") == 0;
+    }
+    if (!checks) {
+        args.push_back(only);
+        args.push_back(label);
+    }
+    return bench_main((int)args.size(), args.data());
+}
+#else
 int main(int argc, char** argv) { return bench_main(argc, argv); }
 #endif

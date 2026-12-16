@@ -5,7 +5,6 @@
 InheritParentConfig: true
 CheckOptions:
   readability-identifier-naming.GlobalFunctionPrefix: ''
-  readability-identifier-naming.GlobalFunctionCase: CamelCase
   readability-identifier-naming.StructPrefix: ''
   readability-identifier-naming.TypedefPrefix: ''
   readability-identifier-naming.ClassCase: CamelCase
