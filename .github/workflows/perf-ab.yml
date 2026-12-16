@@ -37,8 +37,12 @@ on:
         description: Optional regex of function names to disassemble (new binary, Linux)
         required: false
         default: ''
+      compiler:
+        description: Empty for the runner's default (MSVC on Windows), or clang-cl (Windows)
+        required: false
+        default: ''
 
-run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }})
+run-name: perf-ab ${{ inputs.label }} (${{ inputs.os }}${{ inputs.compiler != '' && format(', {0}', inputs.compiler) || '' }})
 
 jobs:
   ab:
@@ -50,7 +54,34 @@ jobs:
         with:
           python-version: '3.x'
 
+      # As tests.yml: the clang-cl that ships with Visual Studio, and the
+      # Visual Studio x64 environment for the later steps.
+      - name: Visual Studio environment and its clang-cl
+        if: inputs.compiler == 'clang-cl'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $bin = Join-Path $vs "VC\Tools\Llvm\x64\bin"
+          if (-not (Test-Path (Join-Path $bin "clang-cl.exe"))) { throw "no clang-cl in $bin" }
+          & (Join-Path $bin "clang-cl.exe") --version
+          "LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append }
+          }
+
+      # PowerShell, not bash: Git Bash's own `link` can shadow the linker.
+      - name: Build old (clang-cl)
+        if: inputs.compiler == 'clang-cl'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:LLVM_BIN;$env:PATH"
+          cmake -S mymem -B build-old -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DMYMEM_BUILD_BENCHMARKS=ON -DMYMEM_BENCH_CXX_STANDARD=23 -DMYMEM_FORMAT_ON_BUILD=OFF
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build-old --target mystr_bench_test
+
       - name: Build old
+        if: inputs.compiler == ''
         shell: bash
         run: |
           cmake -S mymem -B build-old -DCMAKE_BUILD_TYPE=Release \
@@ -66,7 +97,17 @@ jobs:
           printf '%s' "$PATCH_B64" | base64 -d | gunzip | git apply --verbose
           git diff --stat
 
+      - name: Build new (clang-cl)
+        if: inputs.compiler == 'clang-cl'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:LLVM_BIN;$env:PATH"
+          cmake -S mymem -B build-new -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DMYMEM_BUILD_BENCHMARKS=ON -DMYMEM_BENCH_CXX_STANDARD=23 -DMYMEM_FORMAT_ON_BUILD=OFF
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build-new --target mystr_bench_test
+
       - name: Build new
+        if: inputs.compiler == ''
         shell: bash
         run: |
           cmake -S mymem -B build-new -DCMAKE_BUILD_TYPE=Release \
