@@ -16,3 +16,5 @@
 *.sh     text eol=lf
 *.bat    text
 CMakeLists.txt text
+
+.githooks/* text eol=lf
